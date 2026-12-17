@@ -490,6 +490,7 @@ private struct SettingsTranscriptionView: View {
             SettingsGroup("search.title") {
                 SemanticModelRow().padding(10).frame(minHeight:40)
             }
+            LocalLLMSettingsSection()
             SettingsGroup("common.speakers", subtitle:"settings.transcription.speakers.description") {
                 DiarizationModelRow().padding(10).frame(minHeight:40)
                 Divider().padding(.horizontal,10)
@@ -517,6 +518,7 @@ private struct SettingsTranscriptionView: View {
             await DiarizationModelController.shared.refresh()
             await SavedVoicesController.shared.refresh()
             await SemanticModelController.shared.refresh()
+            await LocalLLMModelController.shared.refresh()
             #if DEBUG
             SettingsRenderReadiness.shared.transcription = true
             #endif

@@ -178,8 +178,12 @@ public struct LibraryMeeting: Sendable {
     public var notes: [MeetingNote]
     /// D116 (D-1289): portable marked moments, sorted ascending by atMs.
     public var moments: [MeetingMoment] = []
-    /// Verified portable summary attachment; never written into meeting.json.
+    /// Verified portable summary attachment or locally generated summary; never written into meeting.json.
     public var summaryMarkdown: String? = nil
+    /// Locally generated summary metadata from `summary.json`, when present.
+    public var summaryRecord: MeetingSummaryRecord? = nil
+    /// Title provenance from `meeting.json` (`"meeting-window"` or `"user"`).
+    public var titleSource: String = "meeting-window"
     public var audioFiles: [URL]
     public var issues: [LibraryReadIssue]
     /// Keep construction module-visible across Swift toolchains: private backing storage

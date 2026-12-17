@@ -15,6 +15,7 @@
 		083090306CDC08B024A0F688 /* IdleStatusMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3F8FDEC63E111CC8838649C /* IdleStatusMenu.swift */; };
 		08D900B129393A6367E1F816 /* RecordingStatusMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = F21430395E35A38C906043F2 /* RecordingStatusMenu.swift */; };
 		0940D00453556D974684CBDD /* ScreenshotFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA550C6E59054A040F8CB36A /* ScreenshotFixture.swift */; };
+		096CBA2C74A5179012F24744 /* MeetingSummarySection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9413699BE6A4A310AFB5510E /* MeetingSummarySection.swift */; };
 		09EF679D3FA8DAE0847C0753 /* ZirmetoRecording in Frameworks */ = {isa = PBXBuildFile; productRef = B5359D73F673614AD97A7F31 /* ZirmetoRecording */; };
 		0C64C37F3FBA2D6710110EDE /* ScrollEdgeChromeSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2551A12A21FC39B290538664 /* ScrollEdgeChromeSelfTest.swift */; };
 		0C8682BCB0C8E313D188D8F3 /* ZirmetoBrandMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15328A120B1B22877705A3ED /* ZirmetoBrandMark.swift */; };
@@ -25,6 +26,7 @@
 		14917617B24E31818EA41113 /* LibraryRowViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A34D0F348857E58E100A6C93 /* LibraryRowViews.swift */; };
 		14A8AB158B4022F45E2B4989 /* WindowScreenshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB35F7361A91FB89340B9300 /* WindowScreenshots.swift */; };
 		15CE12645080DB4B4956C021 /* SemanticModelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26198AD1FB998F3C1B8AC59F /* SemanticModelController.swift */; };
+		168E14DC01E55383AF78B9DD /* MeetingSummaryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D473E658508C6D5F91C022EA /* MeetingSummaryController.swift */; };
 		16C564DC035C823785DFDC65 /* BrowserReturnSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC7494CB933EB90B6409ABD3 /* BrowserReturnSelfTest.swift */; };
 		1753CDC9D713744B23E52AA3 /* TranscriptTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5FD970EB0EFA009BB117FD8 /* TranscriptTextView.swift */; };
 		180A789E5660EF8BA53DF77E /* MeetingExportCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 754C0125447C51179B9638D9 /* MeetingExportCoordinator.swift */; };
@@ -73,6 +75,7 @@
 		45D3838B319EB3DCB86C15EA /* D1198MeetingListTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E301284472DC11302B121B0 /* D1198MeetingListTests.swift */; };
 		4D33EC933C115C7047FB641D /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC5973E531F3A3D2AB86AB5B /* LibraryView.swift */; };
 		4E2AD673A88F756C0C4EC34B /* ZirmetoKit in Frameworks */ = {isa = PBXBuildFile; productRef = B477DD3ECBE838900B364B9C /* ZirmetoKit */; };
+		4E85A0832CF171C86E4A9C23 /* LocalLLMSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4125FEC887EE49411ACAE28E /* LocalLLMSettingsSection.swift */; };
 		4FFD519A3B2322ABC997C4D6 /* TrashSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF60F9B572F60B2878B64063 /* TrashSelfTest.swift */; };
 		5099016F8228920C39FF6313 /* CaptureActivityStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A86183924B3990AC09E3DCB /* CaptureActivityStore.swift */; };
 		53700EC937434E5033F3DDD5 /* D1196BluetoothUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73F2FDEDAFFB8A21EA777908 /* D1196BluetoothUITests.swift */; };
@@ -109,6 +112,7 @@
 		81EC25BE1D8FD7D761D11B1C /* WhistleSelfTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDA72062E97B4242BB6242A6 /* WhistleSelfTest.swift */; };
 		8460A20DCE60D027D1E15DD1 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D41FBDBDD9A2A649511592D8 /* SettingsView.swift */; };
 		861179777E8854CB236BA529 /* ZirmetoTranscription in Frameworks */ = {isa = PBXBuildFile; productRef = D7617EF0123348B8AD69FDF9 /* ZirmetoTranscription */; };
+		87BF5459D46F8091F12B3125 /* LocalLLMModelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DFE2D782627B10B94DF7F8B /* LocalLLMModelController.swift */; };
 		8A0FA70176D128D3BF9BC930 /* AudioProcessTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 516D8B58EACC9FFDD92800B1 /* AudioProcessTap.swift */; };
 		8A847694394AA51E0C52BBE3 /* TranscriptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC240599B5A3E943E86F6CB1 /* TranscriptView.swift */; };
 		8BE124BFCFE7D99D67427393 /* WindowlessApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E05909AAC1CCDE213105887 /* WindowlessApp.swift */; };
@@ -341,6 +345,7 @@
 		3DCD23C97A12B3890F108403 /* MeetingTranscriptText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingTranscriptText.swift; sourceTree = "<group>"; };
 		3F47B2BB9F55F5BCF7C62902 /* ScrollEdgeChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollEdgeChrome.swift; sourceTree = "<group>"; };
 		4027DC3A17B2CADCF418BAD7 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
+		4125FEC887EE49411ACAE28E /* LocalLLMSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalLLMSettingsSection.swift; sourceTree = "<group>"; };
 		49F31D6DEEF78A9C68CBAAF6 /* ZirmetoTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZirmetoTheme.swift; sourceTree = "<group>"; };
 		4AF05F55C42B8B82BE92C94C /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		4BDF8940A9322E8C0727C836 /* SummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryView.swift; sourceTree = "<group>"; };
@@ -386,6 +391,7 @@
 		8D2B69EC4229791319054075 /* LegacyOpening.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyOpening.swift; sourceTree = "<group>"; };
 		9006974EBDE4861A4B0BF4FF /* RecordFirstView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordFirstView.swift; sourceTree = "<group>"; };
 		93C4A423244B0018CBC06B3A /* LiveTranscriptSectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTranscriptSectionView.swift; sourceTree = "<group>"; };
+		9413699BE6A4A310AFB5510E /* MeetingSummarySection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingSummarySection.swift; sourceTree = "<group>"; };
 		943586E15FECDC3A5AEEBB88 /* CaptureSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSelfTest.swift; sourceTree = "<group>"; };
 		96B753D5761EFB2A5E02D0E1 /* LibraryFirstRunView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryFirstRunView.swift; sourceTree = "<group>"; };
 		987D422FB449A332225DEE3B /* CatalogStatusBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogStatusBadge.swift; sourceTree = "<group>"; };
@@ -397,6 +403,7 @@
 		9CAC3CC45832BD2CADFF00BC /* RecordingOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingOverview.swift; sourceTree = "<group>"; };
 		9D2C228ADE941CA0CF31FFDE /* CaptureDiskWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureDiskWatch.swift; sourceTree = "<group>"; };
 		9DB544499F8E1014432337F5 /* ZirmetoModelDownloads.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = ZirmetoModelDownloads.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
+		9DFE2D782627B10B94DF7F8B /* LocalLLMModelController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalLLMModelController.swift; sourceTree = "<group>"; };
 		9E50ECCC7EBE3123312C1ED2 /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryStore.swift; sourceTree = "<group>"; };
 		9F09E9D9856F747AFC53B883 /* VoicePreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicePreferences.swift; sourceTree = "<group>"; };
 		9F9A9375AF793621A603868E /* MeetingFindModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingFindModel.swift; sourceTree = "<group>"; };
@@ -430,6 +437,7 @@
 		D26B1E949FBA1AE4178905A6 /* Commands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands.swift; sourceTree = "<group>"; };
 		D41FBDBDD9A2A649511592D8 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		D449A63D57B966D7ABB8A029 /* pt-PT */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-PT"; path = "pt-PT.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		D473E658508C6D5F91C022EA /* MeetingSummaryController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingSummaryController.swift; sourceTree = "<group>"; };
 		D5D81B24671D64FEF0DA533B /* SpeechModelController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechModelController.swift; sourceTree = "<group>"; };
 		D5DFBA92573DEB89A3A8EFD8 /* RecordingComfortSelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingComfortSelfTest.swift; sourceTree = "<group>"; };
 		D5E7B7A1D94B3958CE0F5AC1 /* TestRecordingController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestRecordingController.swift; sourceTree = "<group>"; };
@@ -694,6 +702,8 @@
 				B2E2A1B338BDC3B6E9D3516C /* MeetingRenameFixture.swift */,
 				CE258748E666F35A6702344C /* MeetingRenameView.swift */,
 				3DCD23C97A12B3890F108403 /* MeetingTranscriptText.swift */,
+				D473E658508C6D5F91C022EA /* MeetingSummaryController.swift */,
+				9413699BE6A4A310AFB5510E /* MeetingSummarySection.swift */,
 				2566447401F198E8AF07992E /* MeetingView.swift */,
 				F89724B344E3AB22B91EB909 /* RecordingConfirmation.swift */,
 				9B6893790731F7D52E25F684 /* RecordingDetailsSheet.swift */,
@@ -845,6 +855,8 @@
 				3B1B937160296F8A10B6F99D /* SemanticModelRow.swift */,
 				F5C2C6199B50CDDDDF205995 /* SettingsFixture.swift */,
 				118BF602598309BC17F676B9 /* SettingsSelfTest.swift */,
+				9DFE2D782627B10B94DF7F8B /* LocalLLMModelController.swift */,
+				4125FEC887EE49411ACAE28E /* LocalLLMSettingsSection.swift */,
 				D41FBDBDD9A2A649511592D8 /* SettingsView.swift */,
 				D5D81B24671D64FEF0DA533B /* SpeechModelController.swift */,
 				BBB6A966984CBF32D2C70C7B /* UpdateDeferralSelfTest.swift */,
@@ -1606,6 +1618,8 @@
 				A6D01D2EB553A0DF81DE4D2B /* MeetingTitleAlignment.swift in Sources */,
 				99D6ABF988FEC46528B3953E /* MeetingTranscriptText.swift in Sources */,
 				BEE019434616A5741FC53ED1 /* MeetingTrashCoordinator.swift in Sources */,
+				168E14DC01E55383AF78B9DD /* MeetingSummaryController.swift in Sources */,
+				096CBA2C74A5179012F24744 /* MeetingSummarySection.swift in Sources */,
 				D39D305A6F657F3F84C70109 /* MeetingView.swift in Sources */,
 				3980EC40190E0CF1607B25A7 /* ModelDownloadClient.swift in Sources */,
 				AE1189164C6C378EB4E45FAB /* ModelNetworkSelfTest.swift in Sources */,
@@ -1642,6 +1656,8 @@
 				D8D62EFD9A1BECA5D11773A8 /* SessionPlaybackController.swift in Sources */,
 				BF2562ABDA2EAB7BA6417087 /* SettingsFixture.swift in Sources */,
 				432D8CEB3D407401CEE6E028 /* SettingsSelfTest.swift in Sources */,
+				87BF5459D46F8091F12B3125 /* LocalLLMModelController.swift in Sources */,
+				4E85A0832CF171C86E4A9C23 /* LocalLLMSettingsSection.swift in Sources */,
 				8460A20DCE60D027D1E15DD1 /* SettingsView.swift in Sources */,
 				F3D1EC1B27454F793A0E4038 /* SidebarView.swift in Sources */,
 				43F82933B49B4DEBF6FEAD31 /* SpeakerEditorView.swift in Sources */,

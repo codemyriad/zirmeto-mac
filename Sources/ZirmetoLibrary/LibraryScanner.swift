@@ -116,6 +116,7 @@ public struct LibraryScanner: Sendable {
         } catch { metadata = nil; meeting.issues.append(.invalidMetadata) }
         guard !received || metadata != nil else { return nil } // R1.4: import not committed.
         meeting.metadataRevision = metadata?.revision
+        meeting.titleSource = metadata?.titleSource ?? "meeting-window"
         meeting.notes = metadata?.notes ?? []
         if let rawMoments = metadata?.moments {
             var decoded: [(Int, MeetingMoment)] = []
@@ -289,6 +290,20 @@ public struct LibraryScanner: Sendable {
                 meeting.hasRecognitionCache = (try? cache.read(cacheURL) { fd in
                     Self.isValidRecognitionCacheData(try regularData(fd, limit: 16 * 1024 * 1024))
                 }) ?? false
+            }
+        }
+        if let summaryURL = try? safeFile(MeetingSummaryStore.filename, in: folder) {
+            seen.insert(summaryURL)
+            if (try? pathInfo(summaryURL)) != nil {
+                if let record = try? cache.read(summaryURL, parse: { fd in
+                    let data = try regularData(fd, limit: MeetingSummaryStore.maxBytes)
+                    let decoded = try JSONDecoder().decode(MeetingSummaryRecord.self, from: data)
+                    guard decoded.isValid else { throw MeetingSummaryStoreError.invalidRecord }
+                    return decoded
+                }) {
+                    meeting.summaryRecord = record
+                    meeting.summaryMarkdown = record.markdown
+                }
             }
         }
         // R3 first-speaking roster and stored pull-quote selection keep their chronological

@@ -248,6 +248,7 @@ struct MeetingView: View {
                 NoSpeechTranscriptLine(action:meeting.canWriteDown ? { TranscriptionQueue.shared.writeDown(model) } : nil,meeting:meeting)
             }
             if !isTranscribing, showsCompanionSuggestion { companionCard }
+            MeetingSummarySection(model: model)
             if !meeting.moments.isEmpty { markedMomentsCard }
             if isTranscribing, model.displayEntries.isEmpty {
                 let liveSegments = liveTranscript.segments(for: meeting.folder)
