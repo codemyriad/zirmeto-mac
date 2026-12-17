@@ -854,8 +854,7 @@ public enum MeetingTranscriber {
                     out = try Self.clamped(result.words ?? [], startMs: start, lengthMs: length)
                     if let key = cached?.key,
                        let entry = SegmentRecognitionCache.entry(from: result, sampleCount: samples.count) {
-                        recognitionCache.insert(key: key, entry: entry)
-                        try? recognitionCache.saveAtomically(to: directory)
+                        recognitionCache.record(key: key, entry: entry, in: directory)
                     }
                 }
                 let speech = Double(samples.count) / 16000

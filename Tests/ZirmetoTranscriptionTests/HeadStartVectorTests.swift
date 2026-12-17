@@ -286,6 +286,178 @@ final class HeadStartVectorTests: XCTestCase {
         XCTAssertEqual(symlinkLoad.count, 0)
     }
 
+    private typealias Cache = SegmentRecognitionCache
+    private let cacheModel = "test-live-v2"
+    private let cacheEntry = Cache.Entry(
+        sampleCount: 16000, text: "hello world", language: "en", relativeWords: [
+            .init(startMs: 120, endMs: 350, text: "hello"),
+            .init(startMs: 400, endMs: 910, text: "world")
+        ]
+    )
+
+    private func cacheDirectory() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func cacheKey(_ index: Int) -> String {
+        String(format: "%064llx", UInt64(index))
+    }
+
+    func testIncrementalCacheWritesOnlyOneSnapshotAndLinearBytes() throws {
+        let dir = try cacheDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var store = Cache.Store(modelIdentity: cacheModel)
+        let empty = try store.encodedData().count
+        var first = 0
+        for n in 1...1000 {
+            store.record(key: cacheKey(n), entry: cacheEntry, in: dir)
+            if n == 1 { first = store.bytesWritten }
+            if [100, 500, 1000].contains(n) {
+                let snapshot = try Data(contentsOf: dir.appendingPathComponent(Cache.filename))
+                let journal = try Data(contentsOf: dir.appendingPathComponent(Cache.journalFilename))
+                XCTAssertEqual(snapshot.count, first)
+                XCTAssertEqual(store.snapshotEncodes, 1)
+                XCTAssertEqual(store.bytesWritten, snapshot.count + journal.count)
+                XCTAssertLessThanOrEqual(store.bytesWritten, first * n)
+                XCTAssertEqual(Cache.Store.load(directory: dir, modelIdentity: cacheModel).count, n)
+                // Fixed-width entries add one comma after the first. Reproduce the old
+                // counting sink's total without doing half a million encodes in CI.
+                let previousBytes = n * (empty - 1) + (first - empty + 1) * (n * (n + 1) / 2)
+                XCTAssertGreaterThan(previousBytes, store.bytesWritten * (n / 3))
+                print("cache n=\(n) before=\(previousBytes) bytes/\(n) snapshots after=\(store.bytesWritten) bytes/\(store.snapshotEncodes) snapshot")
+            }
+        }
+    }
+
+    func testCacheReplaysOnlyCompleteFramesAndRepairsTheTailOnAMiss() throws {
+        let dir = try cacheDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let snapshot = dir.appendingPathComponent(Cache.filename)
+        let journal = dir.appendingPathComponent(Cache.journalFilename)
+        var store = Cache.Store(modelIdentity: cacheModel)
+        // A pre-upgrade v2 file can seed a fresh journal.
+        store.insert(key: cacheKey(1), entry: cacheEntry)
+        try store.saveAtomically(to: dir)
+        let original = try Data(contentsOf: snapshot)
+        store = Cache.Store.load(directory: dir, modelIdentity: cacheModel)
+        store.record(key: cacheKey(2), entry: cacheEntry, in: dir)
+        let first = try Data(contentsOf: journal)
+        store = Cache.Store.load(directory: dir, modelIdentity: cacheModel)
+        store.record(key: cacheKey(3), entry: cacheEntry, in: dir)
+        XCTAssertEqual(try Data(contentsOf: snapshot), original)
+        let complete = try Data(contentsOf: journal)
+        XCTAssertEqual(Cache.Store.load(directory: dir, modelIdentity: cacheModel).count, 3)
+        XCTAssertEqual(Cache.Store.load(directory: dir, modelIdentity: "other").count, 0)
+        for file in [snapshot, journal] {
+            let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
+            XCTAssertEqual(permissions?.intValue, 0o600)
+        }
+        var corrupt = complete
+        corrupt[corrupt.count - 1] ^= 0x80
+        for partial in [corrupt, first + Data([1]), complete.dropLast(1), first + Data(repeating: 255, count: 40)] {
+            try partial.write(to: journal)
+            XCTAssertEqual(Cache.Store.load(directory: dir, modelIdentity: cacheModel).count, 2)
+        }
+        var recovered = Cache.Store.load(directory: dir, modelIdentity: cacheModel)
+        recovered.record(key: cacheKey(4), entry: cacheEntry, in: dir)
+        XCTAssertEqual(recovered.snapshotEncodes, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
+        recovered.record(key: cacheKey(5), entry: cacheEntry, in: dir)
+        XCTAssertEqual(Cache.Store.load(directory: dir, modelIdentity: cacheModel).count, 4)
+        // Crash between installing the new snapshot and removing the old journal.
+        try complete.write(to: journal)
+        XCTAssertEqual(Cache.Store.load(directory: dir, modelIdentity: cacheModel).count, 3)
+        Cache.Store.remove(in: dir)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: snapshot.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
+    }
+
+    func testCacheRejectsLinksAndStopsAfterAFailedWrite() throws {
+        let dir = try cacheDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fm = FileManager.default
+        let decoy = dir.appendingPathComponent("unrelated")
+        let journal = dir.appendingPathComponent(Cache.journalFilename)
+        let snapshot = dir.appendingPathComponent(Cache.filename)
+        let original = Data("untouched".utf8)
+        try original.write(to: decoy)
+        for hardLink in [false, true] {
+            var store = Cache.Store(modelIdentity: cacheModel)
+            store.record(key: cacheKey(1), entry: cacheEntry, in: dir)
+            store.record(key: cacheKey(2), entry: cacheEntry, in: dir)
+            try fm.removeItem(at: journal)
+            if hardLink {
+                try fm.linkItem(at: decoy, to: journal)
+            } else {
+                try fm.createSymbolicLink(at: journal, withDestinationURL: decoy)
+            }
+            store.record(key: cacheKey(3), entry: cacheEntry, in: dir)
+            XCTAssertEqual(store.count, 2)
+            XCTAssertEqual(Cache.Store.load(directory: dir, modelIdentity: cacheModel).count, 1)
+            Cache.Store.remove(in: dir)
+            XCTAssertEqual(try Data(contentsOf: decoy), original)
+            try fm.removeItem(at: journal)
+        }
+        try fm.createSymbolicLink(at: snapshot, withDestinationURL: decoy)
+        var unavailable = Cache.Store(modelIdentity: cacheModel)
+        for i in 1...100 { unavailable.record(key: cacheKey(i), entry: cacheEntry, in: dir) }
+        XCTAssertEqual(unavailable.snapshotEncodes, 1)
+        XCTAssertEqual(unavailable.bytesWritten, 0)
+        XCTAssertEqual(unavailable.count, 0)
+        XCTAssertEqual(try Data(contentsOf: decoy), original)
+    }
+
+    func testFailedRepairLeavesBothPriorFilesAlone() throws {
+        let dir = try cacheDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let snapshot = dir.appendingPathComponent(Cache.filename)
+        let journal = dir.appendingPathComponent(Cache.journalFilename)
+        var store = Cache.Store(modelIdentity: cacheModel)
+        for i in 1...3 { store.record(key: cacheKey(i), entry: cacheEntry, in: dir) }
+        let original = try Data(contentsOf: snapshot)
+        let torn = try Data(contentsOf: journal).dropLast()
+        try torn.write(to: journal)
+        var recovering = Cache.Store.load(directory: dir, modelIdentity: cacheModel)
+        XCTAssertEqual(recovering.count, 2)
+        // A second link makes replacement unsafe, independently of the test user's privileges.
+        let link = dir.appendingPathComponent("second-link")
+        try FileManager.default.linkItem(at: snapshot, to: link)
+        recovering.record(key: cacheKey(4), entry: cacheEntry, in: dir)
+        recovering.record(key: cacheKey(5), entry: cacheEntry, in: dir)
+        XCTAssertEqual(recovering.snapshotEncodes, 1)
+        XCTAssertEqual(recovering.count, 2)
+        XCTAssertEqual(try Data(contentsOf: snapshot), original)
+        XCTAssertEqual(try Data(contentsOf: journal), torn)
+        try FileManager.default.removeItem(at: link)
+        XCTAssertEqual(Cache.Store.load(directory: dir, modelIdentity: cacheModel).count, 2)
+    }
+
+    func testCacheRejectsInvalidOrOversizedEntriesAndBoundsCombinedFiles() throws {
+        let dir = try cacheDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var store = Cache.Store(modelIdentity: cacheModel)
+        store.record(key: "bad", entry: cacheEntry, in: dir)
+        let invalid = Cache.Entry(sampleCount: -1, text: "bad", language: "und", relativeWords: [])
+        store.record(key: cacheKey(1), entry: invalid, in: dir)
+        XCTAssertEqual(store.count, 0)
+        store.record(key: cacheKey(1), entry: cacheEntry, in: dir)
+        store.record(key: cacheKey(2), entry: cacheEntry, in: dir)
+        let used = store.bytesWritten
+        let large = Cache.Entry(sampleCount: 16000, text: String(repeating: "x", count: Cache.maxCacheFileBytes - used),
+                                language: "en", relativeWords: [])
+        for i in 3...100 { store.record(key: cacheKey(i), entry: large, in: dir) }
+        XCTAssertEqual(store.count, 2)
+        XCTAssertEqual(store.snapshotEncodes, 1)
+        XCTAssertEqual(store.bytesWritten, used)
+        let size = try Data(contentsOf: dir.appendingPathComponent(Cache.filename)).count
+        let handle = try FileHandle(forWritingTo: dir.appendingPathComponent(Cache.journalFilename))
+        try handle.truncate(atOffset: UInt64(Cache.maxCacheFileBytes - size + 1))
+        try handle.close()
+        XCTAssertEqual(Cache.Store.load(directory: dir, modelIdentity: cacheModel).count, 1)
+    }
+
     private func expandPCM(_ spec: [String: Any]) throws -> [Float] {
         let encoding = try XCTUnwrap(spec["encoding"] as? String)
         if encoding == "f32le-patterns" {
