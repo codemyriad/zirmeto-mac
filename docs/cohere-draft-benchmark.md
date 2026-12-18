@@ -52,9 +52,11 @@ This can miss a same-size edit after installation. Unleased and standalone files
 require the pinned digest, as does a surviving job file after Remove. The cache identity
 uses the runtime digest already checked against the signed manifest.
 
-On an M4, before adding the hard link check, checking the lease and the 334,728,224-byte GGUF took 0.125 ms versus 122.28 ms
-for the full standalone check. These are medians of ten pairs using the same file with a warm
-filesystem cache and alternating order after one warm-up. They exclude loading the model.
+On an M4, checking the lease, hard link and size of the 334,728,224-byte GGUF took 0.157 ms
+versus 112.47 ms for the full standalone check. An optimized Swift test used a temporary
+installation, an active lease and two hard links to the same file. These are medians of ten
+pairs with a warm filesystem cache and alternating order after one warm-up. They exclude
+worker launch and model loading.
 
 For installation and standalone validation, the model digest now feeds CryptoKit from one reusable
 1 MiB buffer per file. It checks the size, cancellation and the complete SHA-256 through EOF.
