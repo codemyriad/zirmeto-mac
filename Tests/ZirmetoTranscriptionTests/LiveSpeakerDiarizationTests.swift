@@ -734,6 +734,124 @@ struct LiveSpeakerDiarizationTests {
 
     // MARK: - Finding 3: Early Short Utterances Receive Retroactive Diarized Speaker Reassignment
 
+    @Test func growingTracksDeliverClosedWordsBeforeAnotherSpeakerCall() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = UUID()
+        func grow(_ count: Int) throws {
+            let tracks = try ["sys", "mic"].enumerated().map { index, name in
+                let voiced = min(count, 20_000)
+                let wave = [Float](repeating: index == 0 ? 0.25 : -0.5, count: voiced)
+                    + [Float](repeating: 0, count: count - voiced)
+                let file = "track-\(name).wav"
+                try Self.writeWAV(url: dir.appendingPathComponent(file), samples: wave)
+                return RecordingTrack(id: name, label: name, kind: index == 0 ? "system" : "microphone",
+                                      file: file, sampleRate: 16_000, channels: 1, startOffsetMs: 0,
+                                      frames: UInt64(count), labelSource: "device")
+            }
+            try Self.writeSessionJSON(directory: dir, id: id, tracks: tracks)
+        }
+        try grow(4_000)
+        var now = 0
+        var calls: [String] = []
+        var speechStarts: [Int] = []
+        let diarizer = MockDiarizerBackend { samples in
+            calls.append("window")
+            now += 350
+            return [.init(startSample: 0, endSample: samples.count, speakerCluster: 0)]
+        }
+        let voices = MockVoiceEmbeddingBackend { _ in
+            calls.append("voice")
+            now += 200
+            return Self.unitVector(axis: 0)
+        }
+        let coordinator = LiveDiarizationCoordinator(
+            config: LiveDiarizationConfig(windowSamples: 16_000, stepSamples: 8_000,
+                                          minCleanSpeechSamplesForVoiceMatch: 16_000),
+            diarizer: diarizer, voiceBackend: voices, uiLanguage: .en
+        )
+        let follower = try SessionFollower(
+            directory: dir, modelIdentity: "backlog", maxBlockFrames: 40_000,
+            diarizationCoordinator: coordinator,
+            clock: { Double(now) / 1_000 },
+            makeDetector: { ConstantSpeechDetector() },
+            recognize: { samples in
+                speechStarts.append(now)
+                calls.append(samples[0] > 0 ? "sys" : "mic")
+                now += 80
+                return WhistleTranscript(text: "Hi", language: "en", words: [
+                    .init(word: "Hi", start: 0, end: 0.5, probability: 1)
+                ])
+            }
+        )
+        while try follower.step() {}
+        #expect(calls.isEmpty)
+        try grow(36_000)
+        for _ in 0..<20 {
+            let before = diarizer.callCount + voices.callCount
+            if try !follower.step() { break }
+            #expect(diarizer.callCount + voices.callCount - before <= 1)
+        }
+        #expect(Array(calls.prefix(2)) == ["sys", "mic"])
+        #expect(speechStarts == [0, 80])
+        #expect(follower.speechDiagnostics.worstClosedWait == 0)
+        #expect(follower.speechDiagnostics.level == .full)
+        #expect(diarizer.callCount > 0)
+        #expect(voices.callCount > 0)
+        #expect(follower.stats.segmentsRecognized == 2)
+    }
+
+    @Test(arguments: [false, true])
+    func thermalPauseDuringCatchUpStartsNoFurtherCallsEvenAtStop(resume: Bool) throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = "track-sys.wav"
+        let wave = [Float](repeating: 0.3, count: 40_000) + [Float](repeating: 0, count: 16_000)
+        try Self.writeWAV(url: dir.appendingPathComponent(file), samples: wave)
+        let track = RecordingTrack(id: "sys", label: "System", kind: "system", file: file,
+                                   sampleRate: 16_000, channels: 1, startOffsetMs: 0, frames: UInt64(wave.count))
+        try Self.writeSessionJSON(directory: dir, id: UUID(), tracks: [track])
+        weak var active: SessionFollower?
+        let diarizer = MockDiarizerBackend { samples in
+            // This callback runs while the coordinator owns its model lock.
+            active?.setSheddingLevel(.paused)
+            return [.init(startSample: 0, endSample: samples.count, speakerCluster: 0)]
+        }
+        let voice = MockVoiceEmbeddingBackend { _ in
+            Issue.record("pressure arrived during the preceding Sortformer call")
+            return Self.unitVector(axis: 0)
+        }
+        let config = LiveDiarizationConfig(windowSamples: 16_000, stepSamples: 8_000,
+                                            minCleanSpeechSamplesForVoiceMatch: 16_000)
+        let coordinator = LiveDiarizationCoordinator(config: config, diarizer: diarizer, voiceBackend: voice)
+        let follower = try SessionFollower(
+            directory: dir, modelIdentity: "thermal", maxBlockFrames: 56_000,
+            diarizationCoordinator: coordinator, makeDetector: { ConstantSpeechDetector() },
+            recognize: { _ in WhistleTranscript(text: "Hi", language: "en", words: []) }
+        )
+        active = follower
+        #expect(try follower.step())
+        #expect(follower.stats.segmentsRecognized == 1)
+        #expect(diarizer.callCount == 0)
+        #expect(try follower.step())
+        #expect(follower.isPaused)
+        #expect(try !follower.step())
+        if resume {
+            follower.setSheddingLevel(.asrOnly)
+            #expect(try follower.step()) // deliver the already completed speaker call once
+            #expect(try !follower.step())
+        }
+        follower.cancel()
+        let snap = try #require(follower.takeLiveDiarizationSnapshots()["sys"])
+        #expect(snap.wasShed)
+        #expect(snap.wasInterrupted)
+        #expect(diarizer.callCount == 1)
+        #expect(voice.callCount == 0)
+        #expect(follower.takeVerifiedPrefixes().values.flatMap(\.segments).count == 1)
+    }
+
     @Test func earlyShortUtterancesReceiveRetroactiveDiarizedSpeakerReassignmentPreservingSegmentIDs() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zirmeto-early-relabel-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -949,10 +1067,13 @@ struct LiveSpeakerDiarizationTests {
         let asrCallsBeforeStop = liveAsrCalls.count
         #expect(asrCallsBeforeStop >= 1)
 
+        follower.cancel()
         // Rolling live snapshot marks isBatchEquivalent == false so Stop still runs offline
         // diarization to guarantee exact batch parity.
         let snapshots = follower.takeLiveDiarizationSnapshots()
         let liveSnap = try #require(snapshots["sys"])
+        #expect(liveSnap.wasShed)
+        #expect(liveSnap.wasInterrupted)
         #expect(!liveSnap.isBatchEquivalent)
         let liveClusters = Set(liveSnap.spans.map(\.speakerCluster))
         #expect(liveClusters.count >= 2)
@@ -1862,14 +1983,8 @@ struct LiveSpeakerDiarizationTests {
             uiLanguage: .en
         )
 
-        final class Collector: @unchecked Sendable {
-            private let lock = NSLock()
-            var segments: [LiveTranscriptSegment] = []
-            var updates: [LiveSpeakerInfo] = []
-            func add(_ seg: LiveTranscriptSegment) { lock.lock(); segments.append(seg); lock.unlock() }
-            func update(_ spk: LiveSpeakerInfo) { lock.lock(); updates.append(spk); lock.unlock() }
-        }
-        let collector = Collector()
+        let store = LiveTranscriptStore()
+        let folderKey = dir.path
 
         let follower = try SessionFollower(
             directory: dir,
@@ -1882,20 +1997,27 @@ struct LiveSpeakerDiarizationTests {
                 let dur = Double(samples.count) / Double(sr)
                 return WhistleTranscript(text: "Hello", language: "en", words: [.init(word: "Hello", start: 0, end: dur, probability: 0.99)])
             },
-            onSegment: { collector.add($0) },
-            onSpeakerUpdate: { collector.update($0) }
+            onSegment: { store.append($0, for: folderKey) },
+            onSpeakerUpdate: { store.updateSpeaker($0, for: folderKey) }
         )
+        while store.count(for: folderKey) < 3, try follower.step() {}
+        let initial = store.snapshot(for: folderKey)
+        #expect(initial.count == 3)
+        #expect(voiceBackend.callCount == 0)
+        #expect(initial.allSatisfy { $0.speaker?.provenance == .track })
         while try follower.step() {}
 
         #expect(diarizer.callCount == 0)
-        let r1Seg = try #require(collector.segments.first { $0.trackId == "r1" })
-        let r2Seg = try #require(collector.segments.first { $0.trackId == "r2" })
-        let micSeg = try #require(collector.segments.first { $0.trackId == "mic" })
+        #expect(voiceBackend.callCount == 2)
+        #expect(store.snapshot(for: folderKey).map(\.id) == initial.map(\.id))
+        let r1Seg = try #require(initial.first { $0.trackId == "r1" })
+        let r2Seg = try #require(initial.first { $0.trackId == "r2" })
+        let micSeg = try #require(initial.first { $0.trackId == "mic" })
 
-        #expect(r1Seg.speaker?.provenance == .auto)
-        #expect(r1Seg.speaker?.name == "Alice")
-        #expect(r2Seg.speaker?.provenance == .auto)
-        #expect(r2Seg.speaker?.name == "Bob")
+        #expect(store.resolvedSpeaker(for: r1Seg, in: folderKey)?.provenance == .auto)
+        #expect(store.resolvedSpeaker(for: r1Seg, in: folderKey)?.name == "Alice")
+        #expect(store.resolvedSpeaker(for: r2Seg, in: folderKey)?.provenance == .auto)
+        #expect(store.resolvedSpeaker(for: r2Seg, in: folderKey)?.name == "Bob")
         #expect(micSeg.speaker?.id == "me")
         #expect(micSeg.speaker?.name == "You")
         #expect(micSeg.speaker?.provenance == .track)

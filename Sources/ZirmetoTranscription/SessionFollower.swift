@@ -30,6 +30,11 @@ public final class SessionFollower {
         let header: MeetingAudioDecoder.CanonicalWAVHeader
         var startOffsetMs: Double?
         var consumedFrames: Int = 0
+        var committedFrames = 0
+        var unavailable = false
+        var lastGrowth: TimeInterval?
+        var lastFrameQuiet = false
+        var pendingSince: TimeInterval?
         var prefixHasher = SHA256()
         var resampler: MeetingResampler
         let detector: any SpeechProbabilityProvider
@@ -70,6 +75,7 @@ public final class SessionFollower {
             retryingHead = false
             pendingSegmentHead += 1
             if pendingSegmentHead >= pendingSegments.count {
+                pendingSince = nil
                 pendingSegments.removeAll(keepingCapacity: true)
                 pendingSegmentHead = 0
             }
@@ -139,6 +145,14 @@ public final class SessionFollower {
     private var cancelled = false
     private var paused = false
     private var sheddingLevel: LiveSheddingLevel = .full
+    private var shedRequested = false
+    private let backlog: LiveSpeechBacklog
+    private var nextSpeakerTrack = 0
+    private var deferredSpeakerResult: (track: TrackState, updates: [LiveSpeakerInfo])?
+
+    public var speechDiagnostics: LiveSpeechDiagnostics {
+        backlog.snapshot(resource: currentSheddingLevel)
+    }
 
     private var tracks: [String: TrackState] = [:]
     private var trackColourSlots: [String: Int] = [:]
@@ -156,6 +170,7 @@ public final class SessionFollower {
         youLabel: String = LibraryLocalization.shared.text("live.speaker.you"),
         othersLabel: String = LibraryLocalization.shared.text("live.speaker.others"),
         diarizationCoordinator: LiveDiarizationCoordinator? = nil,
+        clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         makeDetector: @escaping () throws -> any SpeechProbabilityProvider,
         recognize: @escaping ([Float]) throws -> WhistleTranscript,
         onSegment: (@Sendable (LiveTranscriptSegment) -> Void)? = nil,
@@ -173,6 +188,7 @@ public final class SessionFollower {
         self.youLabel = youLabel
         self.othersLabel = othersLabel
         self.diarizationCoordinator = diarizationCoordinator
+        self.backlog = LiveSpeechBacklog(clock: clock)
         self.maxBlockFrames = max(512, maxBlockFrames)
         self.makeDetector = makeDetector
         self.recognize = recognize
@@ -204,25 +220,26 @@ public final class SessionFollower {
         condition.lock()
         sheddingLevel = level
         paused = (level == .paused)
+        backlog.setPaused(paused)
+        if !level.allowsDiarization { shedRequested = true }
         condition.broadcast()
         condition.unlock()
-        if !level.allowsDiarization {
-            diarizationCoordinator?.markShed()
-        }
     }
 
     public func pause() {
         condition.lock()
         paused = true
         sheddingLevel = .paused
+        backlog.setPaused(true)
+        shedRequested = true
         condition.broadcast()
         condition.unlock()
-        diarizationCoordinator?.markShed()
     }
 
     public func resume() {
         condition.lock()
         paused = false
+        backlog.setPaused(false)
         if sheddingLevel == .paused {
             sheddingLevel = .full
         }
@@ -235,6 +252,16 @@ public final class SessionFollower {
         cancelled = true
         condition.broadcast()
         condition.unlock()
+    }
+
+    // A control callback must never wait for the coordinator lock held by a
+    // native call. Apply the request on the follower, even after a rapid resume.
+    private func applyRequestedShedding() {
+        condition.lock()
+        let requested = shedRequested
+        shedRequested = false
+        condition.unlock()
+        if requested { diarizationCoordinator?.markShed() }
     }
 
     /// Stop optional work on cancellation or sustained recognition failure. Capture and batch run independently.
@@ -269,30 +296,37 @@ public final class SessionFollower {
     }
 
     /// Performs one fair-scheduled block step across active tracks.
-    /// Returns true for a block or recognition attempt. A suspended follower leaves remaining audio for Stop.
+    /// Returns true for a block, recognition attempt or bounded speaker work.
+    /// A suspended follower leaves remaining audio for Stop.
     @discardableResult
     public func step() throws -> Bool {
         if isCancelled || isPaused || recognitionSuspended { return false }
+        applyRequestedShedding()
         refreshManifest()
-        if isCancelled || isPaused { return false }
-        if try drainPendingSegments() { return true }
-        if let diarizationCoordinator {
-            for speaker in diarizationCoordinator.refreshSavedVoices() {
-                onSpeakerUpdate?(speaker)
-            }
-        }
         if isCancelled || isPaused { return false }
 
         // Find all tracks with committed physical frames beyond the FIR right-halo margin.
         var ready: [(state: TrackState, readableFrames: Int)] = []
+        let now = backlog.now
         for state in tracks.values {
-            guard let physicalFrames = physicalFrameCount(url: state.url, header: state.header) else { continue }
+            guard let physicalFrames = physicalFrameCount(url: state.url, header: state.header) else {
+                state.unavailable = true
+                continue
+            }
+            state.unavailable = false
+            if physicalFrames > state.committedFrames || state.lastGrowth == nil { state.lastGrowth = now }
+            state.committedFrames = physicalFrames
             let readable = max(0, physicalFrames - state.haloFrames)
             if readable > state.consumedFrames {
                 ready.append((state, readable))
             }
         }
-        guard !ready.isEmpty else { return false }
+        observeBacklog()
+        if try drainPendingSegments() { return true }
+        // Never start a second model call on the same input observation.
+        // Re-read both tracks even when a catch-up window found no speakers.
+        guard !ready.isEmpty else { return serviceSpeakerWork() }
+        if isCancelled || isPaused { return false }
 
         // Fair scheduling: pick the ready track with the earliest session time (tie-break by manifest order).
         ready.sort { a, b in
@@ -326,30 +360,96 @@ public final class SessionFollower {
             try state.stream.seekToEnd()
             try resampled.withUnsafeBytes { try state.stream.write(contentsOf: $0) }
             state.sampleCount += resampled.count
-            if state.isMixedTrack, let diarizationCoordinator {
-                let updatedSpeakers = diarizationCoordinator.appendSamples(
-                    resampled,
-                    for: state.id,
-                    sheddingLevel: currentSheddingLevel
-                )
-                for speaker in updatedSpeakers {
-                    onSpeakerUpdate?(speaker)
-                }
-                applySpeakerMerges(for: state, using: diarizationCoordinator)
-                reassignAwaitingSegments(for: state, using: diarizationCoordinator)
+            let newlyClosed = try state.gate.feed(resampled) { frame in
+                let probability = try state.detector.probability(frame)
+                state.lastFrameQuiet = probability < 0.35
+                return probability
             }
-            let newlyClosed = try state.gate.feed(resampled, probability: state.detector.probability)
             state.segments.append(contentsOf: newlyClosed)
             stats.segmentsClosed += newlyClosed.count
             if !newlyClosed.isEmpty {
+                state.pendingSince = backlog.now
                 state.pendingSegments.append(contentsOf: newlyClosed)
+            }
+            if state.isMixedTrack, let diarizationCoordinator {
+                diarizationCoordinator.stageSamples(resampled, for: state.id, level: speechDiagnostics.level)
+                // A window can no longer reach older skipped lines. They keep
+                // their track labels until final processing. Do not retry every
+                // skipped line in the entire meeting on every later window.
+                let config = diarizationCoordinator.config
+                let earliest = max(0, state.sampleCount - config.windowSamples - config.stepSamples)
+                if let first = state.awaitingDiarization.first, first.endSample <= earliest {
+                    state.awaitingDiarization.removeAll { $0.endSample <= earliest }
+                }
             }
         }
 
         state.consumedFrames += actualFrames
         stats.blocksDecoded += 1
+        reportPending()
+        observeBacklog()
         _ = try drainPendingSegments()
         return true
+    }
+
+    private func observeBacklog() {
+        let now = backlog.now
+        let readings = tracks.values.sorted { $0.order < $1.order }.map { state in
+            let readable = max(0, state.committedFrames - state.haloFrames)
+            let status: LiveSpeechDiagnostics.Track.State
+            if state.unavailable { status = .stalled }
+            else if readable > state.consumedFrames { status = .catchingUp }
+            else if now - (state.lastGrowth ?? now) >= 2 { status = .stalled }
+            else { status = state.lastFrameQuiet ? .quiet : .waiting }
+            return LiveSpeechDiagnostics.Track(committedFrames: state.committedFrames, readableFrames: readable,
+                                               consumedFrames: state.consumedFrames, sampleRate: state.header.sampleRate,
+                                               state: status)
+        }
+        backlog.observe(readings)
+    }
+
+    private func reportPending() {
+        let count = tracks.values.reduce(0) { $0 + $1.pendingSegments.count - $1.pendingSegmentHead }
+        backlog.pending(count: count, since: tracks.values.compactMap(\.pendingSince).min())
+    }
+
+    private func serviceSpeakerWork() -> Bool {
+        guard let coordinator = diarizationCoordinator, !isCancelled, !isPaused else { return false }
+        if let result = deferredSpeakerResult {
+            deferredSpeakerResult = nil
+            publishSpeakerResult(result.updates, for: result.track, using: coordinator)
+            return true
+        }
+        for speaker in coordinator.refreshSavedVoices() { onSpeakerUpdate?(speaker) }
+        let candidates = tracks.values.filter { $0.isMixedTrack || $0.isVoiceMatchEligible }
+            .sorted { $0.order < $1.order }
+        for offset in candidates.indices {
+            let index = (nextSpeakerTrack + offset) % candidates.count
+            let track = candidates[index]
+            let level = speechDiagnostics.level
+            guard !isCancelled, level.allowsDiarization else { return false }
+            guard let updates = coordinator.serviceOneCall(for: track.id, level: level) else { continue }
+            nextSpeakerTrack = index + 1
+            applyRequestedShedding()
+            // A pause during the call can otherwise lose the last assignment
+            // permanently when no more samples arrive on this track.
+            if !isCancelled {
+                if isPaused { deferredSpeakerResult = (track, updates) }
+                else { publishSpeakerResult(updates, for: track, using: coordinator) }
+            }
+            return true
+        }
+        return false
+    }
+
+    private func publishSpeakerResult(
+        _ updates: [LiveSpeakerInfo], for track: TrackState, using coordinator: LiveDiarizationCoordinator
+    ) {
+        for speaker in updates { onSpeakerUpdate?(speaker) }
+        if track.isMixedTrack {
+            applySpeakerMerges(for: track, using: coordinator)
+            reassignAwaitingSegments(for: track, using: coordinator)
+        }
     }
 
     @discardableResult
@@ -377,6 +477,7 @@ public final class SessionFollower {
                 return true
             }
             state.consumePendingSegment()
+            reportPending()
             drainedAny = true
         }
         return drainedAny
@@ -398,7 +499,7 @@ public final class SessionFollower {
         } else {
             let transcript: WhistleTranscript
             do {
-                transcript = try recognize(samples)
+                transcript = try backlog.decode(samples: samples.count) { try recognize(samples) }
             } catch {
                 if isCancelled || isPaused { return .retryLater }
                 if error is CancellationError { return .advance }
@@ -432,7 +533,7 @@ public final class SessionFollower {
                 samples,
                 for: state.id,
                 speaker: state.trackSpeaker,
-                sheddingLevel: currentSheddingLevel
+                sheddingLevel: max(.noVoiceMatch, currentSheddingLevel)
             )
             for speaker in updatedSpeakers {
                 onSpeakerUpdate?(speaker)
@@ -470,10 +571,13 @@ public final class SessionFollower {
     /// `LiveDiarizationBatchEquivalenceGate`.
     public func takeLiveDiarizationSnapshots() -> [String: LiveDiarizationSnapshot] {
         guard !recognitionSuspended, let diarizationCoordinator else { return [:] }
-        let level = currentSheddingLevel
+        applyRequestedShedding()
+        let level = speechDiagnostics.level
         var result: [String: LiveDiarizationSnapshot] = [:]
         for state in tracks.values where state.isMixedTrack {
-            let updatedSpeakers = diarizationCoordinator.flushTrack(state.id, sheddingLevel: level)
+            // Stop hands incomplete windows to the verified offline pass. It must
+            // never enqueue more model calls while draining a cancelled worker.
+            let updatedSpeakers = isCancelled ? [] : diarizationCoordinator.flushTrack(state.id, sheddingLevel: level)
             for speaker in updatedSpeakers {
                 onSpeakerUpdate?(speaker)
             }
@@ -634,6 +738,8 @@ public final class SessionFollower {
                 let wasVoiceMatchEligible = existing.isVoiceMatchEligible
                 existing.isMixedTrack = isMixed
                 existing.isVoiceMatchEligible = isVoiceMatchEligible
+                if (wasMixed != isMixed || wasVoiceMatchEligible != isVoiceMatchEligible),
+                   deferredSpeakerResult?.track === existing { deferredSpeakerResult = nil }
                 if wasMixed && !isMixed {
                     existing.awaitingDiarization.removeAll()
                     diarizationCoordinator?.discardTrack(existing.id)
@@ -738,6 +844,8 @@ public final class SessionFollowerController: @unchecked Sendable {
     private var savedDiarizationSnapshots: (meetingPath: String, snapshots: [String: LiveDiarizationSnapshot])?
 
     public init() {}
+
+    public var speechDiagnostics: LiveSpeechDiagnostics? { active?.box.follower.speechDiagnostics }
 
     public func start(
         directory: URL,
