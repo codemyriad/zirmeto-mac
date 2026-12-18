@@ -127,7 +127,6 @@ jobs:
           python3 scripts/test-dmg-layout.py
           python3 scripts/test-signing-identifiers.py
           python3 scripts/test-native-host-staging.py
-          python3 scripts/test-llama-sandbox.py
           python3 Tests/ZirmetoLibraryTests/LibraryVectors/make.py UITests/Fixtures/Library
           python3 - <<'PY'
           from pathlib import Path

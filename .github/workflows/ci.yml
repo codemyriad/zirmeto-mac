@@ -500,6 +500,7 @@ jobs:
         codesign --force --sign - --options 0 --timestamp=none --entitlements Zirmeto/Zirmeto.entitlements build/Build/Products/Debug/Zirmeto.app
         python3 scripts/check-parakeet-bundle.py build/Build/Products/Debug/Zirmeto.app
         python3 scripts/test-model-network-app.py build/Build/Products/Debug/Zirmeto.app --output build/parakeet-app-reports/network.json
+        python3 scripts/test-llama-sandbox.py --app build/Build/Products/Debug/Zirmeto.app
         python3 scripts/test-parakeet-app.py build/Build/Products/Debug/Zirmeto.app --model "$ZIRMETO_PARAKEET_MODEL" --report build/parakeet-app-reports/app.json
     - uses: actions/upload-artifact@v7
       continue-on-error: true
