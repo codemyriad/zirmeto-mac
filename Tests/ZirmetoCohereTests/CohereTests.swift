@@ -216,7 +216,7 @@ struct CohereTests {
         #expect(engine.cacheModelIdentity == arm64CPU)
     }
 
-    @Test func pinnedAutoCJKPatchDigestMatchesPinsJson() throws {
+    @Test func pinnedCoherePatchDigestsMatchPinsJson() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -224,11 +224,13 @@ struct CohereTests {
         let pinsData = try Data(contentsOf: root.appendingPathComponent("Cohere/pins.json"))
         let pins = try #require(JSONSerialization.jsonObject(with: pinsData) as? [String: Any])
         let patches = try #require(pins["patches"] as? [[String: String]])
-        let autoCJK = try #require(patches.first { $0["name"] == "transcribe-auto-cjk.patch" })
-        let patchURL = root.appendingPathComponent("Cohere/transcribe-auto-cjk.patch")
-        let patchData = try Data(contentsOf: patchURL)
-        let actualSHA = SHA256.hash(data: patchData).map { String(format: "%02x", $0) }.joined()
-        #expect(actualSHA == autoCJK["sha256"])
+        #expect(patches.compactMap { $0["name"] } == ["transcribe-auto-cjk.patch", "transcribe-cpu-pool.patch"])
+        for patch in patches {
+            let name = try #require(patch["name"])
+            let patchData = try Data(contentsOf: root.appendingPathComponent("Cohere").appendingPathComponent(name))
+            let actualSHA = SHA256.hash(data: patchData).map { String(format: "%02x", $0) }.joined()
+            #expect(actualSHA == patch["sha256"])
+        }
     }
 
     @Test func mixedEnglishMandarinWordsPreserveOrderAndPrecision() throws {
