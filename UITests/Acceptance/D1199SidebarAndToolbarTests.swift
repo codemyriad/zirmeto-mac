@@ -430,12 +430,15 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
 
             // D-1647: Import and the live pill intentionally stay visible with the
             // sidebar closed. Require the actual list before moving to another scenario.
+            let commands = window.staticTexts["sidebar-command-count"].firstMatch
+            var expectedCommands = 0
             func verifySidebar(open: Bool, phase: String, iteration: Int) -> Bool {
                 let outline = window.outlines.firstMatch
                 let pill = window.descendants(matching: .any)["toolbar-live-pill"].firstMatch
                 let ready = waitFor({
                     guard window.exists, importBtn.exists, importBtn.isHittable,
-                          pill.exists, pill.isHittable else { return false }
+                          pill.exists, pill.isHittable, commands.exists,
+                          self.visibleText(commands) == String(expectedCommands) else { return false }
                     if isMacOS26OrLater {
                         guard sidebarToggle.exists, sidebarToggle.isHittable,
                               sidebarToggle.label == (open ? "Hide Sidebar" : "Show Sidebar") else { return false }
@@ -456,7 +459,8 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                     if window.exists {
                         _ = attachWindowScreenshot(window, name: "d1647-\(phase)-\(size)-\(iteration)")
                     }
-                    XCTFail("[D-1647] \(phase) failed at \(size) iteration \(iteration), toggle \(label), \(rows)")
+                    let received = commands.exists ? visibleText(commands) : "missing"
+                    XCTFail("[D-1647] \(phase) failed at \(size) iteration \(iteration), toggle \(label), \(rows), commands \(received)/\(expectedCommands)")
                     return false
                 }
                 return true
@@ -532,13 +536,16 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 // Keep the commands adjacent to exercise a reopen during collapse.
                 app.typeKey("s", modifierFlags: [.command, .control])
                 app.typeKey("s", modifierFlags: [.command, .control])
+                expectedCommands += 2
                 guard verifySidebar(open: true, phase: "rapid-reopen", iteration: iteration) else { return }
                 checkLivePill(scenario: "sidebar-reopened", iteration: iteration)
                 if iteration == 1 {
                     // Separately prove each shortcut takes effect, once per window size.
                     app.typeKey("s", modifierFlags: [.command, .control])
+                    expectedCommands += 1
                     guard verifySidebar(open: false, phase: "close", iteration: iteration) else { return }
                     app.typeKey("s", modifierFlags: [.command, .control])
+                    expectedCommands += 1
                     guard verifySidebar(open: true, phase: "reopen", iteration: iteration) else { return }
                     checkLivePill(scenario: "sidebar-normal-reopened", iteration: iteration)
                 }

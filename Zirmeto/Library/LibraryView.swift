@@ -43,6 +43,9 @@ struct LibraryView: View {
     @State private var toolbarWidth: CGFloat = Self.initialWindowWidth
     @State private var columnVisibility: NavigationSplitViewVisibility = Self.initialIsNarrow ? .detailOnly : .all
     @State private var dockedToggles = DockedSidebarToggles()
+    #if DEBUG
+    @State private var fixtureSidebarCommands = 0
+    #endif
     @State private var toolbarInSidebar = !Self.initialIsNarrow
     @State private var userHidSidebar = false
     @State private var autoCollapsedSidebar = Self.initialIsNarrow
@@ -405,6 +408,8 @@ struct LibraryView: View {
             if RecordingFixture.enabled {
                 Text(CaptureNotifications.savedFixtureTitles.joined(separator:"\n")).font(.system(size:1))
                     .frame(width:1,height:1).opacity(0.01).accessibilityIdentifier("recording-notification-fixture")
+                Text(verbatim: String(fixtureSidebarCommands)).font(.system(size:1))
+                    .frame(width:1,height:1).opacity(0.01).accessibilityIdentifier("sidebar-command-count")
             }
         }
         #endif
@@ -430,6 +435,9 @@ struct LibraryView: View {
             openSelection(userInitiated: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: .zirmetoToggleSidebar)) { _ in
+            #if DEBUG
+            if RecordingFixture.enabled { fixtureSidebarCommands += 1 }
+            #endif
             toggleSidebar()
         }
         .onChange(of: store.selectedKeys) { _, _ in
@@ -529,7 +537,13 @@ struct LibraryView: View {
         return nil
     }
     private var split: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
+        NavigationSplitView(columnVisibility: Binding(
+            get: { columnVisibility },
+            set: { value, transaction in
+                guard dockedToggles.acceptsNativeVisibility(value != .detailOnly) else { return }
+                $columnVisibility.transaction(transaction).wrappedValue = value
+            }
+        )) {
             sidebarColumn(isFloating: false)
                 .zirmetoSidebarBackground()
                 .accessibilityHidden(isNarrowWindow || columnVisibility == .detailOnly)
@@ -683,7 +697,7 @@ struct LibraryView: View {
                     columnVisibility = .detailOnly
                 } completion: {
                     handOverLegacyToolbarIfNeeded()
-                    finishDockedToggle(toggle)
+                    finishDockedToggle(toggle, source: .swiftUI)
                 }
             } else {
                 collapsedWithoutAnimation = true
@@ -712,7 +726,7 @@ struct LibraryView: View {
                 withAnimation(Self.sidebarSlideAnimation, completionCriteria: .removed) {
                     columnVisibility = visibility
                 } completion: {
-                    finishDockedToggle(toggle)
+                    finishDockedToggle(toggle, source: .swiftUI)
                 }
             } else {
                 toolbarInSidebar = true
@@ -725,7 +739,7 @@ struct LibraryView: View {
                         guard !isNarrowWindow else { return }
                         if let toggle, dockedToggles.current != toggle { return }
                         columnVisibility = visibility
-                        finishDockedToggle(toggle)
+                        finishDockedToggle(toggle, source: .swiftUI)
                     }
                 } else {
                     var transaction = Transaction()
@@ -801,10 +815,19 @@ struct LibraryView: View {
 
     private func runDockedToggle(_ toggle: DockedSidebarToggles.Transition) {
         setDockedSidebarVisibility(toggle.show ? .all : .detailOnly, animate: true, toggle: toggle)
+        guard let window = windowRef.window else {
+            finishDockedToggle(toggle, source: .splitView)
+            return
+        }
+        MeetingTitlebarOverlayController.controller(for: window).whenSidebarSettled(show: toggle.show) {
+            finishDockedToggle(toggle, source: .splitView)
+        }
     }
 
-    private func finishDockedToggle(_ toggle: DockedSidebarToggles.Transition?) {
-        guard let toggle, !isNarrowWindow, let next = dockedToggles.finished(toggle) else { return }
+    private func finishDockedToggle(_ toggle: DockedSidebarToggles.Transition?,
+                                    source: DockedSidebarToggles.Completion) {
+        guard let toggle, !isNarrowWindow,
+              let next = dockedToggles.finished(toggle, source: source) else { return }
         runDockedToggle(next)
     }
 
