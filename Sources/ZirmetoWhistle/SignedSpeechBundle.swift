@@ -37,9 +37,18 @@ public struct SignedSpeechBundle {
         return try JSONDecoder().decode([String:String].self,from:WhistleIO.readRegular(file,maximum:65536))
     }
     public func framework(_ name: String, manifest namespace: String) throws -> URL {
+        try checkedFramework(name, manifest: namespace).url
+    }
+
+    /// Cohere uses the verified runtime digest in the recognition cache key.
+    package func checkedFramework(_ name: String, manifest namespace: String) throws -> (url: URL, sha256: String) {
         let file = try contained("Contents/Frameworks/" + name)
-        guard try manifest(namespace)[name] == WhistleAssets.sha(WhistleIO.readRegular(file,maximum:128 << 20)) else { throw WhistleFailure.library("signed engine checksum mismatch") }
-        return file
+        let expected = try manifest(namespace)[name]
+        let bytes = try WhistleIO.readRegular(file, maximum: 128 << 20)
+        guard !bytes.isEmpty, let expected, WhistleAssets.sha(bytes) == expected else {
+            throw WhistleFailure.library("signed engine checksum mismatch")
+        }
+        return (file, expected)
     }
     private func contained(_ path: String) throws -> URL {
         let file = app.appendingPathComponent(path).standardizedFileURL

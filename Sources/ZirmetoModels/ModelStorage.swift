@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
+import Darwin
 
 public enum ModelStorage {
     /// D-1662 / D-1666: Apply backup exclusion to existing model and staging directories
@@ -27,6 +28,23 @@ public enum ModelStorage {
         if ModelFiles.existingDirectory(staging) {
             ModelFiles.excludeFromBackup(staging)
         }
+    }
+
+    /// A signed worker can also be run from the command line. Only a hard link
+    /// to the installed revision can use the size check. After a concurrent
+    /// Remove, the worker can still verify the surviving job file by digest.
+    package static func isInstalledLink(_ file: URL, to pin: ModelPin, in appData: URL) -> Bool {
+        guard pin == .cohereNano || pin == .parakeetUltra else { return false }
+        let models = appData.appendingPathComponent("models")
+        let parent = models.appendingPathComponent(pin.id)
+        let revision = parent.appendingPathComponent(pin.sourceSHA256)
+        guard [appData, models, parent, revision].allSatisfy(ModelFiles.existingDirectory) else { return false }
+        let published = revision.appendingPathComponent(file.lastPathComponent)
+        var source = stat()
+        var job = stat()
+        return lstat(published.path, &source) == 0 && source.st_mode & S_IFMT == S_IFREG &&
+            source.st_uid == getuid() && source.st_nlink > 1 && lstat(file.path, &job) == 0 &&
+            source.st_dev == job.st_dev && source.st_ino == job.st_ino
     }
     /// Offline inventory. Installed speech models use the matching receipt,
     /// path and pinned byte counts. Installation still checks every digest.

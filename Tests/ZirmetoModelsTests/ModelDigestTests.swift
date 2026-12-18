@@ -5,6 +5,39 @@ import Testing
 @testable import ZirmetoModels
 
 struct ModelDigestTests {
+    @Test(arguments: [ModelPin.cohereNano, ModelPin.parakeetUltra])
+    func leasedWeightsMustLinkToThePublishedRevision(_ pin: ModelPin) throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: root) }
+        let revision = root.appendingPathComponent("models/" + pin.id + "/" + pin.sourceSHA256)
+        let job = root.appendingPathComponent("speech-jobs/job")
+        try files.createDirectory(at: revision, withIntermediateDirectories: true)
+        try files.createDirectory(at: job, withIntermediateDirectories: true)
+        let name = pin == .cohereNano ? "weights.gguf" : "encoder.int8.onnx"
+        let original = revision.appendingPathComponent(name)
+        let leased = job.appendingPathComponent(name)
+        let bytes = Data([1, 2, 3])
+        try bytes.write(to: original)
+        try files.linkItem(at: original, to: leased)
+        #expect(ModelStorage.isInstalledLink(leased, to: pin, in: root))
+
+        let moved = root.appendingPathComponent("moved")
+        try files.moveItem(at: revision, to: moved)
+        try files.createSymbolicLink(at: revision, withDestinationURL: moved)
+        #expect(!ModelStorage.isInstalledLink(leased, to: pin, in: root))
+        try files.removeItem(at: revision)
+        try files.moveItem(at: moved, to: revision)
+        try files.removeItem(at: original)
+        #expect(!ModelStorage.isInstalledLink(leased, to: pin, in: root))
+        #expect(try Data(contentsOf: leased) == bytes)
+
+        // A fresh install can have the same size and its own live job.
+        try bytes.write(to: original)
+        try files.linkItem(at: original, to: root.appendingPathComponent("another-link"))
+        #expect(!ModelStorage.isInstalledLink(leased, to: pin, in: root))
+    }
+
     private func fixture(_ bytes: Data) throws -> URL {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try bytes.write(to: path, options: .withoutOverwriting)

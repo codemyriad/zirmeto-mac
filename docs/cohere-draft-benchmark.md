@@ -47,10 +47,12 @@ native inference and saving the cache to disk.
 
 The installer verifies every model before publication. Inventory checks the receipt and exact
 sizes. For installed speech weights in a live job lease, the signed worker checks its parent's
-private directory, lease lock and regular-file sizes. This can miss a same-size edit after
-installation. Unleased and standalone files still require the pinned digest.
+private directory, lease lock, hard link to the installed revision and regular-file sizes.
+This can miss a same-size edit after installation. Unleased and standalone files still
+require the pinned digest, as does a surviving job file after Remove. The cache identity
+uses the runtime digest already checked against the signed manifest.
 
-On an M4, checking the lease and the 334,728,224-byte GGUF took 0.125 ms versus 122.28 ms
+On an M4, before adding the hard link check, checking the lease and the 334,728,224-byte GGUF took 0.125 ms versus 122.28 ms
 for the full standalone check. These are medians of ten pairs using the same file with a warm
 filesystem cache and alternating order after one warm-up. They exclude loading the model.
 

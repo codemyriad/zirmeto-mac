@@ -188,12 +188,13 @@ public struct ParakeetAssets {
     }
     private static func validated(runtime: URL, model: URL, signedBundle: SignedSpeechBundle? = nil) throws -> Self {
         let root = model.resolvingSymlinksInPath()
-        let leased = signedBundle != nil && SpeechScratch.isJobLease(model, in: ModelStorage.appData.appendingPathComponent("speech-jobs"))
+        let appData = ModelStorage.appData
+        let leased = signedBundle != nil && SpeechScratch.isJobLease(model, in: appData.appendingPathComponent("speech-jobs"))
         do {
             for (name,pin) in ParakeetPin.files {
                 try Task.checkCancellation()
                 let file = try contained(name,in:root)
-                if leased && name.hasSuffix(".onnx") {
+                if leased && name.hasSuffix(".onnx") && ModelStorage.isInstalledLink(file, to: .parakeetUltra, in: appData) {
                     try opened(file, maximum: pin.bytes, exact: pin.bytes).close()
                     continue
                 }
