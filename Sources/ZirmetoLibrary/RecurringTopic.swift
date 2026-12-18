@@ -212,7 +212,7 @@ public enum RecurringTopic {
         return nil
     }
 
-    static func recordingDay(_ meeting: LibraryMeeting) -> String? {
+    public static func recordingDay(_ meeting: LibraryMeeting) -> String? {
         guard let start = meeting.start else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")

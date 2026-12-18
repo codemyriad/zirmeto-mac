@@ -366,6 +366,9 @@ public enum LibraryImport {
             if trusted, let moments = MeetingMoments.importedMoments(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
                 metadata["moments"] = moments
             }
+            if trusted, let summary = MeetingSummaryStore.importedSummary(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
+                metadata["summary"] = summary
+            }
             if let title {
                 metadata["title"] = String(String.UnicodeScalarView(title.unicodeScalars.prefix(500)))
                 if trusted, Self.isOriginalUserTitle(title, in: file) { metadata["titleSource"] = "user" }
@@ -578,6 +581,9 @@ public enum LibraryImport {
             }
             if trusted, let moments = MeetingMoments.importedMoments(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
                 metadata["moments"] = moments
+            }
+            if trusted, let summary = MeetingSummaryStore.importedSummary(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
+                metadata["summary"] = summary
             }
             if let title {
                 metadata["title"] = String(String.UnicodeScalarView(title.unicodeScalars.prefix(500)))

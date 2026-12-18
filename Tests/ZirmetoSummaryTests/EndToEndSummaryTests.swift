@@ -4,6 +4,8 @@ import Darwin
 import Foundation
 import Observation
 import Testing
+import ZirmetoLibrary
+import ZirmetoModels
 @testable import ZirmetoSummary
 
 // MARK: - Deterministic Test Doubles (Offline, No Sleeps)
@@ -32,6 +34,7 @@ private final class FakeProcessLauncher: LlamaServerProcessLauncher, @unchecked 
     private(set) var launchedExecutable: String?
     private(set) var launchedArguments: [String] = []
     private(set) var lastHandle: FakeProcessHandle?
+    private(set) var launchedCount = 0
 
     func launch(executablePath: String, arguments: [String]) throws -> any LlamaServerProcessHandle {
         let handle = FakeProcessHandle()
@@ -39,6 +42,7 @@ private final class FakeProcessLauncher: LlamaServerProcessLauncher, @unchecked 
         launchedExecutable = executablePath
         launchedArguments = arguments
         lastHandle = handle
+        launchedCount += 1
         lock.unlock()
         return handle
     }
@@ -410,10 +414,6 @@ struct EndToEndSummaryTests {
     @Test("Orchestrator runs 2-stage auto-title lifecycle and persists summary when titleSource != user")
     func orchestratorAutoTitleLifecycle() async throws {
         let backend = ScriptedLLMBackend(responses: [
-            LLMCompletionResponse(
-                content: #"{"title_candidates":["Q3 Release Cutover Plan","macOS Local LLM Plan","Metal KV Cache Rollout"],"best_title":"Q3 Release Cutover Plan"}"#,
-                finishReason: "stop"
-            ),
             LLMCompletionResponse(content: Self.validSummaryMarkdown, finishReason: "stop"),
             LLMCompletionResponse(
                 content: #"{"candidates":["Gemma 4 E4B Release Cutover Plan","Local Summarization Launch Plan","macOS Q3 Summarization Rollout"]}"#,
@@ -423,23 +423,26 @@ struct EndToEndSummaryTests {
 
         actor Recorder {
             var phases: [MeetingSummaryPhase] = []
-            var titles: [String] = []
+            var titles: [(String, GeneratedTitle.Stage)] = []
             var persisted: [PersistedMeetingSummary] = []
             func recordPhase(_ p: MeetingSummaryPhase) { phases.append(p) }
-            func recordTitle(_ t: String) { titles.append(t) }
-            func recordSummary(_ s: PersistedMeetingSummary) { persisted.append(s) }
+            func recordTitle(_ t: String, _ stage: GeneratedTitle.Stage) { titles.append((t, stage)) }
+            func recordSummary(_ s: PersistedMeetingSummary) -> Bool { persisted.append(s); return true }
         }
         let recorder = Recorder()
         let fixedDate = Date(timeIntervalSince1970: 1_765_780_000)
+        let verifiedModelId = "gemma-4-e4b-it-q4_k_m@" + String(repeating: "a", count: 64)
 
         let result = try await MeetingSummaryOrchestrator.run(
             transcript: Self.sampleTranscript,
             titleSource: "meeting-window",
+            instantTitleDraft: "Metal KV Cache Rollout",
             backend: backend,
+            modelId: verifiedModelId,
             now: { fixedDate },
             callbacks: MeetingSummaryRunCallbacks(
                 onPhaseChange: { await recorder.recordPhase($0) },
-                onAutoTitle: { await recorder.recordTitle($0) },
+                onAutoTitle: { title, stage in await recorder.recordTitle(title, stage) },
                 onPersistSummary: { await recorder.recordSummary($0) }
             )
         )
@@ -447,12 +450,14 @@ struct EndToEndSummaryTests {
         #expect(result.instantTitle == "Metal KV Cache Rollout")
         #expect(result.refinedTitle == "Gemma 4 E4B Release Cutover Plan")
         #expect(result.titleApplied == true)
-        #expect(result.summary.modelId == "gemma-4-e4b-it-q4_k_m-q8_0")
-        #expect(result.summary.promptVersion == "strict-v3")
+        #expect(result.summary.modelId == verifiedModelId)
+        #expect(result.summary.promptVersion == "strict-v3-act")
         #expect(result.summary.transcriptDigest == PersistedMeetingSummary.transcriptDigest(for: Self.sampleTranscript))
 
         let titles = await recorder.titles
-        #expect(titles == ["Metal KV Cache Rollout", "Gemma 4 E4B Release Cutover Plan"])
+        #expect(titles.count == 2)
+        #expect(titles[0].0 == "Metal KV Cache Rollout" && titles[0].1 == .instant)
+        #expect(titles[1].0 == "Gemma 4 E4B Release Cutover Plan" && titles[1].1 == .refined)
         let persisted = await recorder.persisted
         #expect(persisted.count == 1)
         let phases = await recorder.phases
@@ -472,7 +477,7 @@ struct EndToEndSummaryTests {
             var titles: [String] = []
             var persistedCount = 0
             func recordTitle(_ t: String) { titles.append(t) }
-            func recordSummary() { persistedCount += 1 }
+            func recordSummary() -> Bool { persistedCount += 1; return true }
         }
         let recorder = Recorder()
 
@@ -481,7 +486,7 @@ struct EndToEndSummaryTests {
             titleSource: "user",
             backend: backend,
             callbacks: MeetingSummaryRunCallbacks(
-                onAutoTitle: { await recorder.recordTitle($0) },
+                onAutoTitle: { title, _ in await recorder.recordTitle(title) },
                 onPersistSummary: { _ in await recorder.recordSummary() }
             )
         )
@@ -504,7 +509,7 @@ struct EndToEndSummaryTests {
 
         actor Recorder {
             var persisted = false
-            func markPersisted() { persisted = true }
+            func markPersisted() -> Bool { persisted = true; return true }
         }
         let recorder = Recorder()
 
@@ -548,15 +553,7 @@ struct EndToEndSummaryTests {
         // Start a real in-process AF_UNIX HTTP/1.1 server (no TCP sockets).
         let serverFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         #expect(serverFD >= 0)
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(sockPath.utf8)
-        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
-            ptr.withMemoryRebound(to: UInt8.self, capacity: bytes.count + 1) { dst in
-                for (i, b) in bytes.enumerated() { dst[i] = b }
-                dst[bytes.count] = 0
-            }
-        }
+        var addr = try Self.makeUnixSocketAddress(path: sockPath)
         let bindRes = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 Darwin.bind(serverFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
@@ -933,15 +930,7 @@ struct EndToEndSummaryTests {
 
         let serverFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         #expect(serverFD >= 0)
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(sockPath.utf8)
-        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
-            ptr.withMemoryRebound(to: UInt8.self, capacity: bytes.count + 1) { dst in
-                for (i, b) in bytes.enumerated() { dst[i] = b }
-                dst[bytes.count] = 0
-            }
-        }
+        var addr = try Self.makeUnixSocketAddress(path: sockPath)
         let bindRes = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 Darwin.bind(serverFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
@@ -1008,5 +997,260 @@ struct EndToEndSummaryTests {
         }
         await serverTask.value
         #expect(sawDisconnect == true)
+    }
+
+    // MARK: - Darwin sun_path Guard Helper & Coverage
+
+    private enum UnixSocketAddressError: Error, Equatable {
+        case pathTooLong(length: Int, maxLength: Int)
+    }
+
+    private static func makeUnixSocketAddress(path: String) throws -> sockaddr_un {
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
+        guard bytes.count < maxLen else {
+            throw UnixSocketAddressError.pathTooLong(length: bytes.count, maxLength: maxLen)
+        }
+        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: UInt8.self, capacity: maxLen) { dst in
+                for (i, b) in bytes.enumerated() { dst[i] = b }
+                dst[bytes.count] = 0
+            }
+        }
+        return addr
+    }
+
+    @Test("Darwin sun_path length guard rejects paths at or above sun_path capacity")
+    func darwinSunPathLengthGuardRejectsOversizedPaths() throws {
+        let maxLen = MemoryLayout.size(ofValue: sockaddr_un().sun_path)
+        let exactLimit = String(repeating: "a", count: maxLen)
+        #expect(throws: UnixSocketAddressError.pathTooLong(length: maxLen, maxLength: maxLen)) {
+            _ = try Self.makeUnixSocketAddress(path: exactLimit)
+        }
+        let shortPath = "/tmp/z.sock"
+        let valid = try Self.makeUnixSocketAddress(path: shortPath)
+        #expect(valid.sun_family == sa_family_t(AF_UNIX))
+    }
+
+    // MARK: - Finding 3: Concurrent Startup Readiness
+
+    @Test("Finding 3: Two concurrent callers wait for event-gated /health before sending completions")
+    func concurrentCallersAwaitSharedStartupReadiness() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ZirmetoConcurrentStartup-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let modelURL = dir.appendingPathComponent("model.gguf")
+        let binaryURL = dir.appendingPathComponent("llama-server")
+        try Data("weights".utf8).write(to: modelURL)
+        try Data("#!/bin/sh\n".utf8).write(to: binaryURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binaryURL.path)
+
+        let (healthEntered, healthEnteredCont) = AsyncStream<Void>.makeStream()
+        let (releaseHealth, releaseHealthCont) = AsyncStream<Void>.makeStream()
+
+        actor GatedTransport: LlamaServerHTTPTransport {
+            var healthReady = false
+            var completionBeforeHealth = false
+            var completionCount = 0
+            let onHealthEntered: @Sendable () -> Void
+            let waitForRelease: @Sendable () async -> Void
+
+            init(
+                onHealthEntered: @escaping @Sendable () -> Void,
+                waitForRelease: @escaping @Sendable () async -> Void
+            ) {
+                self.onHealthEntered = onHealthEntered
+                self.waitForRelease = waitForRelease
+            }
+
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                let url = request.url ?? URL(string: "http://127.0.0.1:8080")!
+                if url.path == "/health" {
+                    onHealthEntered()
+                    await waitForRelease()
+                    healthReady = true
+                    let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                    return (Data(#"{"status":"ok"}"#.utf8), resp)
+                }
+                if !healthReady {
+                    completionBeforeHealth = true
+                }
+                completionCount += 1
+                let body = Data(#"{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}"#.utf8)
+                let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (body, resp)
+            }
+        }
+
+        let transport = GatedTransport(
+            onHealthEntered: {
+                healthEnteredCont.yield(())
+                healthEnteredCont.finish()
+            },
+            waitForRelease: {
+                for await _ in releaseHealth { break }
+            }
+        )
+        let launcher = FakeProcessLauncher()
+        let backend = LlamaServerBackend(
+            config: LlamaServerBackendConfig(
+                modelURL: modelURL,
+                binaryURL: binaryURL,
+                port: 18089,
+                startupTimeoutSeconds: 5
+            ),
+            launcher: launcher,
+            transport: transport,
+            healthPollNanoseconds: 0
+        )
+
+        let req = LLMCompletionRequest(messages: [LLMChatMessage(role: "user", content: "hi")])
+        let caller1 = Task { try await backend.complete(req) }
+        // Wait deterministically until caller1 is blocked inside /health.
+        for await _ in healthEntered { break }
+
+        // Start caller2 while startup is in progress; it must NOT send /v1/chat/completions yet.
+        let caller2 = Task { try await backend.complete(req) }
+        await Task.yield()
+        #expect(await transport.completionBeforeHealth == false)
+        #expect(await transport.completionCount == 0)
+
+        // Release /health -> both callers complete against the single launched server.
+        releaseHealthCont.yield(())
+        releaseHealthCont.finish()
+
+        let r1 = try await caller1.value
+        let r2 = try await caller2.value
+        #expect(r1.content == "ok")
+        #expect(r2.content == "ok")
+        #expect(await transport.completionBeforeHealth == false)
+        #expect(await transport.completionCount == 2)
+        #expect(launcher.launchedCount == 1)
+    }
+
+    // MARK: - D123: Second Invalid Response & Model Identity Verification
+
+    @Test("D123: After a second invalid summary response, orchestrator skips persistence and hybrid title generation")
+    func secondInvalidSummaryResponseSkipsPersistenceAndHybridTitle() async throws {
+        let backend = ScriptedLLMBackend(responses: [
+            LLMCompletionResponse(content: "Invalid response 1 without headings", finishReason: "stop"),
+            LLMCompletionResponse(content: "Invalid response 2 still missing headings", finishReason: "stop"),
+        ])
+
+        actor Recorder {
+            var persisted = 0
+            var refinedTitles = 0
+            func markPersisted() -> Bool { persisted += 1; return true }
+            func markTitle(_ stage: GeneratedTitle.Stage) {
+                if stage == .refined { refinedTitles += 1 }
+            }
+        }
+        let recorder = Recorder()
+
+        do {
+            _ = try await MeetingSummaryOrchestrator.run(
+                transcript: Self.sampleTranscript,
+                titleSource: "meeting-window",
+                instantTitleDraft: "Metal KV Cache Rollout",
+                backend: backend,
+                callbacks: MeetingSummaryRunCallbacks(
+                    onAutoTitle: { _, stage in await recorder.markTitle(stage) },
+                    onPersistSummary: { _ in await recorder.markPersisted() }
+                )
+            )
+            Issue.record("Expected SummaryHarnessError.verificationFailed")
+        } catch SummaryHarnessError.verificationFailed(let reasons) {
+            #expect(!reasons.isEmpty)
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+
+        #expect(await recorder.persisted == 0)
+        #expect(await recorder.refinedTitles == 0)
+        // Only 2 LLM calls (initial summary + 1 bounded repair); no hybrid title call.
+        #expect(await backend.recordedRequests.count == 2)
+    }
+
+    @Test("D123: Model identity verification rejects unverified local files and title-only Qwen, accepts verified pin")
+    func modelIdentityVerificationEnforcesCatalogAndPins() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ZirmetoModelIdentity-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let catalog = try LocalLLMTierCatalog.loadBundled(verifyPin: true)
+        #expect(catalog.summaryPrompt == "strict-v3-act")
+        #expect(catalog.isEligibleSummaryModel(id: "qwen3.5-0.8b-q4_k_m") == false)
+        #expect(catalog.isEligibleSummaryModel(id: "gemma-4-e4b-it-q4_k_m") == true)
+
+        let weightsFile = dir.appendingPathComponent("weights.gguf")
+        let payload = Data("verified-summary-weights".utf8)
+        try payload.write(to: weightsFile)
+        let sha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+
+        let store = LocalLLMModelStore(appData: dir, diskReserveBytes: 0)
+
+        // 1. Unverified local file selected under a tier name (expectedSHA256 == nil) MUST be rejected.
+        let unverified = try await store.installFromLocalFile(
+            weightsFile,
+            tierID: "balanced",
+            modelID: "gemma-4-e4b-it-q4_k_m",
+            expectedSHA256: nil
+        )
+        #expect(unverified.isVerifiedPin == false)
+        #expect(await store.verifiedSummaryModel(for: "balanced", catalog: catalog) == nil)
+
+        // 2. Title-only Qwen installed even with a matching SHA-256 MUST be rejected for summaries.
+        _ = try await store.installFromLocalFile(
+            weightsFile,
+            tierID: "low-ram",
+            modelID: "qwen3.5-0.8b-q4_k_m",
+            expectedSHA256: sha
+        )
+        let qwenPin = ModelPin(id: "qwen3.5-0.8b-q4_k_m", sourceSHA256: sha)
+        #expect(await store.verifiedSummaryModel(for: "low-ram", catalog: catalog, allowedPins: [qwenPin]) == nil)
+
+        // 3. Verified summary model matching catalog and pin policy succeeds with `<dist id>@<source_sha256>`.
+        let verified = try await store.installFromLocalFile(
+            weightsFile,
+            tierID: "balanced",
+            modelID: "gemma-4-e4b-it-q4_k_m",
+            expectedSHA256: sha
+        )
+        #expect(verified.isVerifiedPin == true)
+        let summaryPin = ModelPin(id: "gemma-4-e4b-it-q4_k_m", sourceSHA256: sha)
+        let resolved = await store.verifiedSummaryModel(for: "balanced", catalog: catalog, allowedPins: [summaryPin])
+        #expect(resolved?.model.canonicalModelId == "gemma-4-e4b-it-q4_k_m@\(sha)")
+        // Empty pin policy rejects even an otherwise valid install.
+        #expect(await store.verifiedSummaryModel(for: "balanced", catalog: catalog, allowedPins: []) == nil)
+    }
+
+    @Test("D123: MeetingSummaryRunController invalidates stale cached summary when digest changes and preserves existing on failure")
+    @MainActor
+    func runControllerDigestInvalidationAndFailurePreservation() async {
+        let controller = MeetingSummaryRunController()
+        let meetingID = UUID()
+        let digestA = String(repeating: "a", count: 64)
+        let digestB = String(repeating: "b", count: 64)
+        let summaryA = PersistedMeetingSummary(
+            markdown: "# Meeting Summary\n\n## Overview\nSummary A.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + digestA,
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-15T10:00:00Z",
+            transcriptDigest: digestA
+        )
+
+        let task = controller.startRun(meetingID: meetingID, existingSummary: summaryA, regenerate: true) { runID in
+            controller.handleFailure("verification failed", for: meetingID, runID: runID)
+        }
+        await task?.value
+        // Existing summary preserved on failure while digest still matches.
+        #expect(controller.phase(for: meetingID, persisted: summaryA, currentDigest: digestA) == .ready(summaryA))
+        // When transcript digest changes (e.g., speaker hidden as background), cached .ready is invalidated.
+        #expect(controller.phase(for: meetingID, persisted: nil, currentDigest: digestB) == .idle)
     }
 }

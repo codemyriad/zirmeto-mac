@@ -16,12 +16,14 @@ public enum GeneratedTitle {
         try commit(title, stage: .instant, for: meeting)
     }
 
-    public static func commit(_ title: String, stage: Stage, for meeting: LibraryMeeting) throws {
+    @discardableResult
+    public static func commit(_ title: String, stage: Stage, for meeting: LibraryMeeting) throws -> Int64? {
         guard !meeting.metadataReadOnly, meeting.state.lifecycle == .saved,
               meeting.state.origin != .received, let revision = meeting.metadataRevision,
               let digest = meeting.sidecarDigest,
-              let normalized = MeetingRename.normalized(title) else { return }
+              let normalized = MeetingRename.normalized(title) else { return nil }
         let writer = try MeetingMetadataWriter(directory: meeting.folder, id: meeting.id)
+        var committedRevision: Int64?
         try writer.transaction(ifRevision: revision) { metadata in
             guard !Task.isCancelled,
                   metadata["titleSource"] as? String == "meeting-window",
@@ -49,6 +51,8 @@ public enum GeneratedTitle {
             metadata["title"] = normalized
             metadata["titleSource"] = "meeting-window"
             metadata["titleGeneration"] = stage.rawValue
+            committedRevision = revision + 1
         }
+        return committedRevision
     }
 }

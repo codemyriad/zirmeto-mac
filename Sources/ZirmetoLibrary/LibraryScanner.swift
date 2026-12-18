@@ -162,6 +162,7 @@ public struct LibraryScanner: Sendable {
                     } else { meeting.issues.append(.invalidAudio) }
                     if file.state == .unknownZirmetoFormat { meeting.issues.append(.unsupportedVersion) }
                     if file.state == .ok {
+                        meeting.publicSummaryMarkdown = file.manifest?.summaryMarkdown
                         meeting.summaryMarkdown = file.manifest?.summaryMarkdown
                         for speaker in file.manifest?.speakers ?? [] { embeddedNames[speaker.id] = speaker.label }
                         if let xSpeakers = file.manifest?.raw["x"]?["codemyriad.io"]?["meeting"]?["speakers"]?.array {
@@ -292,20 +293,6 @@ public struct LibraryScanner: Sendable {
                 }) ?? false
             }
         }
-        if let summaryURL = try? safeFile(MeetingSummaryStore.filename, in: folder) {
-            seen.insert(summaryURL)
-            if (try? pathInfo(summaryURL)) != nil {
-                if let record = try? cache.read(summaryURL, parse: { fd in
-                    let data = try regularData(fd, limit: MeetingSummaryStore.maxBytes)
-                    let decoded = try JSONDecoder().decode(MeetingSummaryRecord.self, from: data)
-                    guard decoded.isValid else { throw MeetingSummaryStoreError.invalidRecord }
-                    return decoded
-                }) {
-                    meeting.summaryRecord = record
-                    meeting.summaryMarkdown = record.markdown
-                }
-            }
-        }
         // R3 first-speaking roster and stored pull-quote selection keep their chronological
         // semantics. D84 display grouping consumes canonical word order instead.
         // HARMONY 10.11 / L-41: colourIndex is fixed at first speech in unmerged transcript
@@ -330,6 +317,21 @@ public struct LibraryScanner: Sendable {
         }
         if [.done, .queued, .running].contains(meeting.state.transcript) || meeting.transcriptPaused, !words.isEmpty {
             meeting.quote = normalizedOverride(metadata?.quoteOverride) ?? defaultQuote(chronological)
+        }
+        // D123: resolve private summary from meeting.json (or embedded x["codemyriad.io"] for
+        // received files before local write) and show it ONLY when its transcriptDigest matches
+        // the current resolved transcript (including speaker labels & excluding background speech).
+        // Otherwise fall back to the public summary.md attachment when available.
+        let candidateSummary: MeetingSummaryRecord? = metadata?.summary
+            ?? (received && file?.state == .ok ? MeetingSummaryStore.read(from: file?.manifest?.raw["x"]?["codemyriad.io"]) : nil)
+        if let candidate = candidateSummary, candidate.isValid,
+           let currentDigest = MeetingSummaryStore.transcriptDigest(for: meeting),
+           candidate.transcriptDigest == currentDigest {
+            meeting.summaryRecord = candidate
+            meeting.summaryMarkdown = candidate.markdown
+        } else {
+            meeting.summaryRecord = nil
+            meeting.summaryMarkdown = meeting.publicSummaryMarkdown
         }
         meeting.prepareTranscriptTurns()
         return meeting

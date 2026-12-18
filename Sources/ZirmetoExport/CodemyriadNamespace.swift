@@ -13,7 +13,7 @@ enum CodemyriadNamespace {
     static let key = "codemyriad.io"
     /// meeting.json members placed in `meeting`; all other members (except the session
     /// link, notes and published) go to `passthrough`.
-    static let meetingMembers = ["version","title","titleSource","titleGeneration","speakers","speakerMerges","transcript","etaMinutes","error","quoteOverride","received","recordingDetails","startedAt","startedAtSource","moments"]
+    static let meetingMembers = ["version","title","titleSource","titleGeneration","speakers","speakerMerges","transcript","etaMinutes","error","quoteOverride","received","recordingDetails","startedAt","startedAtSource","moments","summary"]
     static let linkMembers: Set<String> = ["id","revision","notes","namePrefix","namePrefixSource","published"]
     /// Mac-local meeting.json member, never exported: for a received file carrying another
     /// writer's schema-1 namespace, the revision Mac last gave that namespace and a digest of
@@ -167,6 +167,19 @@ enum CodemyriadNamespace {
                 }
                 passthroughMigrated = true
             }
+            // D123: migrate legacy passthrough.summary into meeting.summary and strip it from passthrough.
+            if let passthroughObj = baseNamespace["passthrough"]?.object,
+               let legacySummary = baseNamespace["passthrough"]?["summary"], legacySummary.object != nil {
+                guard baseNamespace["meeting"]?["summary"] == nil else {
+                    throw MeetingExportError.invalidSource
+                }
+                let remaining = passthroughObj.filter { $0.0 != "summary" }
+                baseNamespace = try baseNamespace.setting("passthrough",to:remaining.isEmpty ? nil : .object(remaining))
+                if let meetingObj = baseNamespace["meeting"] {
+                    baseNamespace = try baseNamespace.setting("meeting",to:meetingObj.setting("summary",to:legacySummary))
+                }
+                passthroughMigrated = true
+            }
             var (copy,changed) = edits(baseNamespace["meeting"]!,raw:raw,importedTranscript:importedTranscript ?? ["status":"none","reference":NSNull()])
             if passthroughMigrated { changed = true }
             if damaged, let marked = try? marking(.object([("meeting",copy)]),damaged:true)["meeting"], marked != copy { copy = marked; changed = true }
@@ -297,6 +310,10 @@ enum CodemyriadNamespace {
             } else {
                 set("moments",.array(normalized))
             }
+        }
+        // D123: verified local summary travels in x.meeting.summary (never public summary.md or passthrough).
+        if let mineSummary = raw["summary"], mineSummary.object != nil {
+            set("summary",mineSummary)
         }
         // Transcription state Mac produced (the words travel in the file's own transcript).
         // A missing or null transcript (not schema-valid, but seen) gains Mac's state too.

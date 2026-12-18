@@ -6,7 +6,8 @@ import Foundation
 import Observation
 
 /// Coordinates local LLM summarization, 2-stage automatic title generation after
-/// transcription, atomic persistence, and thermal/memory-pressure lifecycle discipline.
+/// transcription, atomic D123 persistence in `meeting.json`, and thermal/memory-pressure
+/// lifecycle discipline.
 @MainActor @Observable final class MeetingSummaryController {
     static let shared = MeetingSummaryController()
 
@@ -49,6 +50,17 @@ import Observation
             }
             current = nil
             currentModelURL = nil
+        }
+    }
+
+    private actor MeetingSnapshotBox {
+        var meeting: LibraryMeeting
+        init(_ meeting: LibraryMeeting) {
+            self.meeting = meeting
+        }
+        func current() -> LibraryMeeting { meeting }
+        func updateRevision(_ revision: Int64) {
+            meeting.metadataRevision = revision
         }
     }
 
@@ -99,7 +111,17 @@ import Observation
     }
 
     func phase(for meeting: LibraryMeeting) -> MeetingSummaryPhase {
-        runController.phase(for: meeting.id, persisted: Self.existingSummary(for: meeting))
+        let currentDigest = MeetingSummaryStore.transcriptDigest(
+            for: meeting,
+            language: UXText.language,
+            locale: UXText.locale
+        )
+        let persisted = Self.existingSummary(for: meeting, currentDigest: currentDigest)
+        return runController.phase(
+            for: meeting.id,
+            persisted: persisted,
+            currentDigest: currentDigest ?? ""
+        )
     }
 
     func isRunning(for meetingID: UUID) -> Bool {
@@ -107,25 +129,30 @@ import Observation
     }
 
     func cancel(meetingID: UUID, restoreExisting meeting: LibraryMeeting? = nil) {
+        let currentDigest = meeting.flatMap {
+            MeetingSummaryStore.transcriptDigest(for: $0, language: UXText.language, locale: UXText.locale)
+        }
         runController.cancel(
             meetingID: meetingID,
-            restoreExisting: meeting.flatMap(Self.existingSummary(for:))
+            restoreExisting: meeting.flatMap { Self.existingSummary(for: $0, currentDigest: currentDigest) }
         )
     }
 
     func summarize(meeting: LibraryMeeting, regenerate: Bool = false) {
-        guard meeting.state.lifecycle == .saved,
-              meeting.state.transcript == .done,
-              !meeting.transcriptItems.isEmpty else {
+        // Finding 4: Gate controller entry on a writable Library meeting (never external docs).
+        guard meeting.canGenerateSummary else {
             return
         }
 
         let meetingID = meeting.id
-        let folder = meeting.folder
-        let titleSource = meeting.titleSource
-        let existingSummary = Self.existingSummary(for: meeting)
         let language = UXText.language
         let locale = UXText.locale
+        let initialDigest = MeetingSummaryStore.transcriptDigest(
+            for: meeting,
+            language: language,
+            locale: locale
+        )
+        let existingSummary = Self.existingSummary(for: meeting, currentDigest: initialDigest)
         let lifecycle = self.lifecycle
         let holder = self.backendBox
 
@@ -156,12 +183,14 @@ import Observation
             let backend = await holder.backend(for: target.url, selection: target.selection, lifecycle: lifecycle)
             guard self.runController.isCurrentRun(meetingID: meetingID, runID: runID) else { return }
             await self.runOrchestrator(
-                meetingID: meetingID,
+                meeting: meeting,
                 runID: runID,
-                folder: folder,
                 transcript: transcript,
-                titleSource: titleSource,
+                language: language,
+                locale: locale,
                 backend: backend,
+                modelId: target.modelId,
+                promptVersion: target.promptVersion,
                 selection: target.selection
             )
         }
@@ -171,9 +200,10 @@ import Observation
     }
 
     /// Automatically runs 2-stage progressive titles & summary after transcription completes,
-    /// provided a local LLM model is installed and system resources allow inference.
-    /// NEVER overwrites user-edited titles (`titleSource == "user"`).
+    /// provided a verified local LLM summary model is installed and system resources allow inference.
+    /// Reuses `GeneratedTitle.commit` ownership/revision/digest guards.
     func triggerAutomaticPostTranscription(folder: URL) {
+        guard LibraryScanner.isMeetingFolder(folder) else { return }
         Task { [weak self] in
             guard let self else { return }
             guard await self.lifecycle.canRunInference else { return }
@@ -186,13 +216,11 @@ import Observation
                 }
             }.value
             guard let meeting = scanned,
-                  meeting.state.lifecycle == .saved,
-                  meeting.state.transcript == .done,
-                  !meeting.transcriptItems.isEmpty,
+                  meeting.canGenerateSummary,
                   !self.isRunning(for: meeting.id) else {
                 return
             }
-            // Skip if a summary for this exact transcript already exists and title is already set.
+            // Recompute current transcript digest before deciding whether to reuse or generate.
             let language = UXText.language
             let locale = UXText.locale
             let transcript = await Task.detached(priority: .utility) {
@@ -200,7 +228,7 @@ import Observation
             }.value
             guard !transcript.isEmpty else { return }
             let digest = PersistedMeetingSummary.transcriptDigest(for: transcript)
-            if let existing = meeting.summaryRecord, existing.transcriptDigest == digest {
+            if let existing = meeting.summaryRecord, existing.isValid, existing.transcriptDigest == digest {
                 return
             }
 
@@ -210,19 +238,21 @@ import Observation
                 lifecycle: self.lifecycle
             )
             let meetingID = meeting.id
-            let existingSummary = Self.existingSummary(for: meeting)
+            let existingSummary = Self.existingSummary(for: meeting, currentDigest: digest)
             let work = self.runController.startRun(
                 meetingID: meetingID,
                 existingSummary: existingSummary,
                 regenerate: true
             ) { [weak self] runID in
                 await self?.runOrchestrator(
-                    meetingID: meetingID,
+                    meeting: meeting,
                     runID: runID,
-                    folder: meeting.folder,
                     transcript: transcript,
-                    titleSource: meeting.titleSource,
+                    language: language,
+                    locale: locale,
                     backend: backend,
+                    modelId: target.modelId,
+                    promptVersion: target.promptVersion,
                     selection: target.selection
                 )
             }
@@ -233,29 +263,54 @@ import Observation
     }
 
     private func runOrchestrator(
-        meetingID: UUID,
+        meeting: LibraryMeeting,
         runID: UUID,
-        folder: URL,
         transcript: String,
-        titleSource: String,
+        language: ZirmetoLanguage,
+        locale: Locale,
         backend: any LocalLLMBackend,
+        modelId: String,
+        promptVersion: String,
         selection: LocalLLMTierSelection
     ) async {
+        let meetingID = meeting.id
+        let folder = meeting.folder
+        let snapshotBox = MeetingSnapshotBox(meeting)
+
+        // D123: Only own recordings without a protected user/captured/unmarked title are eligible
+        // for automatic titles; `GeneratedTitle.commit` re-verifies all invariants under lock.
+        let canGenerateTitles = !meeting.metadataReadOnly
+            && meeting.state.origin != .received
+            && meeting.titleSource == "meeting-window"
+            && (meeting.titleIsUntitled || meeting.titleGeneration != nil)
+
+        // D123: Stage 1 uses the deterministic recurring-topic draft (zero LLM call).
+        let instantTitleDraft: String? = (canGenerateTitles && meeting.titleIsUntitled)
+            ? RecurringTopic.draft(
+                items: meeting.transcriptItems,
+                excluding: meeting.backgroundSpeakerIDs,
+                language: meeting.transcriptLanguage,
+                day: RecurringTopic.recordingDay(meeting)
+            )
+            : nil
+
         let callbacks = MeetingSummaryRunCallbacks(
             onPhaseChange: { [weak self] phase in
                 await MainActor.run {
                     self?.runController.updatePhase(phase, for: meetingID, runID: runID)
                 }
             },
-            onAutoTitle: { [weak self] title in
+            onAutoTitle: { [weak self] title, stage in
                 let stillCurrent = await MainActor.run {
                     self?.runController.isCurrentRun(meetingID: meetingID, runID: runID) ?? false
                 }
                 guard stillCurrent else { throw CancellationError() }
-                let applied = try await Task.detached(priority: .utility) {
-                    try MeetingSummaryStore.applyAutomaticTitle(title, in: folder, id: meetingID)
+                let currentMeeting = await snapshotBox.current()
+                let committedRevision = try await Task.detached(priority: .utility) {
+                    try GeneratedTitle.commit(title, stage: stage, for: currentMeeting)
                 }.value
-                if applied {
+                if let committedRevision {
+                    await snapshotBox.updateRevision(committedRevision)
                     await MainActor.run {
                         LibraryStore.shared.refresh(affected: folder)
                     }
@@ -267,56 +322,84 @@ import Observation
                 }
                 guard stillCurrent else { throw CancellationError() }
                 let record = MeetingSummaryRecord(
-                    schemaVersion: persisted.schemaVersion,
                     markdown: persisted.markdown,
                     modelId: persisted.modelId,
                     promptVersion: persisted.promptVersion,
                     generatedAtUtc: persisted.generatedAtUtc,
                     transcriptDigest: persisted.transcriptDigest
                 )
-                try await Task.detached(priority: .utility) {
-                    try MeetingSummaryStore.save(record, in: folder, id: meetingID)
+                let currentMeeting = await snapshotBox.current()
+                let saveResult = try await Task.detached(priority: .utility) {
+                    try MeetingSummaryStore.save(
+                        record,
+                        for: currentMeeting,
+                        expectedRevision: currentMeeting.metadataRevision,
+                        language: language,
+                        locale: locale
+                    )
                 }.value
-                await MainActor.run {
-                    LibraryStore.shared.refresh(affected: folder)
+                if saveResult.saved {
+                    if saveResult.expectedRevisionMatched, let newRev = saveResult.revision {
+                        await snapshotBox.updateRevision(newRev)
+                    }
+                    await MainActor.run {
+                        LibraryStore.shared.refresh(affected: folder)
+                    }
                 }
+                return saveResult.saved
             }
         )
 
         do {
             _ = try await MeetingSummaryOrchestrator.run(
                 transcript: transcript,
-                titleSource: titleSource,
+                titleSource: meeting.titleSource,
+                canGenerateTitles: canGenerateTitles,
+                instantTitleDraft: instantTitleDraft,
                 backend: backend,
+                modelId: modelId,
                 selection: selection,
                 lifecycle: lifecycle,
+                promptVersion: promptVersion,
                 callbacks: callbacks
             )
         } catch is CancellationError {
             runController.handleCancellation(meetingID: meetingID, runID: runID)
+        } catch MeetingSummaryOrchestratorError.staleTranscript {
+            // Transcript changed (e.g. speaker hidden as background or retranscribed);
+            // never show or persist stale output.
+            runController.handleFailure(nil, for: meetingID, runID: runID)
         } catch let error as LocalLLMBackendError {
             switch error {
             case .pausedByResources(let reasons):
                 runController.updatePhase(.pausedByResources(reasons), for: meetingID, runID: runID)
             case .binaryNotFound:
-                runController.updatePhase(.failed("llama-server was not found on this Mac."), for: meetingID, runID: runID)
+                runController.handleFailure("llama-server was not found on this Mac.", for: meetingID, runID: runID)
             case .modelNotFound:
                 runController.updatePhase(.modelUnavailable, for: meetingID, runID: runID)
             default:
-                runController.updatePhase(.failed(String(describing: error)), for: meetingID, runID: runID)
+                runController.handleFailure(String(describing: error), for: meetingID, runID: runID)
             }
         } catch {
-            runController.updatePhase(.failed(error.localizedDescription), for: meetingID, runID: runID)
+            runController.handleFailure(error.localizedDescription, for: meetingID, runID: runID)
         }
     }
 
-    private static func existingSummary(for meeting: LibraryMeeting) -> PersistedMeetingSummary? {
-        if let record = meeting.summaryRecord {
+    /// D123: Recompute and check `transcriptDigest` before displaying or reusing any local summary.
+    /// Falls back to the public `summary.md` attachment when absent, stale, or unverifiable.
+    private static func existingSummary(
+        for meeting: LibraryMeeting,
+        currentDigest: String?
+    ) -> PersistedMeetingSummary? {
+        if let record = meeting.summaryRecord,
+           record.isValid,
+           let currentDigest,
+           record.transcriptDigest == currentDigest {
             return persisted(from: record)
         }
-        if let markdown = meeting.summaryMarkdown, !markdown.isEmpty {
+        if let publicMarkdown = meeting.publicSummaryMarkdown, !publicMarkdown.isEmpty {
             return PersistedMeetingSummary(
-                markdown: markdown,
+                markdown: publicMarkdown,
                 modelId: "portable",
                 promptVersion: PersistedMeetingSummary.currentPromptVersion,
                 generatedAtUtc: "",
@@ -328,7 +411,6 @@ import Observation
 
     private static func persisted(from record: MeetingSummaryRecord) -> PersistedMeetingSummary {
         PersistedMeetingSummary(
-            schemaVersion: record.schemaVersion,
             markdown: record.markdown,
             modelId: record.modelId,
             promptVersion: record.promptVersion,

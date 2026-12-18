@@ -539,6 +539,8 @@ public actor LlamaServerBackend: LocalLLMBackend {
     private var activeEndpoint: ActiveEndpoint?
     private var ownedSocketPath: String?
     private var lastLaunchArguments: [String] = []
+    private var startupTask: Task<ActiveEndpoint, Error>?
+    private var startupGeneration: UInt64 = 0
 
     public init(
         config: LlamaServerBackendConfig,
@@ -603,6 +605,9 @@ public actor LlamaServerBackend: LocalLLMBackend {
 
     /// Stop `llama-server` and release model weights and Metal KV-cache memory immediately.
     public func shutdown() {
+        startupGeneration &+= 1
+        startupTask?.cancel()
+        startupTask = nil
         if let proc = process {
             proc.terminate()
         }
@@ -736,7 +741,13 @@ public actor LlamaServerBackend: LocalLLMBackend {
         if let proc = process, proc.isRunning, let endpoint = activeEndpoint {
             return endpoint
         }
+        if let pending = startupTask {
+            let endpoint = try await pending.value
+            try await checkLifecycleAllowed()
+            return endpoint
+        }
         shutdown()
+        let generation = startupGeneration
 
         guard FileManager.default.fileExists(atPath: config.modelURL.path) else {
             throw LocalLLMBackendError.modelNotFound(path: config.modelURL.path)
@@ -786,15 +797,40 @@ public actor LlamaServerBackend: LocalLLMBackend {
 
         let handle = try launcher.launch(executablePath: binaryURL.path, arguments: args)
         self.process = handle
-        self.activeEndpoint = endpoint
-
-        do {
-            try await waitUntilHealthy(endpoint: endpoint, handle: handle)
-            return endpoint
-        } catch {
-            shutdown()
-            throw error
+        // Keep `activeEndpoint` nil until `waitUntilHealthy` succeeds so concurrent callers
+        // await `startupTask` instead of sending requests to an unready server.
+        let task = Task<ActiveEndpoint, Error> {
+            do {
+                try await self.waitUntilHealthy(endpoint: endpoint, handle: handle)
+                return try self.finishStartup(endpoint: endpoint, handle: handle, generation: generation)
+            } catch {
+                self.failStartup(generation: generation)
+                throw error
+            }
         }
+        self.startupTask = task
+        let readyEndpoint = try await task.value
+        try await checkLifecycleAllowed()
+        return readyEndpoint
+    }
+
+    private func finishStartup(
+        endpoint: ActiveEndpoint,
+        handle: any LlamaServerProcessHandle,
+        generation: UInt64
+    ) throws -> ActiveEndpoint {
+        guard generation == startupGeneration, handle.isRunning else {
+            throw CancellationError()
+        }
+        self.activeEndpoint = endpoint
+        self.startupTask = nil
+        return endpoint
+    }
+
+    private func failStartup(generation: UInt64) {
+        guard generation == startupGeneration else { return }
+        self.startupTask = nil
+        shutdown()
     }
 
     private func waitUntilHealthy(endpoint: ActiveEndpoint, handle: any LlamaServerProcessHandle) async throws {

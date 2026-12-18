@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import CryptoKit
 import Foundation
+import ZirmetoLibrary
 
 // MARK: - Persisted Summary Payload Contract
 
 public struct PersistedMeetingSummary: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
-    public static let currentPromptVersion = "strict-v3"
+    public static let currentPromptVersion = "strict-v3-act"
 
     public let schemaVersion: Int
     public let markdown: String
@@ -31,21 +32,24 @@ public struct PersistedMeetingSummary: Codable, Equatable, Sendable {
         self.transcriptDigest = transcriptDigest
     }
 
+    /// D123 digest: lowercase SHA-256 of the UTF-8 bytes of the complete model input
+    /// transcript before compression or prompting. LF line endings, no BOM, no trimming
+    /// or Unicode normalization.
     public static func transcriptDigest(for transcript: String) -> String {
-        let normalized = transcript
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return SHA256.hash(data: Data(normalized.utf8))
-            .map { String(format: "%02x", $0) }
-            .joined()
+        MeetingSummaryStore.transcriptDigest(for: transcript)
     }
 
     public static func utcTimestamp(for date: Date = Date()) -> String {
+        let floored = Date(timeIntervalSince1970: floor(date.timeIntervalSince1970))
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter.string(from: date)
+        return formatter.string(from: floored)
     }
+}
+
+public enum MeetingSummaryOrchestratorError: Error, Equatable, Sendable {
+    case staleTranscript
 }
 
 // MARK: - ViewModel / Orchestration States
@@ -78,13 +82,13 @@ public enum MeetingSummaryPhase: Equatable, Sendable {
 
 public struct MeetingSummaryRunCallbacks: Sendable {
     public let onPhaseChange: @Sendable (MeetingSummaryPhase) async -> Void
-    public let onAutoTitle: @Sendable (String) async throws -> Void
-    public let onPersistSummary: @Sendable (PersistedMeetingSummary) async throws -> Void
+    public let onAutoTitle: @Sendable (String, GeneratedTitle.Stage) async throws -> Void
+    public let onPersistSummary: @Sendable (PersistedMeetingSummary) async throws -> Bool
 
     public init(
         onPhaseChange: @escaping @Sendable (MeetingSummaryPhase) async -> Void = { _ in },
-        onAutoTitle: @escaping @Sendable (String) async throws -> Void = { _ in },
-        onPersistSummary: @escaping @Sendable (PersistedMeetingSummary) async throws -> Void = { _ in }
+        onAutoTitle: @escaping @Sendable (String, GeneratedTitle.Stage) async throws -> Void = { _, _ in },
+        onPersistSummary: @escaping @Sendable (PersistedMeetingSummary) async throws -> Bool = { _ in true }
     ) {
         self.onPhaseChange = onPhaseChange
         self.onAutoTitle = onAutoTitle
@@ -102,12 +106,21 @@ public struct MeetingSummaryExecutionResult: Equatable, Sendable {
 // MARK: - End-to-End Orchestrator (Testable Offline)
 
 public enum MeetingSummaryOrchestrator {
-    /// Run 2-stage progressive title generation + `strict-v3` summarization and atomic persistence.
-    /// Respects `titleSource`: when `titleSource == "user"`, auto-titles are NEVER applied.
+    /// Run 2-stage progressive title generation (using the deterministic recurring-topic draft
+    /// for Stage 1 and hybrid refinement for Stage 2) + `strict-v3-act` summarization and atomic
+    /// D123 persistence.
+    ///
+    /// - After a second invalid summary response, throws `SummaryHarnessError.verificationFailed`
+    ///   and skips persistence and hybrid title generation.
+    /// - If `onPersistSummary` rejects stale input (returns `false`), throws
+    ///   `MeetingSummaryOrchestratorError.staleTranscript` and skips hybrid title generation.
     public static func run(
         transcript: String,
         titleSource: String,
+        canGenerateTitles: Bool? = nil,
+        instantTitleDraft: String? = nil,
         backend: any LocalLLMBackend,
+        modelId: String? = nil,
         selection: LocalLLMTierSelection? = nil,
         lifecycle: LocalLLMLifecycleController? = nil,
         promptVersion: String = PersistedMeetingSummary.currentPromptVersion,
@@ -126,7 +139,7 @@ public enum MeetingSummaryOrchestrator {
         let resolvedCtx = selection?.ctxSize ?? 24576
         let resolvedTemp = selection?.temperature ?? 0.0
         let resolvedThinking = selection?.thinkingBudget ?? 0
-        let shouldGenerateTitles = titleSource != "user"
+        let shouldGenerateTitles = canGenerateTitles ?? (titleSource != "user")
 
         let compiled = try TranscriptCompiler.compile(
             transcript,
@@ -135,23 +148,15 @@ public enum MeetingSummaryOrchestrator {
             thinkingBudget: resolvedThinking
         )
 
-        var precomputedInstant: (title: String?, elapsedMs: Int)?
         var appliedAnyTitle = false
+        let normalizedDraft = instantTitleDraft?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveDraft = (normalizedDraft?.isEmpty == false) ? normalizedDraft : nil
 
-        if shouldGenerateTitles {
+        if shouldGenerateTitles, let draft = effectiveDraft {
             await callbacks.onPhaseChange(.generatingInstantTitle)
             try Task.checkCancellation()
-            let instant = try await ProgressiveTitleEngine.generateInstantTitle(
-                backend: backend,
-                compiled: compiled,
-                ctxSize: resolvedCtx
-            )
-            precomputedInstant = instant
-            if let instantTitle = instant.title {
-                try Task.checkCancellation()
-                try await callbacks.onAutoTitle(instantTitle)
-                appliedAnyTitle = true
-            }
+            try await callbacks.onAutoTitle(draft, .instant)
+            appliedAnyTitle = true
         }
 
         if let lifecycle {
@@ -173,15 +178,27 @@ public enum MeetingSummaryOrchestrator {
             thinkingBudget: resolvedThinking
         )
 
+        // D123: after a second invalid response, skip persistence and hybrid title generation.
+        guard summaryResult.verification.ok else {
+            throw SummaryHarnessError.verificationFailed(summaryResult.verification.reasons)
+        }
+
+        let resolvedModelId = (modelId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? modelId!
+            : backend.modelName
+
         let record = PersistedMeetingSummary(
             markdown: summaryResult.summaryMarkdown,
-            modelId: backend.modelName,
+            modelId: resolvedModelId,
             promptVersion: promptVersion,
             generatedAtUtc: PersistedMeetingSummary.utcTimestamp(for: now()),
             transcriptDigest: PersistedMeetingSummary.transcriptDigest(for: transcript)
         )
         try Task.checkCancellation()
-        try await callbacks.onPersistSummary(record)
+        let persisted = try await callbacks.onPersistSummary(record)
+        guard persisted else {
+            throw MeetingSummaryOrchestratorError.staleTranscript
+        }
 
         var refinedTitle: String?
         if shouldGenerateTitles {
@@ -192,8 +209,8 @@ public enum MeetingSummaryOrchestrator {
                     await callbacks.onPhaseChange(.ready(record))
                     return MeetingSummaryExecutionResult(
                         summary: record,
-                        instantTitle: precomputedInstant?.title,
-                        refinedTitle: precomputedInstant?.title,
+                        instantTitle: effectiveDraft,
+                        refinedTitle: effectiveDraft,
                         titleApplied: appliedAnyTitle
                     )
                 }
@@ -206,12 +223,12 @@ public enum MeetingSummaryOrchestrator {
                 summaryMarkdown: summaryResult.summaryMarkdown,
                 ctxSize: resolvedCtx,
                 runInstantTitle: false,
-                precomputedInstant: precomputedInstant
+                precomputedInstant: effectiveDraft.map { ($0, 0) }
             )
             refinedTitle = titleResult.refinedTitle
-            if let best = titleResult.refinedTitle, best != precomputedInstant?.title {
+            if let best = titleResult.refinedTitle, best != effectiveDraft {
                 try Task.checkCancellation()
-                try await callbacks.onAutoTitle(best)
+                try await callbacks.onAutoTitle(best, .refined)
                 appliedAnyTitle = true
             }
         }
@@ -219,7 +236,7 @@ public enum MeetingSummaryOrchestrator {
         await callbacks.onPhaseChange(.ready(record))
         return MeetingSummaryExecutionResult(
             summary: record,
-            instantTitle: precomputedInstant?.title,
+            instantTitle: effectiveDraft,
             refinedTitle: refinedTitle,
             titleApplied: appliedAnyTitle
         )

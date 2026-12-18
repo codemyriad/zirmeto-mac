@@ -2,6 +2,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import ZirmetoModels
 
 // MARK: - GGUF Model Store & SHA-256 Verification
 
@@ -12,6 +13,7 @@ public struct LocalLLMInstalledModel: Codable, Equatable, Sendable {
     public let bytes: UInt64
     public let sha256: String
     public let installedAtUtc: String
+    public let verifiedPin: Bool?
 
     public init(
         tierID: String,
@@ -19,7 +21,8 @@ public struct LocalLLMInstalledModel: Codable, Equatable, Sendable {
         filename: String,
         bytes: UInt64,
         sha256: String,
-        installedAtUtc: String
+        installedAtUtc: String,
+        verifiedPin: Bool? = nil
     ) {
         self.tierID = tierID
         self.modelID = modelID
@@ -27,7 +30,14 @@ public struct LocalLLMInstalledModel: Codable, Equatable, Sendable {
         self.bytes = bytes
         self.sha256 = sha256
         self.installedAtUtc = installedAtUtc
+        self.verifiedPin = verifiedPin
     }
+
+    /// Whether this model was installed against a verified SHA-256 pin (not an unverified local file).
+    public var isVerifiedPin: Bool { verifiedPin == true }
+
+    /// D123 canonical model identifier: `<dist id>@<source_sha256>`.
+    public var canonicalModelId: String { "\(modelID)@\(sha256)" }
 }
 
 public struct LocalLLMDownloadSpec: Codable, Equatable, Sendable {
@@ -63,6 +73,7 @@ public enum LocalLLMModelStoreError: Error, Equatable, Sendable {
     case httpError(statusCode: Int)
     case truncatedDownload(expected: UInt64, actual: UInt64)
     case checksumMismatch(expected: String, actual: String)
+    case unverifiedModelIdentity(String)
     case fileNotFound(String)
     case installationFailed(String)
 }
@@ -233,8 +244,36 @@ public actor LocalLLMModelStore {
         return dir.appendingPathComponent(receipt.filename)
     }
 
-    public func allInstalledModels(tierIDs: [String] = ["low-ram", "balanced", "near-luna"]) -> [LocalLLMInstalledModel] {
+    public func allInstalledModels(tierIDs: [String] = ["low-ram", "balanced", "quality"]) -> [LocalLLMInstalledModel] {
         tierIDs.compactMap { installedModel(for: $0) }
+    }
+
+    /// Verify that the installed model for `tierID` has a verified SHA-256 pin, is an
+    /// eligible summary model in `catalog` (excluding title-only Qwen), satisfies `allowedPins`
+    /// when provided, and matches its SHA-256 on disk.
+    public func verifiedSummaryModel(
+        for tierID: String,
+        catalog: LocalLLMTierCatalog,
+        allowedPins: [ModelPin]? = nil,
+        verifyHashOnDisk: Bool = true
+    ) -> (model: LocalLLMInstalledModel, url: URL)? {
+        guard let receipt = installedModel(for: tierID),
+              let url = installedModelURL(for: tierID),
+              receipt.isVerifiedPin,
+              catalog.isEligibleSummaryModel(id: receipt.modelID) else {
+            return nil
+        }
+        if let allowedPins {
+            guard allowedPins.contains(ModelPin(id: receipt.modelID, sourceSHA256: receipt.sha256)) else {
+                return nil
+            }
+        }
+        if verifyHashOnDisk {
+            guard let actualHash = try? Self.sha256Hex(ofFileAt: url), actualHash == receipt.sha256 else {
+                return nil
+            }
+        }
+        return (receipt, url)
     }
 
     /// Atomically install and SHA-256 verify a local GGUF file into `<appData>/llm-models/<tierID>/`.
@@ -283,7 +322,8 @@ public actor LocalLLMModelStore {
             modelID: modelID,
             filename: filename,
             bytes: fileSize,
-            sha256: digest
+            sha256: digest,
+            verifiedPin: expectedSHA256 != nil
         )
     }
 
@@ -337,7 +377,8 @@ public actor LocalLLMModelStore {
             modelID: spec.modelID,
             filename: spec.filename,
             bytes: received,
-            sha256: actualSHA
+            sha256: actualSHA,
+            verifiedPin: true
         )
     }
 
@@ -460,7 +501,8 @@ public actor LocalLLMModelStore {
         modelID: String,
         filename: String,
         bytes: UInt64,
-        sha256: String
+        sha256: String,
+        verifiedPin: Bool
     ) throws -> LocalLLMInstalledModel {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
@@ -470,7 +512,8 @@ public actor LocalLLMModelStore {
             filename: filename,
             bytes: bytes,
             sha256: sha256,
-            installedAtUtc: formatter.string(from: Date())
+            installedAtUtc: formatter.string(from: Date()),
+            verifiedPin: verifiedPin
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

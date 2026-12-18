@@ -178,9 +178,12 @@ public struct LibraryMeeting: Sendable {
     public var notes: [MeetingNote]
     /// D116 (D-1289): portable marked moments, sorted ascending by atMs.
     public var moments: [MeetingMoment] = []
-    /// Verified portable summary attachment or locally generated summary; never written into meeting.json.
+    /// Displayed summary markdown (either a digest-verified D123 private summary
+    /// or the public `summary.md` attachment fallback).
     public var summaryMarkdown: String? = nil
-    /// Locally generated summary metadata from `summary.json`, when present.
+    /// Verified public `summary.md` attachment from an imported/opened `.opus` file, if any.
+    public var publicSummaryMarkdown: String? = nil
+    /// Digest-verified D123 local summary from `meeting.json` or `x["codemyriad.io"].meeting.summary`.
     public var summaryRecord: MeetingSummaryRecord? = nil
     /// Title provenance from `meeting.json` (`"meeting-window"` or `"user"`).
     public var titleSource: String = "meeting-window"
@@ -299,6 +302,15 @@ public struct LibraryMeeting: Sendable {
         state.audioAvailable == true && !audioFiles.isEmpty
     }
     public var canWriteDown: Bool { state.canWriteDown || (hasNoSpeech && !metadataReadOnly) }
+    /// D123 / Finding 4: Local summary generation requires a writable Library meeting
+    /// (never a directly opened external document or read-only metadata) with a completed transcript.
+    public var canGenerateSummary: Bool {
+        !metadataReadOnly
+            && state.lifecycle == .saved
+            && state.transcript == .done
+            && !transcriptItems.isEmpty
+            && LibraryScanner.isMeetingFolder(folder)
+    }
     /// D52 M12: people, not devices. "The others" is a mixed capture of system sound,
     /// so it is left out of row names and people counts (it still has its own speaker
     /// row and transcript turns). D112 (L-86): background voices are also left out.

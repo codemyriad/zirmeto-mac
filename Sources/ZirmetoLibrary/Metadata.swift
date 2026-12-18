@@ -21,6 +21,8 @@ struct AppMetadata: Decodable {
     let startedAtSource: String?
     /// D116 (D-1289): portable marked moments, sorted ascending by atMs.
     let moments: [Moment]?
+    /// D123: optional verified local summary and provenance.
+    let summary: MeetingSummaryRecord?
     /// D24/UX16: ordered merge history; resolved by SpeakerMerges when the meeting is read.
     let speakerMerges: [SpeakerMerge]?
     struct Moment: Decodable { let id: String?; let atMs: Int64; let label: String? }
@@ -71,6 +73,9 @@ struct AppMetadata: Decodable {
                 try require(moment.id == nil || (!moment.id!.isEmpty && moment.id!.unicodeScalars.count <= 256))
                 try require(moment.label == nil || moment.label!.unicodeScalars.count <= 500)
             }
+        }
+        if let summary {
+            try require(summary.isValid)
         }
     }
 }

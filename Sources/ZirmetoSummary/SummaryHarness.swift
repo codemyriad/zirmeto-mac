@@ -168,6 +168,7 @@ public struct CompiledTranscript: Equatable, Sendable {
 public enum SummaryHarnessError: Error, Equatable, Sendable {
     case insufficientContextBudget(ctxSize: Int, requiredTokens: Int)
     case compressionBudgetExceeded(estimatedTokens: Int, tokenBudget: Int)
+    case verificationFailed([String])
 }
 
 public enum TranscriptCompiler {

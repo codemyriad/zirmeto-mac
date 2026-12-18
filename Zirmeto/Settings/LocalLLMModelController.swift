@@ -43,14 +43,20 @@ import UniformTypeIdentifiers
     }
 
     @ObservationIgnored private let store: LocalLLMModelStore
+    @ObservationIgnored private let allowedPins: [ModelPin]
     @ObservationIgnored private var operation: Task<Void, Never>?
     @ObservationIgnored private var onBeforeModelChange: (@Sendable () async -> Void)?
 
+    /// Published summary model pins per `MODELS.md`. Excludes `title_only_model` (Qwen 0.8B).
+    static let defaultAllowedSummaryPins: [ModelPin] = []
+
     init(
         appData: URL = LocalLLMModelController.appData,
+        allowedPins: [ModelPin] = LocalLLMModelController.defaultAllowedSummaryPins,
         onBeforeModelChange: (@Sendable () async -> Void)? = nil
     ) {
         self.store = LocalLLMModelStore(appData: appData)
+        self.allowedPins = allowedPins
         self.onBeforeModelChange = onBeforeModelChange
         self.overrideTierID = RecordingPreferences.defaults.string(forKey: Self.tierOverrideKey)
     }
@@ -65,8 +71,15 @@ import UniformTypeIdentifiers
     }
 
     var activeInstalledModel: LocalLLMInstalledModel? {
-        guard let tierID = activeTierID else { return nil }
-        return installedByTier[tierID]
+        guard let tierID = activeTierID,
+              let installed = installedByTier[tierID],
+              let catalog,
+              installed.isVerifiedPin,
+              catalog.isEligibleSummaryModel(id: installed.modelID),
+              allowedPins.contains(ModelPin(id: installed.modelID, sourceSHA256: installed.sha256)) else {
+            return nil
+        }
+        return installed
     }
 
     var hasAnyInstalledModel: Bool {
@@ -77,16 +90,27 @@ import UniformTypeIdentifiers
         await store.installedModelURL(for: tierID)
     }
 
-    func resolvedInferenceTarget() async -> (selection: LocalLLMTierSelection, model: LocalLLMInstalledModel, url: URL)? {
+    func resolvedInferenceTarget() async -> (
+        selection: LocalLLMTierSelection,
+        model: LocalLLMInstalledModel,
+        url: URL,
+        modelId: String,
+        promptVersion: String
+    )? {
         if !ready {
             await refresh()
         }
-        guard let selection, selection.status == .selected else { return nil }
-        if let installed = installedByTier[selection.tierID],
-           let url = await store.installedModelURL(for: selection.tierID) {
-            return (selection, installed, url)
+        guard let catalog, let selection, selection.status == .selected else { return nil }
+        guard let verified = await store.verifiedSummaryModel(
+            for: selection.tierID,
+            catalog: catalog,
+            allowedPins: allowedPins,
+            verifyHashOnDisk: true
+        ) else {
+            return nil
         }
-        return nil
+        let promptVersion = catalog.summaryPrompt ?? PersistedMeetingSummary.currentPromptVersion
+        return (selection, verified.model, verified.url, verified.model.canonicalModelId, promptVersion)
     }
 
     func refresh() async {
@@ -95,7 +119,7 @@ import UniformTypeIdentifiers
         let (loadedCatalog, probedHardware, installedList) = await Task.detached(priority: .utility) {
             let catalog = try? LocalLLMTierCatalog.loadBundled(verifyPin: true)
             let hardware = MacOSHardwareProbe.probeSync(diskPath: root)
-            let tierIDs = catalog?.tiers.map(\.id) ?? ["low-ram", "balanced", "near-luna"]
+            let tierIDs = catalog?.tiers.map(\.id) ?? ["low-ram", "balanced", "quality"]
             let installed = await store.allInstalledModels(tierIDs: tierIDs)
             return (catalog, hardware, installed)
         }.value
@@ -135,7 +159,8 @@ import UniformTypeIdentifiers
     func importGGUF(from sourceURL: URL, tierID: String? = nil) {
         guard !busy else { return }
         let targetTierID = tierID ?? activeTierID ?? "balanced"
-        let modelID = selection?.recommendedModel ?? sourceURL.deletingPathExtension().lastPathComponent
+        let catalog = self.catalog
+        let allowedPins = self.allowedPins
         busy = true
         progress = 0
         errorMessage = nil
@@ -149,13 +174,25 @@ import UniformTypeIdentifiers
                 self?.operation = nil
             }
             do {
+                // D123: A file selected under a tier name cannot establish model identity.
+                // Hash the file and match it against a published summary model pin first.
+                let actualSHA = try await Task.detached(priority: .userInitiated) {
+                    try LocalLLMModelStore.sha256Hex(ofFileAt: sourceURL)
+                }.value
+                guard let catalog,
+                      let matchedPin = allowedPins.first(where: {
+                          $0.sourceSHA256 == actualSHA && catalog.isEligibleSummaryModel(id: $0.id)
+                      }) else {
+                    throw LocalLLMModelStoreError.unverifiedModelIdentity(sourceURL.lastPathComponent)
+                }
                 if let beforeChange {
                     await beforeChange()
                 }
                 let installed = try await store.installFromLocalFile(
                     sourceURL,
                     tierID: targetTierID,
-                    modelID: modelID
+                    modelID: matchedPin.id,
+                    expectedSHA256: matchedPin.sourceSHA256
                 ) { [weak self] value in
                     Task { @MainActor in
                         self?.progress = value
@@ -239,6 +276,8 @@ import UniformTypeIdentifiers
                 return "Not enough disk space (\(LibraryFormat.size(bytes: Int64(required))) required, \(LibraryFormat.size(bytes: Int64(available))) available)."
             case .checksumMismatch:
                 return "Downloaded model failed SHA-256 verification."
+            case .unverifiedModelIdentity:
+                return "Selected GGUF file does not match a verified summary model pin."
             case .truncatedDownload:
                 return "Model download was incomplete."
             case .unsafeOrigin:

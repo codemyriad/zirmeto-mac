@@ -301,7 +301,18 @@ public enum MeetingPresentation {
         result.recordedTime = file.meetingTime
         result.sortingFallback = file.manifest.flatMap { MeetingTime.parseInstant($0.meeting.createdAtUtc) }
         result.metadataReadOnly = true; result.transcriptItems = words
-        result.summaryMarkdown = trusted ? file.manifest?.summaryMarkdown : nil
+        result.publicSummaryMarkdown = trusted ? file.manifest?.summaryMarkdown : nil
+        if trusted,
+           let candidate = MeetingSummaryStore.read(from: file.manifest?.raw["x"]?["codemyriad.io"]),
+           candidate.isValid,
+           let currentDigest = MeetingSummaryStore.transcriptDigest(for: result),
+           candidate.transcriptDigest == currentDigest {
+            result.summaryRecord = candidate
+            result.summaryMarkdown = candidate.markdown
+        } else {
+            result.summaryRecord = nil
+            result.summaryMarkdown = result.publicSummaryMarkdown
+        }
         if trusted, let rawMoments = MeetingMoments.read(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
             result.moments = MeetingMoments.decodedMoments(from: rawMoments)
         }

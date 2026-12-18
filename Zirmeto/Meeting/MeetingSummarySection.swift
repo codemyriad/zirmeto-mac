@@ -15,9 +15,12 @@ struct MeetingSummarySection: View {
 
     private var meeting: LibraryMeeting { model.meeting }
     private var phase: MeetingSummaryPhase { controller.phase(for: meeting) }
+    private var canGenerate: Bool {
+        !model.isFrozen && model.fileURL == nil && meeting.canGenerateSummary
+    }
 
     private var shouldDisplay: Bool {
-        if model.isFrozen {
+        if model.isFrozen || !canGenerate {
             return meeting.summaryMarkdown != nil
         }
         return meeting.state.lifecycle == .saved && (meeting.state.transcript == .done || meeting.summaryMarkdown != nil)
@@ -97,7 +100,7 @@ struct MeetingSummarySection: View {
                 .foregroundStyle(ZirmetoTheme.ink2)
                 .accessibilityIdentifier("meeting-summary-copy")
 
-                if !model.isFrozen && meeting.state.transcript == .done && !meeting.transcriptItems.isEmpty {
+                if canGenerate && modelController.activeInstalledModel != nil {
                     Button(UXText.mac("summary.regenerate")) {
                         controller.summarize(meeting: meeting, regenerate: true)
                     }
@@ -109,7 +112,7 @@ struct MeetingSummarySection: View {
             }
 
         default:
-            if !model.isFrozen && modelController.activeInstalledModel != nil && !meeting.transcriptItems.isEmpty {
+            if canGenerate && modelController.activeInstalledModel != nil {
                 Button(UXText.mac("summary.summarize")) {
                     controller.summarize(meeting: meeting, regenerate: meeting.summaryRecord != nil || meeting.summaryMarkdown != nil)
                 }
@@ -155,14 +158,18 @@ struct MeetingSummarySection: View {
                     .foregroundStyle(ZirmetoTheme.warnInk)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("meeting-summary-error")
-                Button(UXText.text("common.tryAgain")) {
-                    controller.summarize(meeting: meeting, regenerate: true)
+                if canGenerate {
+                    Button(UXText.text("common.tryAgain")) {
+                        controller.summarize(meeting: meeting, regenerate: true)
+                    }
+                    .buttonStyle(PageSecondaryButtonStyle())
+                    .accessibilityIdentifier("meeting-summary-retry")
                 }
-                .buttonStyle(PageSecondaryButtonStyle())
-                .accessibilityIdentifier("meeting-summary-retry")
             }
         case .idle, .cancelled:
-            if modelController.activeInstalledModel == nil {
+            if !canGenerate {
+                EmptyView()
+            } else if modelController.activeInstalledModel == nil {
                 unavailablePrompt
             } else {
                 HStack(alignment: .center, spacing: 12) {

@@ -56,15 +56,19 @@ public enum MeetingFileExporter {
     }
     /// `timeZone`: the Library device's zone for legacy namePrefix selection.
     /// A site-local label requires the offset actually recorded at capture start.
+    /// `includePrivateData`: when `false`, strips all private `x` extensions (including
+    /// `x["codemyriad.io"]` and `x["gocassini.com"]`) while preserving public attachments.
     public static func zirmeto(_ meeting: LibraryMeeting, assets: OpusAssets?,
                                temporaryRoot: URL = FileManager.default.temporaryDirectory,
                                timeZone: TimeZone = .current,
+                               includePrivateData: Bool = true,
                                shouldCancel: () -> Bool = { false }) throws -> ExportArtifact {
-        try zirmeto(meeting,assets:assets,temporaryRoot:temporaryRoot,timeZone:timeZone,shouldCancel:shouldCancel,afterRead:nil)
+        try zirmeto(meeting,assets:assets,temporaryRoot:temporaryRoot,timeZone:timeZone,includePrivateData:includePrivateData,shouldCancel:shouldCancel,afterRead:nil)
     }
     /// `afterRead` (tests): runs after each attempt has read the meeting, before its
     /// metadata is checked, with the attempt number.
     static func zirmeto(_ meeting: LibraryMeeting, assets: OpusAssets?, temporaryRoot: URL, timeZone: TimeZone,
+                        includePrivateData: Bool = true,
                         shouldCancel: () -> Bool, exportTime: () -> Date = Date.init,
                         afterRead: ((Int) throws -> Void)?) throws -> ExportArtifact {
         guard meeting.state.lifecycle == .saved else { throw MeetingExportError.invalidSource }
@@ -102,7 +106,7 @@ public enum MeetingFileExporter {
             let candidateCreated = createdAtUtc(meeting,original:file.manifest,dateTag:candidateDate,recordedUtc:candidateUtc,exportTime:exportTime)
             let candidateLocal = exportedRecordedLocal(meeting,original:file,excludeLegacyImportTime:candidateExcludeLegacy)
             let candidateMirror = MeetingTime.dateTag(startedAt:candidateStartedAt,recordedAtUtc:candidateUtc,createdAtUtc:candidateCreated.value,legacy:candidateDate)
-            if !LibraryScanner.isMeetingFolder(meeting.folder),
+            if includePrivateData, !LibraryScanner.isMeetingFolder(meeting.folder),
                timestampsMatchOriginal(file,created:candidateCreated,startedAt:candidateStartedAt,recordedUtc:candidateUtc,recordedLocal:candidateLocal,mirrorDate:candidateMirror,allowLegacyCreatedDate:!candidateExcludeLegacy),
                let namespace = file.manifest?.raw["x"]?[CodemyriadNamespace.key] {
                 _ = try CodemyriadNamespace.validated(namespace)
@@ -135,7 +139,9 @@ public enum MeetingFileExporter {
         // D55.1: the namePrefix is saved before the first export (our own namespace checks it
         // was; another writer's copy keeps its own prefix).
         let hasForeignNamespace = original?.manifest?.raw["x"]?[CodemyriadNamespace.key] != nil
-        try? CodemyriadNamespace.persistNamePrefix(meeting,dateTag:excludeLegacy ? nil : dateTag,persistPrefix:!hasForeignNamespace,now:Date(),zone:timeZone)
+        if includePrivateData {
+            try? CodemyriadNamespace.persistNamePrefix(meeting,dateTag:excludeLegacy ? nil : dateTag,persistPrefix:!hasForeignNamespace,now:Date(),zone:timeZone)
+        }
         // #116 r3: the words, speakers, title, notes and namespace all come from one read of
         // the meeting, never the caller's snapshot (Export may have opened before a Write down
         // finished). Every change to the words bumps meeting.json's revision, and the namespace
@@ -185,7 +191,7 @@ public enum MeetingFileExporter {
                 let manifest = try self.manifest(current,digest:digest,original:original,choice:choice,dateTag:effectiveDateTag,originalTitle:originalTitle,
                                                  excludeLegacyImportTime:excludeLegacy,
                                                  timeZone:timeZone,importedTranscript:importedTranscript,transcripts:set,carriedOnly:!mine,
-                                                 damaged:(original == nil || writtenOnMac) && current.state.transcript == .damaged,stored:stored,words:words,exportTime:exportTime)
+                                                 damaged:(original == nil || writtenOnMac) && current.state.transcript == .damaged,stored:stored,words:words,includePrivateData:includePrivateData,exportTime:exportTime)
                 var carriedTags = tagSource.map { PortableMeetingTags.carriedTags($0,besides:set) } ?? []
                 if excludeLegacy {
                     carriedTags.removeAll { $0.name.uppercased() == "DATE" }
@@ -334,7 +340,7 @@ public enum MeetingFileExporter {
     private static func manifest(_ meeting: LibraryMeeting, digest: AudioDigest, original file: ZirmetoFile?, choice: AudioEncodeChoice?,
                                  dateTag: String?, originalTitle: String?, excludeLegacyImportTime: Bool, timeZone: TimeZone,
                                  importedTranscript: [String:Any]?, transcripts: PortableTranscripts, carriedOnly: Bool,
-                                 damaged: Bool, stored: JSON?, words: [LibraryTranscriptItem], exportTime: () -> Date) throws -> JSON {
+                                 damaged: Bool, stored: JSON?, words: [LibraryTranscriptItem], includePrivateData: Bool, exportTime: () -> Date) throws -> JSON {
         // D65: the file's creation time and DATE, decided before any revision is (#133 review): a
         // revision always covers them. Only an export-time fallback stays out of the comparison.
         let startedAt = exportedStartedAt(meeting,original:file,excludeLegacyImportTime:excludeLegacyImportTime)
@@ -356,15 +362,19 @@ public enum MeetingFileExporter {
         // our own copy (`make`), from the same read of meeting.json, and only from a real one.
         // A copy `merged` declines (an unknown schema or unusable revision), and any file opened
         // from outside the Library whose timestamps need no repair, stay unchanged.
-        let originalNotes = extensions[ZirmetoReader.notesNamespace]?["notes"]
-        let foreign = extensions[CodemyriadNamespace.key]
+        let originalNotes = includePrivateData ? extensions[ZirmetoReader.notesNamespace]?["notes"] : nil
+        let foreign = includePrivateData ? extensions[CodemyriadNamespace.key] : nil
         // `stored` is meeting.json as this attempt read it (checked against the snapshot), for
         // every path: the notes, our own namespace, the untitled title and the speaker names.
         var notes: JSON?, namespace: JSON?, mergedCopy = false, own = false
         // D65: a namespace schema this app doesn't know is refused, never shipped next to
         // content its revision doesn't describe (also for a file opened from outside).
         let baseRevision = try foreign.map(CodemyriadNamespace.validated)
-        if !LibraryScanner.isMeetingFolder(meeting.folder) {
+        if !includePrivateData {
+            // Public-only export strips all private `x` namespaces (D123 / MAPPING.md).
+            extensions = .object([])
+            owned = .object([])
+        } else if !LibraryScanner.isMeetingFolder(meeting.folder) {
             notes = originalNotes
             if let foreign, let baseRevision, !(carriedOnly && timestampsUnchanged) {
                 guard !created.exportTime else { throw MeetingExportError.invalidSource }
@@ -476,15 +486,17 @@ public enum MeetingFileExporter {
         }
         if let choice { root = try root.setting("audioEncode",to:JSONParser.parse(JSONEncoder().encode(choice))) }
         else if let recorded = original?.raw["audioEncode"] { root = try root.setting("audioEncode",to:recorded) }
-        if meeting.state.origin == .own, meeting.audioTracks.contains(where:{ $0.frameCount != 0 && $0.startOffsetMs == nil }) {
-            owned = try owned.setting("recovery",to:.object([("offsetsAssumedZero",.bool(true))]))
+        if includePrivateData {
+            if meeting.state.origin == .own, meeting.audioTracks.contains(where:{ $0.frameCount != 0 && $0.startOffsetMs == nil }) {
+                owned = try owned.setting("recovery",to:.object([("offsetsAssumedZero",.bool(true))]))
+            }
+            if notes != nil || owned.object != nil {
+                owned = try owned.setting("notes",to:notes)
+                extensions = try extensions.setting(ZirmetoReader.notesNamespace,to:owned.object?.isEmpty == true ? nil : owned)
+            }
+            if let namespace { extensions = try extensions.setting(CodemyriadNamespace.key,to:namespace) }
+            if extensions.object?.isEmpty != true { root = try root.setting("x",to:extensions) }
         }
-        if notes != nil || owned.object != nil {
-            owned = try owned.setting("notes",to:notes)
-            extensions = try extensions.setting(ZirmetoReader.notesNamespace,to:owned.object?.isEmpty == true ? nil : owned)
-        }
-        if let namespace { extensions = try extensions.setting(CodemyriadNamespace.key,to:namespace) }
-        if extensions.object?.isEmpty != true { root = try root.setting("x",to:extensions) }
         if own, var namespace {
             // #116 r4: the revision this content takes. The digest covers everything the file
             // carries except the export stamp and the revision itself.

@@ -26,8 +26,22 @@ public final class MeetingSummaryRunController {
         self.onPhaseChange = onPhaseChange
     }
 
-    public func phase(for meetingID: UUID, persisted: PersistedMeetingSummary?) -> MeetingSummaryPhase {
+    public func phase(
+        for meetingID: UUID,
+        persisted: PersistedMeetingSummary?,
+        currentDigest: String? = nil
+    ) -> MeetingSummaryPhase {
         if let active = phases[meetingID] {
+            if let currentDigest, case .ready(let cached) = active {
+                if !cached.transcriptDigest.isEmpty {
+                    if !currentDigest.isEmpty, cached.transcriptDigest == currentDigest {
+                        return .ready(cached)
+                    }
+                    // Cached local summary is stale for the current resolved transcript.
+                    return persisted.map { .ready($0) } ?? .idle
+                }
+                return persisted.map { .ready($0) } ?? .ready(cached)
+            }
             return active
         }
         if let persisted {
@@ -109,6 +123,20 @@ public final class MeetingSummaryRunController {
             setPhase(.ready(preserved), for: meetingID)
         } else {
             setPhase(.cancelled, for: meetingID)
+        }
+    }
+
+    /// Handle failure or stale transcript from within a running task.
+    /// When an existing summary was present, restores `.ready(existing)` so regenerating
+    /// never wipes out a valid displayed summary; otherwise transitions to `.failed` or `.idle`.
+    public func handleFailure(_ message: String?, for meetingID: UUID, runID: UUID) {
+        guard let active = activeRuns[meetingID], active.runID == runID else { return }
+        if let preserved = active.existingSummary {
+            setPhase(.ready(preserved), for: meetingID)
+        } else if let message {
+            setPhase(.failed(message), for: meetingID)
+        } else {
+            setPhase(.idle, for: meetingID)
         }
     }
 }
