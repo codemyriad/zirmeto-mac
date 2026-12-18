@@ -224,7 +224,11 @@ struct CohereTests {
         let pinsData = try Data(contentsOf: root.appendingPathComponent("Cohere/pins.json"))
         let pins = try #require(JSONSerialization.jsonObject(with: pinsData) as? [String: Any])
         let patches = try #require(pins["patches"] as? [[String: String]])
-        #expect(patches.compactMap { $0["name"] } == ["transcribe-auto-cjk.patch", "transcribe-cpu-pool.patch"])
+        #expect(patches.compactMap { $0["name"] } == [
+            "transcribe-auto-cjk.patch",
+            "transcribe-cpu-pool.patch",
+            "transcribe-arm64.patch",
+        ])
         for patch in patches {
             let name = try #require(patch["name"])
             let patchData = try Data(contentsOf: root.appendingPathComponent("Cohere").appendingPathComponent(name))
