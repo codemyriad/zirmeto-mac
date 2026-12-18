@@ -104,6 +104,7 @@
   "parakeet": [
     "Parakeet/**",
     "Cohere/**",
+    "Llama/**",
     "ModelDownloads/**",
     "Zirmeto/Settings/**",
     "Zirmeto/Transcription/**",

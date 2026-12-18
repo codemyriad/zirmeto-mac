@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import CryptoKit
+import Darwin
 import Foundation
 import Testing
 @testable import ZirmetoSummary
@@ -508,5 +509,304 @@ struct EndToEndSummaryTests {
             Issue.record("Unexpected error: \(error)")
         }
         #expect(await recorder.persisted == false)
+    }
+
+    // MARK: 6. AF_UNIX Sandbox IPC Transport (No Loopback Network Needed)
+
+    @Test("LlamaServerBackend defaults to AF_UNIX socket IPC and parses HTTP/1.1 + chunked responses")
+    func unixSocketTransportRoundTrip() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("uds-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let sockPath = dir.appendingPathComponent("l.sock").path
+        Darwin.unlink(sockPath)
+
+        // Start a real in-process AF_UNIX HTTP/1.1 server (no TCP sockets).
+        let serverFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        #expect(serverFD >= 0)
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(sockPath.utf8)
+        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: UInt8.self, capacity: bytes.count + 1) { dst in
+                for (i, b) in bytes.enumerated() { dst[i] = b }
+                dst[bytes.count] = 0
+            }
+        }
+        let bindRes = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(serverFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        #expect(bindRes == 0)
+        #expect(Darwin.listen(serverFD, 4) == 0)
+
+        let serverTask = Task.detached {
+            defer { Darwin.close(serverFD) }
+            // Serve 3 requests: /health, /tokenize (chunked), /v1/chat/completions
+            for _ in 0..<3 {
+                let clientFD = Darwin.accept(serverFD, nil, nil)
+                guard clientFD >= 0 else { break }
+                var buf = [UInt8](repeating: 0, count: 8192)
+                let n = Darwin.read(clientFD, &buf, buf.count)
+                let req = String(decoding: buf.prefix(max(0, n)), as: UTF8.self)
+                let reply: String
+                if req.contains("GET /health ") {
+                    let body = #"{"status":"ok"}"#
+                    reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                } else if req.contains("POST /tokenize ") {
+                    let body = #"{"tokens":[1,2,3,4]}"#
+                    let hexLen = String(body.utf8.count, radix: 16)
+                    reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\(hexLen)\r\n\(body)\r\n0\r\n\r\n"
+                } else {
+                    let body = #"{"model":"gemma-4-e4b","choices":[{"message":{"role":"assistant","content":"Unix socket summary"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}"#
+                    reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                }
+                _ = reply.withCString { Darwin.write(clientFD, $0, strlen($0)) }
+                Darwin.close(clientFD)
+            }
+        }
+
+        let transport = UnixSocketLlamaServerTransport(socketPath: sockPath, requestTimeout: 10)
+        let (healthData, healthHTTP) = try await transport.send(URLRequest(url: URL(string: "http://localhost/health")!))
+        #expect(healthHTTP.statusCode == 200)
+        #expect(String(decoding: healthData, as: UTF8.self).contains("ok"))
+
+        var tokReq = URLRequest(url: URL(string: "http://localhost/tokenize")!)
+        tokReq.httpMethod = "POST"
+        tokReq.httpBody = Data(#"{"content":"hello"}"#.utf8)
+        let (tokData, tokHTTP) = try await transport.send(tokReq)
+        #expect(tokHTTP.statusCode == 200)
+        #expect(String(decoding: tokData, as: UTF8.self).contains("[1,2,3,4]"))
+
+        var compReq = URLRequest(url: URL(string: "http://localhost/v1/chat/completions")!)
+        compReq.httpMethod = "POST"
+        compReq.httpBody = Data(#"{"messages":[]}"#.utf8)
+        let (compData, compHTTP) = try await transport.send(compReq)
+        #expect(compHTTP.statusCode == 200)
+        let decoded = try LlamaServerBackend.decodeChatCompletionResponse(data: compData)
+        #expect(decoded.content == "Unix socket summary")
+        #expect(decoded.promptTokens == 10)
+        #expect(decoded.completionTokens == 5)
+
+        await serverTask.value
+
+        // Verify LlamaServerBackend launches with --host <path>.sock by default (no port specified).
+        let modelFile = dir.appendingPathComponent("model.gguf")
+        let fakeBin = dir.appendingPathComponent("llama-server")
+        try Data("gguf".utf8).write(to: modelFile)
+        try Data("#!/bin/sh\n".utf8).write(to: fakeBin)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBin.path)
+
+        let launcher = FakeProcessLauncher()
+        let fakeTransport = FakeHTTPTransport { req in
+            if req.url?.path == "/health" { return (Data(#"{"status":"ok"}"#.utf8), 200) }
+            return (Data(#"{"tokens":[1,2]}"#.utf8), 200)
+        }
+        let backend = LlamaServerBackend(
+            config: LlamaServerBackendConfig(
+                modelURL: modelFile,
+                binaryURL: fakeBin,
+                port: nil,
+                socketPath: sockPath
+            ),
+            launcher: launcher,
+            transport: fakeTransport,
+            healthPollNanoseconds: 0
+        )
+        let count = await backend.countTokens("test")
+        #expect(count == 2)
+        let hostIndex = launcher.launchedArguments.firstIndex(of: "--host")
+        #expect(hostIndex != nil)
+        #expect(launcher.launchedArguments[hostIndex! + 1] == sockPath)
+        await backend.shutdown()
+    }
+
+    // MARK: 7. LocalLLMModelStore Atomic Replacement (RENAME_SWAP) & Interruption Safety
+
+    @Test("LocalLLMModelStore replaces existing tier atomically via RENAME_SWAP and survives interruption")
+    func ggufModelStoreAtomicReplacementSurvivesInterruption() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ZirmetoModelSwap-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let v1Payload = Data("GGUF-V1-EXISTING-MODEL".utf8)
+        let v1File = dir.appendingPathComponent("v1.gguf")
+        try v1Payload.write(to: v1File)
+
+        let v2Payload = Data("GGUF-V2-REPLACEMENT-MODEL-LONGER".utf8)
+        let v2File = dir.appendingPathComponent("v2.gguf")
+        try v2Payload.write(to: v2File)
+        let v2Hash = SHA256.hash(data: v2Payload).map { String(format: "%02x", $0) }.joined()
+
+        // 1. Install v1 cleanly.
+        let store1 = LocalLLMModelStore(appData: dir, diskReserveBytes: 0)
+        let installedV1 = try await store1.installFromLocalFile(v1File, tierID: "balanced", modelID: "model-v1")
+        #expect(installedV1.modelID == "model-v1")
+
+        // 2. Failed replacement before swap (checksum mismatch) must keep v1 intact.
+        do {
+            _ = try await store1.installFromLocalFile(
+                v2File,
+                tierID: "balanced",
+                modelID: "model-v2",
+                expectedSHA256: String(repeating: "0", count: 64)
+            )
+            Issue.record("Expected checksumMismatch")
+        } catch LocalLLMModelStoreError.checksumMismatch {
+            // Expected
+        }
+        #expect(await store1.installedModel(for: "balanced")?.modelID == "model-v1")
+
+        // 3. Simulated process interruption immediately after RENAME_SWAP (before old-dir cleanup):
+        //    destination must ALREADY contain v2, and the swapped-out old dir holds v1.
+        enum SimulatedCrash: Error { case exitedBeforeCleanup }
+        final class HookState: @unchecked Sendable {
+            private let lock = NSLock()
+            var sawDestinationV2 = false
+            var sawSwappedOutV1 = false
+            func record(destV2: Bool, oldV1: Bool) {
+                lock.lock(); sawDestinationV2 = destV2; sawSwappedOutV1 = oldV1; lock.unlock()
+            }
+        }
+        let hookState = HookState()
+        let rootDir = dir.appendingPathComponent("llm-models", isDirectory: true)
+        let storeWithCrash = LocalLLMModelStore(
+            appData: dir,
+            diskReserveBytes: 0,
+            afterAtomicSwapBeforeCleanup: { swappedOldDir in
+                let destReceipt = rootDir.appendingPathComponent("balanced/receipt.json")
+                let oldReceipt = swappedOldDir.appendingPathComponent("receipt.json")
+                let destModel = (try? JSONDecoder().decode(LocalLLMInstalledModel.self, from: Data(contentsOf: destReceipt)))?.modelID
+                let oldModel = (try? JSONDecoder().decode(LocalLLMInstalledModel.self, from: Data(contentsOf: oldReceipt)))?.modelID
+                hookState.record(destV2: destModel == "model-v2", oldV1: oldModel == "model-v1")
+                throw SimulatedCrash.exitedBeforeCleanup
+            }
+        )
+
+        do {
+            _ = try await storeWithCrash.installFromLocalFile(
+                v2File,
+                tierID: "balanced",
+                modelID: "model-v2",
+                expectedSHA256: v2Hash
+            )
+            Issue.record("Expected SimulatedCrash")
+        } catch SimulatedCrash.exitedBeforeCleanup {
+            // Expected
+        }
+
+        #expect(hookState.sawDestinationV2 == true)
+        #expect(hookState.sawSwappedOutV1 == true)
+
+        // Fresh store instance (simulating restart) still discovers v2 cleanly.
+        let restartedStore = LocalLLMModelStore(appData: dir, diskReserveBytes: 0)
+        let afterRestart = await restartedStore.installedModel(for: "balanced")
+        #expect(afterRestart?.modelID == "model-v2")
+        #expect(afterRestart?.sha256 == v2Hash)
+
+        // Orphaned .replace-* / .install-* directories are reclaimed cleanly.
+        let orphan = rootDir.appendingPathComponent(".replace-orphan", isDirectory: true)
+        try FileManager.default.createDirectory(at: orphan, withIntermediateDirectories: true)
+        await restartedStore.cleanupOrphanedStagingDirectories()
+        #expect(!FileManager.default.fileExists(atPath: orphan.path))
+    }
+
+    // MARK: 8. MeetingSummaryRunController Regenerate -> Cancel -> Retry (Event-Gated, No Sleeps)
+
+    @Test("MeetingSummaryRunController preserves existing summary on cancel and gates stale runs by runID")
+    @MainActor
+    func controllerRegenerateCancelRetryPreservesSummaryAndGatesStaleRun() async {
+        let meetingID = UUID()
+        let existingSummary = PersistedMeetingSummary(
+            markdown: "### Executive Summary\n- Existing summary must survive cancel.",
+            modelId: "gemma-4-e4b",
+            promptVersion: "strict-v3",
+            generatedAtUtc: "2026-12-17T00:00:00Z",
+            transcriptDigest: "digest-existing"
+        )
+        let replacementSummary = PersistedMeetingSummary(
+            markdown: "### Executive Summary\n- Fresh regenerated summary.",
+            modelId: "gemma-4-e4b",
+            promptVersion: "strict-v3",
+            generatedAtUtc: "2026-12-18T00:00:00Z",
+            transcriptDigest: "digest-new"
+        )
+
+        let controller = MeetingSummaryRunController()
+        #expect(controller.phase(for: meetingID, persisted: existingSummary) == .ready(existingSummary))
+
+        // Event gates for Run 1 (cancelled regeneration) and Run 2 (replacement retry).
+        let (run1Entered, run1EnteredCont) = AsyncStream<Void>.makeStream()
+        let (run1Release, run1ReleaseCont) = AsyncStream<Void>.makeStream()
+        let (run1Finished, run1FinishedCont) = AsyncStream<Void>.makeStream()
+
+        let (run2Entered, run2EnteredCont) = AsyncStream<Void>.makeStream()
+        let (run2Release, run2ReleaseCont) = AsyncStream<Void>.makeStream()
+        let (run2Finished, run2FinishedCont) = AsyncStream<Void>.makeStream()
+
+        // 1. Start regeneration (Run 1).
+        let task1 = controller.startRun(
+            meetingID: meetingID,
+            existingSummary: existingSummary,
+            regenerate: true
+        ) { runID in
+            run1EnteredCont.yield(())
+            run1EnteredCont.finish()
+            for await _ in run1Release { break }
+            // Simulate stale callbacks & cancellation unwinding AFTER cancel + replacement run started.
+            controller.updatePhase(.cancelled, for: meetingID, runID: runID)
+            controller.handleCancellation(meetingID: meetingID, runID: runID)
+            run1FinishedCont.yield(())
+            run1FinishedCont.finish()
+        }
+        #expect(task1 != nil)
+        for await _ in run1Entered { break }
+        #expect(controller.phase(for: meetingID, persisted: existingSummary) == .summarizing)
+        #expect(controller.isRunning(for: meetingID) == true)
+
+        // 2. Cancel regeneration -> must immediately restore existing summary, NOT .cancelled.
+        controller.cancel(meetingID: meetingID, restoreExisting: existingSummary)
+        #expect(controller.phase(for: meetingID, persisted: existingSummary) == .ready(existingSummary))
+        #expect(controller.isRunning(for: meetingID) == false)
+
+        // 3. Immediately start replacement retry (Run 2) BEFORE Run 1 finishes unwinding.
+        let task2 = controller.startRun(
+            meetingID: meetingID,
+            existingSummary: existingSummary,
+            regenerate: true
+        ) { runID in
+            run2EnteredCont.yield(())
+            run2EnteredCont.finish()
+            for await _ in run2Release { break }
+            controller.updatePhase(.ready(replacementSummary), for: meetingID, runID: runID)
+            run2FinishedCont.yield(())
+            run2FinishedCont.finish()
+        }
+        #expect(task2 != nil)
+        for await _ in run2Entered { break }
+        #expect(controller.phase(for: meetingID, persisted: existingSummary) == .summarizing)
+        #expect(controller.isRunning(for: meetingID) == true)
+
+        // 4. Unwind Run 1 -> must NOT clobber Run 2's phase or clear Run 2's active-run state.
+        run1ReleaseCont.yield(())
+        run1ReleaseCont.finish()
+        for await _ in run1Finished { break }
+        await task1?.value
+
+        #expect(controller.phase(for: meetingID, persisted: existingSummary) == .summarizing)
+        #expect(controller.isRunning(for: meetingID) == true)
+
+        // 5. Complete Run 2 -> reaches .ready(replacementSummary).
+        run2ReleaseCont.yield(())
+        run2ReleaseCont.finish()
+        for await _ in run2Finished { break }
+        await task2?.value
+
+        #expect(controller.phase(for: meetingID, persisted: existingSummary) == .ready(replacementSummary))
+        #expect(controller.isRunning(for: meetingID) == false)
     }
 }

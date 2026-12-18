@@ -168,15 +168,18 @@ public actor LocalLLMModelStore {
     public let rootDirectory: URL
     private let allowLoopbackOrigin: Bool
     private let diskReserveBytes: UInt64
+    private let afterAtomicSwapBeforeCleanup: (@Sendable (URL) throws -> Void)?
 
     public init(
         appData: URL,
         allowLoopbackOrigin: Bool = false,
-        diskReserveBytes: UInt64 = 64 * 1024 * 1024
+        diskReserveBytes: UInt64 = 64 * 1024 * 1024,
+        afterAtomicSwapBeforeCleanup: (@Sendable (URL) throws -> Void)? = nil
     ) {
         self.rootDirectory = appData.appendingPathComponent("llm-models", isDirectory: true)
         self.allowLoopbackOrigin = allowLoopbackOrigin
         self.diskReserveBytes = diskReserveBytes
+        self.afterAtomicSwapBeforeCleanup = afterAtomicSwapBeforeCleanup
     }
 
     public static func isValidIdentifier(_ value: String) -> Bool {
@@ -258,6 +261,7 @@ public actor LocalLLMModelStore {
         }
 
         try ensureRootDirectory()
+        cleanupOrphanedStagingDirectories()
         try checkDiskSpace(required: fileSize + diskReserveBytes)
 
         let staging = rootDirectory.appendingPathComponent(".install-\(UUID().uuidString)", isDirectory: true)
@@ -299,6 +303,7 @@ public actor LocalLLMModelStore {
         }
 
         try ensureRootDirectory()
+        cleanupOrphanedStagingDirectories()
         try checkDiskSpace(required: spec.expectedBytes + diskReserveBytes)
 
         let fm = FileManager.default
@@ -361,6 +366,21 @@ public actor LocalLLMModelStore {
 
     private func ensureRootDirectory() throws {
         try createDirectoryChecked(rootDirectory)
+    }
+
+    /// Reclaim any `.install-*`, `.replace-*`, or `.remove-*` staging directories
+    /// left behind by a previous process that exited mid-install or right after `RENAME_SWAP`.
+    public func cleanupOrphanedStagingDirectories() {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: rootDirectory, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for entry in entries {
+            let name = entry.lastPathComponent
+            if name.hasPrefix(".install-") || name.hasPrefix(".replace-") || name.hasPrefix(".remove-") {
+                try? fm.removeItem(at: entry)
+            }
+        }
     }
 
     private func createDirectoryChecked(_ url: URL) throws {
@@ -471,25 +491,37 @@ public actor LocalLLMModelStore {
 
         let destination = try tierDirectory(for: tierID)
         let fm = FileManager.default
-        if fm.fileExists(atPath: destination.path) {
-            let retired = rootDirectory.appendingPathComponent(".replace-\(UUID().uuidString)", isDirectory: true)
-            guard rename(destination.path, retired.path) == 0 else {
-                throw LocalLLMModelStoreError.installationFailed("cannot retire existing tier")
+        var swappedExisting = false
+
+        // Atomic single-syscall directory exchange when replacing an existing tier so
+        // there is never a window where the tier directory is missing on crash/restart.
+        if renameatx_np(AT_FDCWD, staging.path, AT_FDCWD, destination.path, UInt32(RENAME_SWAP)) == 0 {
+            swappedExisting = true
+        } else if errno == ENOENT {
+            // Fresh install: destination does not exist yet.
+            if renameatx_np(AT_FDCWD, staging.path, AT_FDCWD, destination.path, UInt32(RENAME_EXCL)) != 0 {
+                if errno == EEXIST,
+                   renameatx_np(AT_FDCWD, staging.path, AT_FDCWD, destination.path, UInt32(RENAME_SWAP)) == 0 {
+                    swappedExisting = true
+                } else {
+                    throw LocalLLMModelStoreError.installationFailed("cannot move staged tier into place (errno \(errno))")
+                }
             }
-            if rename(staging.path, destination.path) != 0 {
-                _ = rename(retired.path, destination.path)
-                throw LocalLLMModelStoreError.installationFailed("cannot swap staged tier into place")
-            }
-            try? fm.removeItem(at: retired)
         } else {
-            guard rename(staging.path, destination.path) == 0 else {
-                throw LocalLLMModelStoreError.installationFailed("cannot move staged tier into place")
-            }
+            throw LocalLLMModelStoreError.installationFailed("cannot atomically swap staged tier into place (errno \(errno))")
         }
+
         let rootFD = open(rootDirectory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         if rootFD >= 0 {
             _ = fsync(rootFD)
             close(rootFD)
+        }
+
+        if swappedExisting {
+            if let hook = afterAtomicSwapBeforeCleanup {
+                try hook(staging)
+            }
+            try? fm.removeItem(at: staging)
         }
         return record
     }

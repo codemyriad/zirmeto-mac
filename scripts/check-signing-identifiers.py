@@ -19,7 +19,7 @@ root = Path(__file__).resolve().parent.parent
 profiles = {'':'Zirmeto/Zirmeto.entitlements','.quicklook':'QuickLook/ZirmetoQuickLook.entitlements',
     '.browser-setup':'BrowserSetup/BrowserSetup.entitlements','.models':'ModelDownloads/ModelDownloads.entitlements',
     '.parakeet-worker':'Whistle/worker.entitlements',
-    '.cohere-worker':'Whistle/worker.entitlements'}
+    '.cohere-worker':'Whistle/worker.entitlements','.llama-server':'Whistle/worker.entitlements'}
 bundles = {
     '.': '',
     'Contents/PlugIns/ZirmetoQuickLook.appex': '.quicklook',
@@ -31,6 +31,7 @@ tools = {
     'zirmeto-control-host': '.control-host',
     'zirmeto-parakeet-worker': '.parakeet-worker',
     'zirmeto-cohere-worker': '.cohere-worker',
+    'llama-server': '.llama-server',
 }
 
 def signature(path, expected, require_runtime=False):
@@ -82,6 +83,7 @@ for engine, paths in {
     'Parakeet': {'zirmeto-parakeet-worker': 'MacOS', 'libsherpa-onnx-c-api.dylib': 'Frameworks',
                  'libonnxruntime.dylib': 'Frameworks'},
     'Cohere': {'zirmeto-cohere-worker': 'MacOS', 'libtranscribe.dylib': 'Frameworks'},
+    'Llama': {'llama-server': 'MacOS'},
 }.items():
     manifest = json.loads((app / 'Contents/Resources' / engine / 'bundle-sha256.json').read_text())
     for name, parent in paths.items():
@@ -98,4 +100,4 @@ for forbidden in [
 ]:
     assert not forbidden.exists(), (forbidden, 'retired Whistle artifact must not be bundled')
 assert not list(app.rglob('*.gguf')), 'Cohere GGUF weights must not be bundled in Zirmeto.app'
-print('PASS eight io.codemyriad signing identifiers, exact product profiles, bundle IDs, worker hashes, and no bundled weights')
+print('PASS nine io.codemyriad signing identifiers, exact product profiles, bundle IDs, worker hashes, and no bundled weights')

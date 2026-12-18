@@ -75,6 +75,229 @@ public final class URLSessionLlamaServerTransport: LlamaServerHTTPTransport, @un
     }
 }
 
+/// HTTP/1.1 client over an `AF_UNIX` domain socket. Works inside macOS App Sandbox
+/// without `com.apple.security.network.client` or `com.apple.security.network.server`.
+public final class UnixSocketLlamaServerTransport: LlamaServerHTTPTransport, Sendable {
+    public let socketPath: String
+    public let requestTimeout: TimeInterval
+
+    public init(socketPath: String, requestTimeout: TimeInterval = 300) {
+        self.socketPath = socketPath
+        self.requestTimeout = requestTimeout
+    }
+
+    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try Task.checkCancellation()
+        let path = self.socketPath
+        let timeout = request.timeoutInterval > 0 ? request.timeoutInterval : self.requestTimeout
+        let reqCopy = request
+        return try await Task.detached(priority: .userInitiated) {
+            try Self.performBlocking(request: reqCopy, socketPath: path, timeout: timeout)
+        }.value
+    }
+
+    private static func performBlocking(
+        request: URLRequest,
+        socketPath: String,
+        timeout: TimeInterval
+    ) throws -> (Data, HTTPURLResponse) {
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            throw LocalLLMBackendError.serverStartupFailed("AF_UNIX socket() failed with errno \(errno)")
+        }
+        defer { Darwin.close(fd) }
+
+        var noSigPipe: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(socketPath.utf8)
+        let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
+        guard pathBytes.count < maxLen else {
+            throw LocalLLMBackendError.serverStartupFailed("Unix socket path exceeds \(maxLen - 1) bytes")
+        }
+        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: UInt8.self, capacity: maxLen) { dst in
+                for (i, b) in pathBytes.enumerated() { dst[i] = b }
+                dst[pathBytes.count] = 0
+            }
+        }
+
+        let connectRes = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connectRes == 0 else {
+            throw LocalLLMBackendError.serverStartupFailed("AF_UNIX connect() failed with errno \(errno)")
+        }
+
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0 {
+            _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+        }
+
+        let method = request.httpMethod ?? "GET"
+        let url = request.url ?? URL(string: "http://localhost/")!
+        var target = url.path.isEmpty ? "/" : url.path
+        if let query = url.query, !query.isEmpty {
+            target += "?\(query)"
+        }
+        let body = request.httpBody ?? Data()
+        var headerText = "\(method) \(target) HTTP/1.1\r\n"
+        headerText += "Host: localhost\r\n"
+        headerText += "Connection: close\r\n"
+        if !body.isEmpty || method == "POST" || method == "PUT" {
+            headerText += "Content-Length: \(body.count)\r\n"
+        }
+        if let headers = request.allHTTPHeaderFields {
+            for (k, v) in headers {
+                let lower = k.lowercased()
+                if lower == "host" || lower == "connection" || lower == "content-length" { continue }
+                headerText += "\(k): \(v)\r\n"
+            }
+        }
+        headerText += "\r\n"
+
+        var outgoing = Data(headerText.utf8)
+        outgoing.append(body)
+
+        let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0.5, timeout) * 1_000_000_000)
+
+        try writeAll(fd: fd, data: outgoing, deadline: deadline)
+        let rawResponse = try readAll(fd: fd, deadline: deadline)
+        return try parseHTTPResponse(raw: rawResponse, url: url)
+    }
+
+    private static func writeAll(fd: Int32, data: Data, deadline: UInt64) throws {
+        var offset = 0
+        try data.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return }
+            while offset < data.count {
+                try Task.checkCancellation()
+                let now = DispatchTime.now().uptimeNanoseconds
+                if now >= deadline {
+                    throw URLError(.timedOut)
+                }
+                let remainingMs = Int32(min(50, max(1, (deadline - now) / 1_000_000)))
+                var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                let ready = Darwin.poll(&pfd, 1, remainingMs)
+                if ready < 0 {
+                    if errno == EINTR { continue }
+                    throw LocalLLMBackendError.invalidResponse("poll(POLLOUT) failed: \(errno)")
+                }
+                if ready == 0 { continue }
+                let written = Darwin.write(fd, base.advanced(by: offset), data.count - offset)
+                if written < 0 {
+                    if errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR { continue }
+                    throw LocalLLMBackendError.invalidResponse("AF_UNIX write() failed: \(errno)")
+                }
+                offset += written
+            }
+        }
+    }
+
+    private static func readAll(fd: Int32, deadline: UInt64) throws -> Data {
+        var result = Data()
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        while true {
+            try Task.checkCancellation()
+            let now = DispatchTime.now().uptimeNanoseconds
+            if now >= deadline {
+                throw URLError(.timedOut)
+            }
+            let remainingMs = Int32(min(50, max(1, (deadline - now) / 1_000_000)))
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = Darwin.poll(&pfd, 1, remainingMs)
+            if ready < 0 {
+                if errno == EINTR { continue }
+                throw LocalLLMBackendError.invalidResponse("poll(POLLIN) failed: \(errno)")
+            }
+            if ready == 0 { continue }
+            let n = Darwin.read(fd, &buffer, buffer.count)
+            if n < 0 {
+                if errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR { continue }
+                throw LocalLLMBackendError.invalidResponse("AF_UNIX read() failed: \(errno)")
+            }
+            if n == 0 { break }
+            result.append(contentsOf: buffer[0..<n])
+        }
+        return result
+    }
+
+    static func parseHTTPResponse(raw: Data, url: URL) throws -> (Data, HTTPURLResponse) {
+        let separator = Data("\r\n\r\n".utf8)
+        guard let range = raw.range(of: separator) else {
+            throw LocalLLMBackendError.invalidResponse("malformed HTTP response over AF_UNIX")
+        }
+        let headerData = raw[..<range.lowerBound]
+        var bodyData = Data(raw[range.upperBound...])
+        guard let headerString = String(data: headerData, encoding: .utf8) else {
+            throw LocalLLMBackendError.invalidResponse("non-UTF8 HTTP headers")
+        }
+        let lines = headerString.components(separatedBy: "\r\n")
+        guard let statusLine = lines.first else {
+            throw LocalLLMBackendError.invalidResponse("empty HTTP status line")
+        }
+        let parts = statusLine.split(separator: " ", maxSplits: 2)
+        guard parts.count >= 2, let statusCode = Int(parts[1]) else {
+            throw LocalLLMBackendError.invalidResponse("invalid HTTP status line: \(statusLine)")
+        }
+        var headers: [String: String] = [:]
+        var isChunked = false
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let key = line[..<colon].trimmingCharacters(in: .whitespaces)
+            let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            headers[key] = val
+            if key.lowercased() == "transfer-encoding", val.lowercased().contains("chunked") {
+                isChunked = true
+            }
+        }
+        if isChunked {
+            bodyData = try decodeChunked(bodyData)
+        }
+        guard let http = HTTPURLResponse(
+            url: url,
+            statusCode: statusCode,
+            httpVersion: "HTTP/1.1",
+            headerFields: headers
+        ) else {
+            throw LocalLLMBackendError.invalidResponse("could not construct HTTPURLResponse")
+        }
+        return (bodyData, http)
+    }
+
+    private static func decodeChunked(_ data: Data) throws -> Data {
+        var output = Data()
+        var index = data.startIndex
+        let crlf = Data("\r\n".utf8)
+        while index < data.endIndex {
+            guard let lineEnd = data[index...].range(of: crlf) else {
+                throw LocalLLMBackendError.invalidResponse("malformed chunked HTTP body")
+            }
+            let sizeStr = String(decoding: data[index..<lineEnd.lowerBound], as: UTF8.self)
+                .split(separator: ";", maxSplits: 1)[0]
+                .trimmingCharacters(in: .whitespaces)
+            guard let chunkSize = Int(sizeStr, radix: 16) else {
+                throw LocalLLMBackendError.invalidResponse("invalid chunk size: \(sizeStr)")
+            }
+            index = lineEnd.upperBound
+            if chunkSize == 0 { break }
+            guard let chunkEnd = data.index(index, offsetBy: chunkSize, limitedBy: data.endIndex) else {
+                throw LocalLLMBackendError.invalidResponse("truncated chunked HTTP body")
+            }
+            output.append(data[index..<chunkEnd])
+            index = chunkEnd
+            if data[index...].starts(with: crlf) {
+                index = data.index(index, offsetBy: 2)
+            }
+        }
+        return output
+    }
+}
+
 public protocol LlamaServerProcessHandle: Sendable {
     var isRunning: Bool { get }
     var terminationStatus: Int32 { get }
@@ -139,6 +362,7 @@ public struct LlamaServerBackendConfig: Equatable, Sendable {
     public let thinkingBudget: Int
     public let binaryURL: URL?
     public let port: Int?
+    public let socketPath: String?
     public let extraArgs: [String]
     public let startupTimeoutSeconds: Double
     public let requestTimeoutSeconds: Double
@@ -154,6 +378,7 @@ public struct LlamaServerBackendConfig: Equatable, Sendable {
         thinkingBudget: Int = 0,
         binaryURL: URL? = nil,
         port: Int? = nil,
+        socketPath: String? = nil,
         extraArgs: [String] = [],
         startupTimeoutSeconds: Double = 60.0,
         requestTimeoutSeconds: Double = 300.0
@@ -168,6 +393,7 @@ public struct LlamaServerBackendConfig: Equatable, Sendable {
         self.thinkingBudget = thinkingBudget
         self.binaryURL = binaryURL
         self.port = port
+        self.socketPath = socketPath
         self.extraArgs = extraArgs
         self.startupTimeoutSeconds = startupTimeoutSeconds
         self.requestTimeoutSeconds = requestTimeoutSeconds
@@ -180,6 +406,7 @@ public struct LlamaServerBackendConfig: Equatable, Sendable {
         gpuLayers: Int = -1,
         threads: Int? = nil,
         port: Int? = nil,
+        socketPath: String? = nil,
         extraArgs: [String] = []
     ) {
         self.init(
@@ -193,6 +420,7 @@ public struct LlamaServerBackendConfig: Equatable, Sendable {
             thinkingBudget: selection.thinkingBudget,
             binaryURL: binaryURL,
             port: port,
+            socketPath: socketPath,
             extraArgs: extraArgs
         )
     }
@@ -210,11 +438,30 @@ public actor LlamaServerBackend: LocalLLMBackend {
 
     private let lifecycle: LocalLLMLifecycleController?
     private let launcher: any LlamaServerProcessLauncher
-    private let transport: any LlamaServerHTTPTransport
+    private let injectedTransport: (any LlamaServerHTTPTransport)?
     private let healthPollNanoseconds: UInt64
 
+    private enum ActiveEndpoint: Sendable {
+        case unixSocket(path: String, transport: any LlamaServerHTTPTransport)
+        case tcpPort(port: Int, transport: any LlamaServerHTTPTransport)
+
+        var baseURLString: String {
+            switch self {
+            case .unixSocket: return "http://localhost"
+            case .tcpPort(let port, _): return "http://127.0.0.1:\(port)"
+            }
+        }
+
+        var transport: any LlamaServerHTTPTransport {
+            switch self {
+            case .unixSocket(_, let t), .tcpPort(_, let t): return t
+            }
+        }
+    }
+
     private var process: (any LlamaServerProcessHandle)?
-    private var activePort: Int?
+    private var activeEndpoint: ActiveEndpoint?
+    private var ownedSocketPath: String?
     private var lastLaunchArguments: [String] = []
 
     public init(
@@ -228,12 +475,15 @@ public actor LlamaServerBackend: LocalLLMBackend {
         self.modelName = config.modelName
         self.lifecycle = lifecycle
         self.launcher = launcher
-        self.transport = transport ?? URLSessionLlamaServerTransport(requestTimeout: config.requestTimeoutSeconds)
+        self.injectedTransport = transport
         self.healthPollNanoseconds = healthPollNanoseconds
     }
 
     deinit {
         process?.terminate()
+        if let socketPath = ownedSocketPath {
+            Darwin.unlink(socketPath)
+        }
     }
 
     public var isServerRunning: Bool {
@@ -250,6 +500,9 @@ public actor LlamaServerBackend: LocalLLMBackend {
         var candidates: [String] = []
         if let explicit {
             candidates.append(explicit.path)
+        }
+        if let envPath = environment["ZIRMETO_LLAMA_SERVER"], !envPath.isEmpty {
+            candidates.append(envPath)
         }
         if let envPath = environment["CASSINI_LLAMA_SERVER"], !envPath.isEmpty {
             candidates.append(envPath)
@@ -278,18 +531,22 @@ public actor LlamaServerBackend: LocalLLMBackend {
             proc.terminate()
         }
         process = nil
-        activePort = nil
+        activeEndpoint = nil
+        if let socketPath = ownedSocketPath {
+            Darwin.unlink(socketPath)
+            ownedSocketPath = nil
+        }
     }
 
     public func countTokens(_ text: String) async -> Int? {
         do {
-            let port = try await ensureServerRunning()
-            guard let url = URL(string: "http://127.0.0.1:\(port)/tokenize") else { return nil }
+            let endpoint = try await ensureServerRunning()
+            guard let url = URL(string: "\(endpoint.baseURLString)/tokenize") else { return nil }
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: ["content": text])
-            let (data, http) = try await transport.send(req)
+            let (data, http) = try await endpoint.transport.send(req)
             guard (200..<300).contains(http.statusCode),
                   let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let tokens = obj["tokens"] as? [Any] else {
@@ -303,10 +560,10 @@ public actor LlamaServerBackend: LocalLLMBackend {
 
     public func complete(_ request: LLMCompletionRequest) async throws -> LLMCompletionResponse {
         try await checkLifecycleAllowed()
-        let port = try await ensureServerRunning()
+        let endpoint = try await ensureServerRunning()
         try Task.checkCancellation()
 
-        guard let url = URL(string: "http://127.0.0.1:\(port)/v1/chat/completions") else {
+        guard let url = URL(string: "\(endpoint.baseURLString)/v1/chat/completions") else {
             throw LocalLLMBackendError.invalidResponse("invalid completion URL")
         }
         var urlRequest = URLRequest(url: url)
@@ -319,7 +576,7 @@ public actor LlamaServerBackend: LocalLLMBackend {
         )
 
         let start = DispatchTime.now().uptimeNanoseconds
-        let (data, http) = try await transport.send(urlRequest)
+        let (data, http) = try await endpoint.transport.send(urlRequest)
         let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
 
         try await checkLifecycleAllowed()
@@ -398,10 +655,10 @@ public actor LlamaServerBackend: LocalLLMBackend {
         }
     }
 
-    private func ensureServerRunning() async throws -> Int {
+    private func ensureServerRunning() async throws -> ActiveEndpoint {
         try await checkLifecycleAllowed()
-        if let proc = process, proc.isRunning, let port = activePort {
-            return port
+        if let proc = process, proc.isRunning, let endpoint = activeEndpoint {
+            return endpoint
         }
         shutdown()
 
@@ -413,11 +670,33 @@ public actor LlamaServerBackend: LocalLLMBackend {
             throw LocalLLMBackendError.binaryNotFound(searchedPaths: resolved.searched)
         }
 
-        let port = try config.port ?? Self.allocateEphemeralLoopbackPort()
+        let host: String
+        let port: Int
+        let endpoint: ActiveEndpoint
+
+        if let explicitPort = config.port {
+            host = "127.0.0.1"
+            port = explicitPort
+            let transport = injectedTransport ?? URLSessionLlamaServerTransport(requestTimeout: config.requestTimeoutSeconds)
+            endpoint = .tcpPort(port: port, transport: transport)
+        } else {
+            let socketPath = try config.socketPath ?? Self.allocateSandboxUnixSocketPath()
+            Darwin.unlink(socketPath)
+            ownedSocketPath = socketPath
+            host = socketPath
+            port = 8080
+            let transport = injectedTransport ?? UnixSocketLlamaServerTransport(
+                socketPath: socketPath,
+                requestTimeout: config.requestTimeoutSeconds
+            )
+            endpoint = .unixSocket(path: socketPath, transport: transport)
+        }
+
         let fullCommand = LlamaServerLaunchConfig.buildArguments(
             binary: binaryURL.path,
             modelPath: config.modelURL.path,
             port: port,
+            host: host,
             ctxSize: config.ctxSize,
             kvCache: config.kvCache,
             flashAttn: config.flashAttn,
@@ -431,19 +710,19 @@ public actor LlamaServerBackend: LocalLLMBackend {
 
         let handle = try launcher.launch(executablePath: binaryURL.path, arguments: args)
         self.process = handle
-        self.activePort = port
+        self.activeEndpoint = endpoint
 
         do {
-            try await waitUntilHealthy(port: port, handle: handle)
-            return port
+            try await waitUntilHealthy(endpoint: endpoint, handle: handle)
+            return endpoint
         } catch {
             shutdown()
             throw error
         }
     }
 
-    private func waitUntilHealthy(port: Int, handle: any LlamaServerProcessHandle) async throws {
-        guard let healthURL = URL(string: "http://127.0.0.1:\(port)/health") else {
+    private func waitUntilHealthy(endpoint: ActiveEndpoint, handle: any LlamaServerProcessHandle) async throws {
+        guard let healthURL = URL(string: "\(endpoint.baseURLString)/health") else {
             throw LocalLLMBackendError.serverStartupFailed("invalid health URL")
         }
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(1.0, config.startupTimeoutSeconds) * 1_000_000_000)
@@ -456,7 +735,7 @@ public actor LlamaServerBackend: LocalLLMBackend {
             var req = URLRequest(url: healthURL)
             req.httpMethod = "GET"
             req.timeoutInterval = 2.0
-            if let (_, http) = try? await transport.send(req), http.statusCode == 200 {
+            if let (_, http) = try? await endpoint.transport.send(req), http.statusCode == 200 {
                 return
             }
             if healthPollNanoseconds > 0 {
@@ -468,36 +747,17 @@ public actor LlamaServerBackend: LocalLLMBackend {
         throw LocalLLMBackendError.serverStartupFailed("llama-server did not become healthy within \(Int(config.startupTimeoutSeconds))s")
     }
 
-    private static func allocateEphemeralLoopbackPort() throws -> Int {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw LocalLLMBackendError.serverStartupFailed("socket() failed") }
-        defer { Darwin.close(fd) }
-
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = 0
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-
-        let bindResult = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
+    /// Allocate a short `.sock` path inside the app's sandbox temporary directory
+    /// that stays strictly below macOS's 104-byte `sockaddr_un.sun_path` limit.
+    public static func allocateSandboxUnixSocketPath(
+        directory: String = NSTemporaryDirectory()
+    ) throws -> String {
+        let token = String(UUID().uuidString.prefix(8)).lowercased()
+        let candidate = (directory as NSString).appendingPathComponent("l-\(token).sock")
+        let maxLen = MemoryLayout.size(ofValue: sockaddr_un().sun_path)
+        guard candidate.utf8.count < maxLen else {
+            throw LocalLLMBackendError.serverStartupFailed("temporary directory path too long for AF_UNIX socket (\(candidate.utf8.count) >= \(maxLen))")
         }
-        guard bindResult == 0 else {
-            throw LocalLLMBackendError.serverStartupFailed("bind() failed with errno \(errno)")
-        }
-
-        var bound = sockaddr_in()
-        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let nameResult = withUnsafeMutablePointer(to: &bound) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.getsockname(fd, $0, &len)
-            }
-        }
-        guard nameResult == 0 else {
-            throw LocalLLMBackendError.serverStartupFailed("getsockname() failed")
-        }
-        return Int(UInt16(bigEndian: bound.sin_port))
+        return candidate
     }
 }

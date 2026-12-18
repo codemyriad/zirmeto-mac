@@ -1,0 +1,18 @@
+{
+  "version": "b13435",
+  "license": "MIT",
+  "source": {
+    "repo": "ggml-org/llama.cpp",
+    "commit": "0c93da0d76cbbb62489684e048407cfeff73bd31",
+    "name": "llama.cpp-0c93da0d76cbbb62489684e048407cfeff73bd31.tar.gz",
+    "url": "https://codeload.github.com/ggml-org/llama.cpp/tar.gz/0c93da0d76cbbb62489684e048407cfeff73bd31",
+    "sha256": "cc167f4585c7953ce26d81f749b9985a1cecfc5c6c7ef4b0b202972270c36b18"
+  },
+  "architectures": [
+    "arm64",
+    "x86_64"
+  ],
+  "deploymentTarget": "15.0",
+  "metalArm64": true,
+  "metalX86_64": false
+}

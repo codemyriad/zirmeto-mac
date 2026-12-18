@@ -11,7 +11,7 @@ import Observation
     static let shared = MeetingSummaryController()
 
     private(set) var phases: [UUID: MeetingSummaryPhase] = [:]
-    @ObservationIgnored private var activeTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var runController: MeetingSummaryRunController!
     @ObservationIgnored private var thermalObserver: NSObjectProtocol?
     @ObservationIgnored private var memoryPressureSource: DispatchSourceMemoryPressure?
     @ObservationIgnored private let backendBox = BackendHolder()
@@ -57,6 +57,9 @@ import Observation
         self.lifecycle = LocalLLMLifecycleController {
             await holder.releaseAll()
         }
+        self.runController = MeetingSummaryRunController { [weak self] meetingID, phase in
+            self?.phases[meetingID] = phase
+        }
         LocalLLMModelController.shared.setBeforeModelChangeHandler {
             await holder.releaseAll()
         }
@@ -99,79 +102,65 @@ import Observation
     }
 
     func phase(for meeting: LibraryMeeting) -> MeetingSummaryPhase {
-        if let active = phases[meeting.id] {
-            return active
-        }
-        if let record = meeting.summaryRecord {
-            return .ready(Self.persisted(from: record))
-        }
-        if let markdown = meeting.summaryMarkdown, !markdown.isEmpty {
-            return .ready(
-                PersistedMeetingSummary(
-                    markdown: markdown,
-                    modelId: "portable",
-                    promptVersion: PersistedMeetingSummary.currentPromptVersion,
-                    generatedAtUtc: "",
-                    transcriptDigest: ""
-                )
-            )
-        }
-        return .idle
+        runController.phase(for: meeting.id, persisted: Self.existingSummary(for: meeting))
     }
 
     func isRunning(for meetingID: UUID) -> Bool {
-        phases[meetingID]?.isRunning ?? false
+        runController.isRunning(for: meetingID)
     }
 
     func cancel(meetingID: UUID, restoreExisting meeting: LibraryMeeting? = nil) {
-        activeTasks[meetingID]?.cancel()
-        activeTasks[meetingID] = nil
-        if let record = meeting?.summaryRecord {
-            phases[meetingID] = .ready(Self.persisted(from: record))
-        } else {
-            phases[meetingID] = .cancelled
-        }
+        runController.cancel(
+            meetingID: meetingID,
+            restoreExisting: meeting.flatMap(Self.existingSummary(for:))
+        )
     }
 
     func summarize(meeting: LibraryMeeting, regenerate: Bool = false) {
         guard meeting.state.lifecycle == .saved,
               meeting.state.transcript == .done,
-              !meeting.transcriptItems.isEmpty,
-              !isRunning(for: meeting.id) else {
-            return
-        }
-        if !regenerate, meeting.summaryRecord != nil {
+              !meeting.transcriptItems.isEmpty else {
             return
         }
 
         let meetingID = meeting.id
         let folder = meeting.folder
         let titleSource = meeting.titleSource
+        let existingSummary = Self.existingSummary(for: meeting)
         let language = UXText.language
         let locale = UXText.locale
         let lifecycle = self.lifecycle
         let holder = self.backendBox
 
-        phases[meetingID] = .summarizing
-        let task = Task { [weak self] in
-            defer {
-                self?.activeTasks[meetingID] = nil
-            }
+        let task = runController.startRun(
+            meetingID: meetingID,
+            existingSummary: existingSummary,
+            regenerate: regenerate
+        ) { [weak self] runID in
+            guard let self else { return }
             guard let target = await LocalLLMModelController.shared.resolvedInferenceTarget() else {
-                self?.phases[meetingID] = .modelUnavailable
+                self.runController.updatePhase(.modelUnavailable, for: meetingID, runID: runID)
                 return
             }
+            guard self.runController.isCurrentRun(meetingID: meetingID, runID: runID) else { return }
             let transcript = await Task.detached(priority: .userInitiated) {
                 MeetingSummaryStore.transcriptText(for: meeting, language: language, locale: locale)
             }.value
+            guard self.runController.isCurrentRun(meetingID: meetingID, runID: runID) else { return }
             guard !transcript.isEmpty else {
-                self?.phases[meetingID] = .idle
+                self.runController.updatePhase(
+                    existingSummary.map { .ready($0) } ?? .idle,
+                    for: meetingID,
+                    runID: runID
+                )
                 return
             }
 
             let backend = await holder.backend(for: target.url, selection: target.selection, lifecycle: lifecycle)
-            await self?.runOrchestrator(
+            guard self.runController.isCurrentRun(meetingID: meetingID, runID: runID) else { return }
+            await self.runOrchestrator(
                 meetingID: meetingID,
+                runID: runID,
                 folder: folder,
                 transcript: transcript,
                 titleSource: titleSource,
@@ -179,8 +168,9 @@ import Observation
                 selection: target.selection
             )
         }
-        activeTasks[meetingID] = task
-        Task { await lifecycle.registerActiveTask(task) }
+        if let task {
+            Task { await lifecycle.registerActiveTask(task) }
+        }
     }
 
     /// Automatically runs 2-stage progressive titles & summary after transcription completes,
@@ -223,10 +213,15 @@ import Observation
                 lifecycle: self.lifecycle
             )
             let meetingID = meeting.id
-            let work = Task { [weak self] in
-                defer { self?.activeTasks[meetingID] = nil }
+            let existingSummary = Self.existingSummary(for: meeting)
+            let work = self.runController.startRun(
+                meetingID: meetingID,
+                existingSummary: existingSummary,
+                regenerate: true
+            ) { [weak self] runID in
                 await self?.runOrchestrator(
                     meetingID: meetingID,
+                    runID: runID,
                     folder: meeting.folder,
                     transcript: transcript,
                     titleSource: meeting.titleSource,
@@ -234,13 +229,15 @@ import Observation
                     selection: target.selection
                 )
             }
-            self.activeTasks[meetingID] = work
-            await self.lifecycle.registerActiveTask(work)
+            if let work {
+                await self.lifecycle.registerActiveTask(work)
+            }
         }
     }
 
     private func runOrchestrator(
         meetingID: UUID,
+        runID: UUID,
         folder: URL,
         transcript: String,
         titleSource: String,
@@ -250,10 +247,14 @@ import Observation
         let callbacks = MeetingSummaryRunCallbacks(
             onPhaseChange: { [weak self] phase in
                 await MainActor.run {
-                    self?.phases[meetingID] = phase
+                    self?.runController.updatePhase(phase, for: meetingID, runID: runID)
                 }
             },
-            onAutoTitle: { title in
+            onAutoTitle: { [weak self] title in
+                let stillCurrent = await MainActor.run {
+                    self?.runController.isCurrentRun(meetingID: meetingID, runID: runID) ?? false
+                }
+                guard stillCurrent else { throw CancellationError() }
                 let applied = try await Task.detached(priority: .utility) {
                     try MeetingSummaryStore.applyAutomaticTitle(title, in: folder, id: meetingID)
                 }.value
@@ -263,7 +264,11 @@ import Observation
                     }
                 }
             },
-            onPersistSummary: { persisted in
+            onPersistSummary: { [weak self] persisted in
+                let stillCurrent = await MainActor.run {
+                    self?.runController.isCurrentRun(meetingID: meetingID, runID: runID) ?? false
+                }
+                guard stillCurrent else { throw CancellationError() }
                 let record = MeetingSummaryRecord(
                     schemaVersion: persisted.schemaVersion,
                     markdown: persisted.markdown,
@@ -291,21 +296,37 @@ import Observation
                 callbacks: callbacks
             )
         } catch is CancellationError {
-            phases[meetingID] = .cancelled
+            runController.handleCancellation(meetingID: meetingID, runID: runID)
         } catch let error as LocalLLMBackendError {
             switch error {
             case .pausedByResources(let reasons):
-                phases[meetingID] = .pausedByResources(reasons)
+                runController.updatePhase(.pausedByResources(reasons), for: meetingID, runID: runID)
             case .binaryNotFound:
-                phases[meetingID] = .failed("llama-server was not found on this Mac.")
+                runController.updatePhase(.failed("llama-server was not found on this Mac."), for: meetingID, runID: runID)
             case .modelNotFound:
-                phases[meetingID] = .modelUnavailable
+                runController.updatePhase(.modelUnavailable, for: meetingID, runID: runID)
             default:
-                phases[meetingID] = .failed(String(describing: error))
+                runController.updatePhase(.failed(String(describing: error)), for: meetingID, runID: runID)
             }
         } catch {
-            phases[meetingID] = .failed(error.localizedDescription)
+            runController.updatePhase(.failed(error.localizedDescription), for: meetingID, runID: runID)
         }
+    }
+
+    private static func existingSummary(for meeting: LibraryMeeting) -> PersistedMeetingSummary? {
+        if let record = meeting.summaryRecord {
+            return persisted(from: record)
+        }
+        if let markdown = meeting.summaryMarkdown, !markdown.isEmpty {
+            return PersistedMeetingSummary(
+                markdown: markdown,
+                modelId: "portable",
+                promptVersion: PersistedMeetingSummary.currentPromptVersion,
+                generatedAtUtc: "",
+                transcriptDigest: ""
+            )
+        }
+        return nil
     }
 
     private static func persisted(from record: MeetingSummaryRecord) -> PersistedMeetingSummary {

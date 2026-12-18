@@ -111,7 +111,7 @@ struct MeetingSummarySection: View {
         default:
             if !model.isFrozen && modelController.activeInstalledModel != nil && !meeting.transcriptItems.isEmpty {
                 Button(UXText.mac("summary.summarize")) {
-                    controller.summarize(meeting: meeting, regenerate: false)
+                    controller.summarize(meeting: meeting, regenerate: meeting.summaryRecord != nil || meeting.summaryMarkdown != nil)
                 }
                 .buttonStyle(.borderless)
                 .font(.system(size: 12, weight: .medium))
@@ -172,7 +172,7 @@ struct MeetingSummarySection: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button(UXText.mac("summary.summarize")) {
-                        controller.summarize(meeting: meeting, regenerate: false)
+                        controller.summarize(meeting: meeting, regenerate: meeting.summaryRecord != nil || meeting.summaryMarkdown != nil)
                     }
                     .buttonStyle(PageSecondaryButtonStyle())
                     .disabled(meeting.transcriptItems.isEmpty)

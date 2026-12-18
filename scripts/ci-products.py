@@ -18,12 +18,12 @@ PRODUCTS = {
     'swiftpm': ['.build'],
     'assets': ['build/Whistle', 'build/Opus'],
     'parakeet': ['build/Parakeet', 'build/ParakeetModel'],
-    # The Parakeet and Cohere runtimes alone (no models), for the Release build (D66 mac-P2-2).
-    'runtime': ['build/Parakeet', 'build/Cohere'],
+    # The Parakeet, Cohere, and Llama runtimes alone (no models), for the Release build (D66 mac-P2-2).
+    'runtime': ['build/Parakeet', 'build/Cohere', 'build/Llama'],
     'debug': ['build/Build/Products/Debug', 'build/Build/Products'],
     'release': ['build/Build/Products/Release'],
 }
-PINS = ['project.yml', 'scripts/fetch-sparkle.py', 'Distribution/sparkle-public-key.txt', 'Package.swift', 'Whistle/pins.json', 'Opus/pins.json', 'scripts/fetch-opus.py', 'scripts/fetch-vad.py', 'Parakeet/pins.json', 'Parakeet/UPSTREAM.json', 'Parakeet/model-manifest.json', 'Cohere/pins.json', 'Cohere/model-manifest.json', 'scripts/fetch-cohere-runtime.py']
+PINS = ['project.yml', 'scripts/fetch-sparkle.py', 'Distribution/sparkle-public-key.txt', 'Package.swift', 'Whistle/pins.json', 'Opus/pins.json', 'scripts/fetch-opus.py', 'scripts/fetch-vad.py', 'Parakeet/pins.json', 'Parakeet/UPSTREAM.json', 'Parakeet/model-manifest.json', 'Cohere/pins.json', 'Cohere/model-manifest.json', 'scripts/fetch-cohere-runtime.py', 'Llama/pins.json', 'scripts/fetch-llama-runtime.py']
 
 
 def digest(path):
@@ -263,6 +263,9 @@ def stage_assets(kind, destination):
             raise ValueError('Cohere pin mismatch')
         if digest(source/'model-manifest.json') != digest(ROOT/'Cohere/model-manifest.json'):
             raise ValueError('Cohere manifest mismatch')
+    if kind == 'Llama':
+        if json.loads((source/'pins.json').read_text()) != json.loads((ROOT/'Llama/pins.json').read_text()):
+            raise ValueError('Llama pin mismatch')
     if kind == 'Whistle':
         if json.loads((source/'pins.json').read_text()) != json.loads((ROOT/'Whistle/pins.json').read_text()):
             raise ValueError('Whistle pin mismatch')
@@ -282,7 +285,7 @@ def stage_assets(kind, destination):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['pack', 'unpack', 'unpack-small', 'restore', 'stage-assets'])
-    parser.add_argument('kind', choices=list(PRODUCTS)+['Whistle', 'Opus', 'Parakeet', 'Cohere'])
+    parser.add_argument('kind', choices=list(PRODUCTS)+['Whistle', 'Opus', 'Parakeet', 'Cohere', 'Llama'])
     parser.add_argument('directory', type=Path)
     args = parser.parse_args()
     if args.action == 'stage-assets':

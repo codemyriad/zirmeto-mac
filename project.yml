@@ -154,6 +154,9 @@ targets:
       - name: Bundle pinned Cohere runtime and worker
         script: bash "$SRCROOT/scripts/bundle-cohere.sh"
         basedOnDependencyAnalysis: false
+      - name: Bundle pinned Llama runtime
+        script: bash "$SRCROOT/scripts/bundle-llama.sh"
+        basedOnDependencyAnalysis: false
       - name: Sign Sparkle nested helpers
         script: bash "$SRCROOT/scripts/sign-sparkle.sh"
         basedOnDependencyAnalysis: false
