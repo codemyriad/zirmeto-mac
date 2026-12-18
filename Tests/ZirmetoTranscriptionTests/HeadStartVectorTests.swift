@@ -212,7 +212,7 @@ final class HeadStartVectorTests: XCTestCase {
         XCTAssertEqual(store.lookup(samples: samples)?.entry, entry)
     }
 
-    /// ZIRMETO_BENCHMARK_SEGMENT_CACHE=1 swift test -c release --filter testSegmentCacheMissCPU
+    /// ZIRMETO_BENCHMARK_SEGMENT_CACHE=1 swift test -c release -Xswiftc -DDEBUG --filter testSegmentCacheMissCPU
     /// Both paths use the same zero-copy digest to isolate the cost of deriving the key twice.
     func testSegmentCacheMissCPU() throws {
         guard ProcessInfo.processInfo.environment["ZIRMETO_BENCHMARK_SEGMENT_CACHE"] == "1" else {

@@ -18,18 +18,24 @@ The first Python command uses the checked-in pipeline golden once alone and once
 
 ## Checking CPU and cache changes
 
-The CPU patch pinned in [Cohere/pins.json](../Cohere/pins.json) comes from Zirmeto Inference.
+The CPU patches pinned in [Cohere/pins.json](../Cohere/pins.json) come from Zirmeto Inference.
 The CPU decoder reuses ggml workers across tokens in a single decode. It releases them before returning,
-including on cancellation. Native Apple Silicon builds still prefer Metal. Compare the CPU runs separately
+including on cancellation. The arm64 CPU path shares the first convolution and Q4_K/Q5_K kernels with
+Android. It checks for Arm dot-product support before entering the specialized object. Intel retains its
+original CPU kernels. Native Apple Silicon builds still prefer Metal. Compare the CPU runs separately
 from Metal and check transcript hashes before comparing times.
+
+To refresh the CPU patches and their pins from a sibling checkout run
+`python3 ../zirmeto-inference/tools/export_apple.py .` here. Add `--check` to compare without writing.
 
 The draft benchmark bypasses the app's segment cache. To isolate the cost of deriving a key twice on
 a cache miss, run the following from the repository root.
 
 ```sh
-ZIRMETO_BENCHMARK_SEGMENT_CACHE=1 swift test -c release --filter testSegmentCacheMissCPU
+ZIRMETO_BENCHMARK_SEGMENT_CACHE=1 swift test -c release -Xswiftc -DDEBUG --filter testSegmentCacheMissCPU
 ```
 
+The release build enables optimizations. The `DEBUG` flag exposes helpers needed to compile other test targets.
 The output reports median thread CPU nanoseconds per miss for 1 and 15 seconds of synthetic audio.
 Both paths hash the same bytes. This check covers key reuse in the worker, independently of model loading,
 native inference and saving the cache to disk.

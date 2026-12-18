@@ -252,16 +252,16 @@ public enum SegmentRecognitionCache {
             return Store(modelIdentity: modelIdentity, segments: valid)
         }
 
+        public func lookup(samples: [Float]) -> (key: String, entry: Entry)? {
+            guard let result = probe(samples: samples), let entry = result.entry else { return nil }
+            return (result.key, entry)
+        }
+
         /// A cacheable miss keeps its key for insertion after recognition. Invalid inputs have no key.
         func probe(samples: [Float]) -> (key: String, entry: Entry?)? {
             guard let key = SegmentRecognitionCache.deriveKey(modelIdentity: modelIdentity, samples: samples) else { return nil }
             guard let entry = segments[key], entry.sampleCount == samples.count else { return (key, nil) }
             return (key, entry)
-        }
-
-        public func lookup(samples: [Float]) -> (key: String, entry: Entry)? {
-            guard let result = probe(samples: samples), let entry = result.entry else { return nil }
-            return (result.key, entry)
         }
 
         public mutating func insert(key: String, entry: Entry) {
