@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import Darwin
 import Foundation
 import Testing
 @testable import ZirmetoLibrary
@@ -280,5 +281,327 @@ struct MeetingSummaryStoreTests {
         #expect(throws: MeetingSummaryStoreError.invalidFolder) {
             try MeetingSummaryStore.save(valid, for: external)
         }
+    }
+
+    private final class AtomicFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Bool
+        init(_ initial: Bool) { self.value = initial }
+        func get() -> Bool { lock.lock(); defer { lock.unlock() }; return value }
+        func set(_ next: Bool) { lock.lock(); value = next; lock.unlock() }
+    }
+
+    @Test("D123 save preserves unknown summary members and enforces prior-summary identity without rejecting unrelated metadata edits")
+    func preservesUnknownSummaryMembersAndPriorSummaryIdentity() throws {
+        let (root, folder, id, initial) = try makeRecordingMeeting()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let digest = try #require(MeetingSummaryStore.transcriptDigest(for: initial))
+        let firstRecord = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nFirst summary.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "1", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T10:00:00Z",
+            transcriptDigest: digest
+        )
+
+        // Seed first summary with a nested unknown future field.
+        try MeetingMetadataWriter(directory: folder, id: id).transaction { doc in
+            var summary = firstRecord.dictionaryRepresentation
+            summary["futureMeta"] = ["nested": ["flag": true, "count": 3]]
+            doc["summary"] = summary
+        }
+        let snapshotWithFirst = try #require(LibraryScanner(root: root).meeting(at: folder))
+        let revWithFirst = try #require(snapshotWithFirst.metadataRevision)
+
+        // 1. Unrelated metadata edit (adding a note) while regenerating must NOT defeat the save.
+        try MeetingMetadataWriter(directory: folder, id: id).transaction { doc in
+            doc["notes"] = [["atMs": 200, "text": "Unrelated note"]]
+        }
+        let revAfterNote = try #require(LibraryScanner(root: root).meeting(at: folder)?.metadataRevision)
+        #expect(revAfterNote == revWithFirst + 1)
+
+        let secondRecord = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nSecond summary.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "2", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T10:05:00Z",
+            transcriptDigest: digest
+        )
+        let saveAfterNote = try MeetingSummaryStore.save(
+            secondRecord,
+            for: snapshotWithFirst,
+            expectedRevision: revWithFirst
+        )
+        #expect(saveAfterNote.saved == true)
+        #expect(saveAfterNote.expectedRevisionMatched == false)
+        #expect(saveAfterNote.revision == revAfterNote + 1)
+
+        // Verify note, updated summary, and unknown nested future field all survived.
+        let rawAfterSecond = try JSONParser.parse(Data(contentsOf: folder.appendingPathComponent("meeting.json")))
+        #expect(rawAfterSecond["revision"]?.int == Int(revAfterNote + 1))
+        #expect(rawAfterSecond["summary"]?["futureMeta"]?["nested"]?["flag"] == .bool(true))
+        #expect(rawAfterSecond["summary"]?["futureMeta"]?["nested"]?["count"]?.int == 3)
+        let reloaded = try #require(LibraryScanner(root: root).meeting(at: folder))
+        #expect(reloaded.notes.map(\.text) == ["Unrelated note"])
+        #expect(reloaded.summaryRecord == secondRecord)
+
+        // 2. Stale regeneration still expecting `firstRecord` is rejected even though transcript digest matches!
+        let staleRecord = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nStale summary that must not overwrite.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "3", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T10:06:00Z",
+            transcriptDigest: digest
+        )
+        let staleResult = try MeetingSummaryStore.save(
+            staleRecord,
+            for: snapshotWithFirst
+        )
+        #expect(staleResult.saved == false)
+        #expect(staleResult.revision == nil)
+        #expect(try MeetingSummaryStore.read(in: folder) == secondRecord)
+        let revAfterStale = try #require(LibraryScanner(root: root).meeting(at: folder)?.metadataRevision)
+        #expect(revAfterStale == revAfterNote + 1)
+
+        // 3. Stale first-time run (snapshot with summaryRecord == nil) is also rejected once a summary for the same transcript exists.
+        let staleFirstRun = try MeetingSummaryStore.save(
+            staleRecord,
+            for: initial
+        )
+        #expect(staleFirstRun.saved == false)
+        #expect(try MeetingSummaryStore.read(in: folder) == secondRecord)
+
+        // 4. Saving an identical summary leaves revision untouched and reports the current revision accurately.
+        let unchangedResult = try MeetingSummaryStore.save(
+            secondRecord,
+            for: reloaded,
+            expectedRevision: revAfterStale
+        )
+        #expect(unchangedResult.saved == true)
+        #expect(unchangedResult.revision == revAfterStale)
+        #expect(try #require(LibraryScanner(root: root).meeting(at: folder)).metadataRevision == revAfterStale)
+    }
+
+    @Test("Cancellation and ownership loss while blocked on writer lock prevent stale summary and title writes (deterministic, no sleeps)")
+    func blockedWriterLockRechecksCancellationAndOwnership() async throws {
+        let (root, folder, _, meeting) = try makeRecordingMeeting()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let digest = try #require(MeetingSummaryStore.transcriptDigest(for: meeting))
+        let revBefore = try #require(meeting.metadataRevision)
+        let record = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nMust never persist after cancel.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "9", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T12:00:00Z",
+            transcriptDigest: digest
+        )
+
+        // Hold the directory exclusive lock so detached saves deterministically block on flock.
+        let lockFD = open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        #expect(lockFD >= 0)
+        defer {
+            if lockFD >= 0 {
+                _ = flock(lockFD, LOCK_UN)
+                Darwin.close(lockFD)
+            }
+        }
+        #expect(flock(lockFD, LOCK_EX) == 0)
+
+        let summaryOwned = AtomicFlag(true)
+        let titleOwned = AtomicFlag(true)
+        let (summaryPreLockStream, summaryPreLockCont) = AsyncStream<Void>.makeStream()
+        let (titlePreLockStream, titlePreLockCont) = AsyncStream<Void>.makeStream()
+        let summarySignalled = AtomicFlag(false)
+        let titleSignalled = AtomicFlag(false)
+
+        let summaryTask = Task.detached(priority: .utility) {
+            try MeetingSummaryStore.save(
+                record,
+                for: meeting,
+                shouldCommit: {
+                    if !summarySignalled.get() {
+                        summarySignalled.set(true)
+                        summaryPreLockCont.yield(())
+                        summaryPreLockCont.finish()
+                    }
+                    return summaryOwned.get()
+                }
+            )
+        }
+
+        let titleTask = Task.detached(priority: .utility) {
+            try GeneratedTitle.commit(
+                "Must Never Persist Title",
+                stage: .instant,
+                for: meeting,
+                shouldCommit: {
+                    if !titleSignalled.get() {
+                        titleSignalled.set(true)
+                        titlePreLockCont.yield(())
+                        titlePreLockCont.finish()
+                    }
+                    return titleOwned.get()
+                }
+            )
+        }
+
+        var sIter = summaryPreLockStream.makeAsyncIterator()
+        _ = await sIter.next()
+        var tIter = titlePreLockStream.makeAsyncIterator()
+        _ = await tIter.next()
+
+        // Cancel and revoke ownership while both writers are blocked on flock, then release the lock.
+        summaryOwned.set(false)
+        titleOwned.set(false)
+        summaryTask.cancel()
+        titleTask.cancel()
+        #expect(flock(lockFD, LOCK_UN) == 0)
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await summaryTask.value
+        }
+        let committedTitleRev = try await titleTask.value
+        #expect(committedTitleRev == nil)
+
+        let after = try #require(LibraryScanner(root: root).meeting(at: folder))
+        #expect(after.summaryRecord == nil)
+        #expect(after.titleIsUntitled == true)
+        #expect(after.metadataRevision == revBefore)
+    }
+
+    @Test("Canonical speaker-label policy produces locale-independent digests and preserves background-speaker privacy")
+    func canonicalSpeakerLabelsAreLocaleIndependentAndRespectBackgroundPrivacy() throws {
+        let (root, folder, _, meeting) = try makeRecordingMeeting(
+            speakers: [
+                ["id": "spk-1", "name": NSNull(), "provenance": "unnamed", "colourIndex": 0],
+                ["id": "spk-2", "name": NSNull(), "provenance": "unnamed", "colourIndex": 1, "background": true],
+                ["id": "spk-3", "name": "Elena", "provenance": "user", "colourIndex": 2],
+            ],
+            words: [
+                ["speaker": "spk-1", "startMs": 0, "endMs": 400, "text": "Reviewing Q4 roadmap."],
+                ["speaker": "spk-2", "startMs": 500, "endMs": 900, "text": "Private hallway chatter."],
+                ["speaker": "spk-3", "startMs": 1000, "endMs": 1500, "text": "Ship on Tuesday."],
+            ]
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let textEN = MeetingSummaryStore.transcriptText(for: meeting, language: .en, locale: Locale(identifier: "en_US_POSIX"))
+        let textIT = MeetingSummaryStore.transcriptText(for: meeting, language: .it, locale: Locale(identifier: "it_IT"))
+        let textFR = MeetingSummaryStore.transcriptText(for: meeting, language: .fr, locale: Locale(identifier: "fr_FR"))
+        let textAR = MeetingSummaryStore.transcriptText(for: meeting, language: .en, locale: Locale(identifier: "ar_EG"))
+
+        #expect(textEN == textIT)
+        #expect(textEN == textFR)
+        #expect(textEN == textAR)
+        #expect(textEN.contains("Speaker 1: Reviewing Q4 roadmap."))
+        #expect(textEN.contains("Elena: Ship on Tuesday."))
+        // Background speaker's words and label must never leak into model input transcript.
+        #expect(!textEN.contains("Private hallway chatter"))
+        #expect(!textEN.contains("Speaker 2"))
+
+        let digestEN = try #require(MeetingSummaryStore.transcriptDigest(for: meeting, language: .en, locale: Locale(identifier: "en_US_POSIX")))
+        let digestIT = try #require(MeetingSummaryStore.transcriptDigest(for: meeting, language: .it, locale: Locale(identifier: "it_IT")))
+        let digestDefault = try #require(MeetingSummaryStore.transcriptDigest(for: meeting))
+        #expect(digestEN == digestIT)
+        #expect(digestEN == digestDefault)
+
+        // Saving with Italian language/locale still matches under-lock confirmation and LibraryScanner reopen!
+        let record = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nQ4 roadmap review.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "e", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T13:00:00Z",
+            transcriptDigest: digestIT
+        )
+        #expect(try MeetingSummaryStore.save(record, for: meeting, language: .it, locale: Locale(identifier: "it_IT")).saved == true)
+        let reopened = try #require(LibraryScanner(root: root).meeting(at: folder))
+        #expect(reopened.summaryRecord == record)
+        #expect(reopened.summaryMarkdown == record.markdown)
+    }
+
+    @Test("Default save enforces prior-summary snapshot identity for edits and first writes while allowing stale-prior refreshes")
+    func defaultSaveEnforcesPriorIdentityAndAllowsStaleRefresh() throws {
+        let (root, folder, _, initialSnapshot) = try makeRecordingMeeting()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let digest1 = try #require(MeetingSummaryStore.transcriptDigest(for: initialSnapshot))
+        let recordA = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nSummary A.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "a", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T14:00:00Z",
+            transcriptDigest: digest1
+        )
+        let recordCompetingFirst = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nCompeting first write.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "9", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T14:00:30Z",
+            transcriptDigest: digest1
+        )
+
+        // 1. Default save called twice from one first-write snapshot (summaryRecord == nil):
+        //    first succeeds, second older call must not overwrite A.
+        let firstWrite = try MeetingSummaryStore.save(recordA, for: initialSnapshot)
+        #expect(firstWrite.saved == true)
+        let competingFirstWrite = try MeetingSummaryStore.save(recordCompetingFirst, for: initialSnapshot)
+        #expect(competingFirstWrite.saved == false)
+        #expect(try MeetingSummaryStore.read(in: folder) == recordA)
+
+        // 2. Default save called twice from one snapshot whose summaryRecord contains A:
+        //    first writes B, second older call must not overwrite newer B.
+        let snapshotWithA = try #require(LibraryScanner(root: root).meeting(at: folder))
+        #expect(snapshotWithA.summaryRecord == recordA)
+        let revWithA = try #require(snapshotWithA.metadataRevision)
+
+        let recordB = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nNewer summary B.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "b", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T14:05:00Z",
+            transcriptDigest: digest1
+        )
+        let recordOlder = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nOlder stale regeneration.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "c", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T14:04:00Z",
+            transcriptDigest: digest1
+        )
+        let saveB = try MeetingSummaryStore.save(recordB, for: snapshotWithA)
+        #expect(saveB.saved == true)
+        #expect(saveB.expectedRevisionMatched == true)
+        #expect(saveB.revision == revWithA + 1)
+
+        let saveOlder = try MeetingSummaryStore.save(recordOlder, for: snapshotWithA)
+        #expect(saveOlder.saved == false)
+        #expect(saveOlder.revision == nil)
+        #expect(try MeetingSummaryStore.read(in: folder) == recordB)
+        #expect(try #require(LibraryScanner(root: root).meeting(at: folder)).metadataRevision == revWithA + 1)
+
+        // 3. Legitimate refresh when the on-disk prior record (B) is stale for the updated transcript:
+        //    hiding Bob changes the digest so LibraryScanner sets summaryRecord == nil while meeting.json
+        //    still holds stale B. Default save for the new transcript digest MUST succeed!
+        let beforeHide = try #require(LibraryScanner(root: root).meeting(at: folder))
+        try SpeakerEdits.apply(.batch([.init(speaker: "spk-2", background: true)]), to: beforeHide, roots: [root])
+        let staleSnapshot = try #require(LibraryScanner(root: root).meeting(at: folder))
+        #expect(staleSnapshot.summaryRecord == nil)
+        #expect(try MeetingSummaryStore.read(in: folder) == recordB)
+
+        let digest2 = try #require(MeetingSummaryStore.transcriptDigest(for: staleSnapshot))
+        #expect(digest2 != digest1)
+        let freshRecord = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nRefreshed summary for updated transcript.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "d", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T14:10:00Z",
+            transcriptDigest: digest2
+        )
+        let refreshResult = try MeetingSummaryStore.save(freshRecord, for: staleSnapshot)
+        #expect(refreshResult.saved == true)
+        #expect(try MeetingSummaryStore.read(in: folder) == freshRecord)
+        #expect(try #require(LibraryScanner(root: root).meeting(at: folder)).summaryRecord == freshRecord)
     }
 }

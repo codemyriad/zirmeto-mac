@@ -216,20 +216,28 @@ public enum MeetingSummaryOrchestrator {
                 }
             }
             await callbacks.onPhaseChange(.refiningTitle)
-            try Task.checkCancellation()
-            let titleResult = try await ProgressiveTitleEngine.generateTitles(
-                backend: backend,
-                compiled: compiled,
-                summaryMarkdown: summaryResult.summaryMarkdown,
-                ctxSize: resolvedCtx,
-                runInstantTitle: false,
-                precomputedInstant: effectiveDraft.map { ($0, 0) }
-            )
-            refinedTitle = titleResult.refinedTitle
-            if let best = titleResult.refinedTitle, best != effectiveDraft {
+            do {
                 try Task.checkCancellation()
-                try await callbacks.onAutoTitle(best, .refined)
-                appliedAnyTitle = true
+                let titleResult = try await ProgressiveTitleEngine.generateTitles(
+                    backend: backend,
+                    compiled: compiled,
+                    summaryMarkdown: summaryResult.summaryMarkdown,
+                    ctxSize: resolvedCtx,
+                    runInstantTitle: false,
+                    precomputedInstant: effectiveDraft.map { ($0, 0) }
+                )
+                refinedTitle = titleResult.refinedTitle
+                if let best = titleResult.refinedTitle, best != effectiveDraft {
+                    try Task.checkCancellation()
+                    try await callbacks.onAutoTitle(best, .refined)
+                    appliedAnyTitle = true
+                }
+            } catch is CancellationError {
+                // Summary is already durably committed; keep it displayed even on cancellation during title refinement.
+                await callbacks.onPhaseChange(.ready(record))
+                throw CancellationError()
+            } catch {
+                // D123: a failed title stage leaves the title alone and keeps the newly committed summary.
             }
         }
 

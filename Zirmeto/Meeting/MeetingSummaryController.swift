@@ -111,11 +111,7 @@ import Observation
     }
 
     func phase(for meeting: LibraryMeeting) -> MeetingSummaryPhase {
-        let currentDigest = MeetingSummaryStore.transcriptDigest(
-            for: meeting,
-            language: UXText.language,
-            locale: UXText.locale
-        )
+        let currentDigest = MeetingSummaryStore.transcriptDigest(for: meeting)
         let persisted = Self.existingSummary(for: meeting, currentDigest: currentDigest)
         return runController.phase(
             for: meeting.id,
@@ -130,7 +126,7 @@ import Observation
 
     func cancel(meetingID: UUID, restoreExisting meeting: LibraryMeeting? = nil) {
         let currentDigest = meeting.flatMap {
-            MeetingSummaryStore.transcriptDigest(for: $0, language: UXText.language, locale: UXText.locale)
+            MeetingSummaryStore.transcriptDigest(for: $0)
         }
         runController.cancel(
             meetingID: meetingID,
@@ -145,13 +141,7 @@ import Observation
         }
 
         let meetingID = meeting.id
-        let language = UXText.language
-        let locale = UXText.locale
-        let initialDigest = MeetingSummaryStore.transcriptDigest(
-            for: meeting,
-            language: language,
-            locale: locale
-        )
+        let initialDigest = MeetingSummaryStore.transcriptDigest(for: meeting)
         let existingSummary = Self.existingSummary(for: meeting, currentDigest: initialDigest)
         let lifecycle = self.lifecycle
         let holder = self.backendBox
@@ -168,7 +158,7 @@ import Observation
             }
             guard self.runController.isCurrentRun(meetingID: meetingID, runID: runID) else { return }
             let transcript = await Task.detached(priority: .userInitiated) {
-                MeetingSummaryStore.transcriptText(for: meeting, language: language, locale: locale)
+                MeetingSummaryStore.transcriptText(for: meeting)
             }.value
             guard self.runController.isCurrentRun(meetingID: meetingID, runID: runID) else { return }
             guard !transcript.isEmpty else {
@@ -186,8 +176,6 @@ import Observation
                 meeting: meeting,
                 runID: runID,
                 transcript: transcript,
-                language: language,
-                locale: locale,
                 backend: backend,
                 modelId: target.modelId,
                 promptVersion: target.promptVersion,
@@ -221,10 +209,8 @@ import Observation
                 return
             }
             // Recompute current transcript digest before deciding whether to reuse or generate.
-            let language = UXText.language
-            let locale = UXText.locale
             let transcript = await Task.detached(priority: .utility) {
-                MeetingSummaryStore.transcriptText(for: meeting, language: language, locale: locale)
+                MeetingSummaryStore.transcriptText(for: meeting)
             }.value
             guard !transcript.isEmpty else { return }
             let digest = PersistedMeetingSummary.transcriptDigest(for: transcript)
@@ -248,8 +234,6 @@ import Observation
                     meeting: meeting,
                     runID: runID,
                     transcript: transcript,
-                    language: language,
-                    locale: locale,
                     backend: backend,
                     modelId: target.modelId,
                     promptVersion: target.promptVersion,
@@ -266,8 +250,6 @@ import Observation
         meeting: LibraryMeeting,
         runID: UUID,
         transcript: String,
-        language: ZirmetoLanguage,
-        locale: Locale,
         backend: any LocalLLMBackend,
         modelId: String,
         promptVersion: String,
@@ -276,6 +258,10 @@ import Observation
         let meetingID = meeting.id
         let folder = meeting.folder
         let snapshotBox = MeetingSnapshotBox(meeting)
+        let runController = self.runController
+        let isStillOwned: @Sendable () -> Bool = {
+            runController.isCurrentRunSync(meetingID: meetingID, runID: runID)
+        }
 
         // D123: Only own recordings without a protected user/captured/unmarked title are eligible
         // for automatic titles; `GeneratedTitle.commit` re-verifies all invariants under lock.
@@ -300,15 +286,23 @@ import Observation
                     self?.runController.updatePhase(phase, for: meetingID, runID: runID)
                 }
             },
-            onAutoTitle: { [weak self] title, stage in
-                let stillCurrent = await MainActor.run {
-                    self?.runController.isCurrentRun(meetingID: meetingID, runID: runID) ?? false
-                }
-                guard stillCurrent else { throw CancellationError() }
+            onAutoTitle: { title, stage in
+                guard !Task.isCancelled, isStillOwned() else { throw CancellationError() }
                 let currentMeeting = await snapshotBox.current()
-                let committedRevision = try await Task.detached(priority: .utility) {
-                    try GeneratedTitle.commit(title, stage: stage, for: currentMeeting)
-                }.value
+                let commitTask = Task.detached(priority: .utility) {
+                    try GeneratedTitle.commit(
+                        title,
+                        stage: stage,
+                        for: currentMeeting,
+                        shouldCommit: isStillOwned
+                    )
+                }
+                let committedRevision = try await withTaskCancellationHandler {
+                    try await commitTask.value
+                } onCancel: {
+                    commitTask.cancel()
+                }
+                guard !Task.isCancelled, isStillOwned() else { throw CancellationError() }
                 if let committedRevision {
                     await snapshotBox.updateRevision(committedRevision)
                     await MainActor.run {
@@ -316,11 +310,8 @@ import Observation
                     }
                 }
             },
-            onPersistSummary: { [weak self] persisted in
-                let stillCurrent = await MainActor.run {
-                    self?.runController.isCurrentRun(meetingID: meetingID, runID: runID) ?? false
-                }
-                guard stillCurrent else { throw CancellationError() }
+            onPersistSummary: { persisted in
+                guard !Task.isCancelled, isStillOwned() else { throw CancellationError() }
                 let record = MeetingSummaryRecord(
                     markdown: persisted.markdown,
                     modelId: persisted.modelId,
@@ -329,20 +320,25 @@ import Observation
                     transcriptDigest: persisted.transcriptDigest
                 )
                 let currentMeeting = await snapshotBox.current()
-                let saveResult = try await Task.detached(priority: .utility) {
+                let saveTask = Task.detached(priority: .utility) {
                     try MeetingSummaryStore.save(
                         record,
                         for: currentMeeting,
                         expectedRevision: currentMeeting.metadataRevision,
-                        language: language,
-                        locale: locale
+                        shouldCommit: isStillOwned
                     )
-                }.value
+                }
+                let saveResult = try await withTaskCancellationHandler {
+                    try await saveTask.value
+                } onCancel: {
+                    saveTask.cancel()
+                }
                 if saveResult.saved {
                     if saveResult.expectedRevisionMatched, let newRev = saveResult.revision {
                         await snapshotBox.updateRevision(newRev)
                     }
                     await MainActor.run {
+                        runController.markCommittedSummary(persisted, for: meetingID, runID: runID)
                         LibraryStore.shared.refresh(affected: folder)
                     }
                 }

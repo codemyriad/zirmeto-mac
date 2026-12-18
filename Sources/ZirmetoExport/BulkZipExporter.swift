@@ -259,6 +259,7 @@ public enum BulkZipExporter {
             return nil
         }
 
+        let codemyriadNS = file.manifest?.raw["x"]?[CodemyriadNamespace.key]
         let speakerEdited = (raw?["speakers"]?.array ?? []).contains { entry in
             entry["provenance"]?.string == "user" || entry["nameCleared"] == .bool(true)
         }
@@ -266,8 +267,59 @@ public enum BulkZipExporter {
             return nil
         }
 
-        if !(raw?["speakerMerges"]?.array ?? []).isEmpty {
+        // D112 (L-86): compare effective background flags so a background-only toggle
+        // (even on an unnamed speaker) rebuilds instead of letting a private background
+        // voice reappear in the ZIP and reactivate a stale summary.
+        var embeddedBackground = Set<String>()
+        if let xSpeakers = codemyriadNS?["meeting"]?["speakers"]?.array {
+            for entry in xSpeakers where entry["background"] == .bool(true) {
+                if let speakerID = entry["id"]?.string {
+                    embeddedBackground.insert(speakerID)
+                }
+            }
+        }
+        var effectiveBackground = embeddedBackground
+        for entry in raw?["speakers"]?.array ?? [] {
+            guard let id = entry["id"]?.string else { continue }
+            if entry["background"] == .bool(true) {
+                effectiveBackground.insert(id)
+            } else {
+                effectiveBackground.remove(id)
+            }
+        }
+        if effectiveBackground != embeddedBackground {
             return nil
+        }
+
+        let embeddedMerges = LibraryImport.importedSpeakerMerges(codemyriadNS)
+        let localMerges: [[String: Any]]? = raw?["speakerMerges"]?.array.flatMap { list -> [[String: Any]]? in
+            guard !list.isEmpty,
+                  let encoded = try? JSON.array(list).encoded(),
+                  let parsed = try? JSONSerialization.jsonObject(with: encoded) as? [[String: Any]] else {
+                return nil
+            }
+            return parsed
+        }
+        if raw != nil, !NSArray(array: localMerges ?? []).isEqual(to: embeddedMerges ?? []) {
+            return nil
+        }
+
+        // D123: compare full summary JSON (object-key-order independent) including unknown
+        // nested members and legacy passthrough.summary, while preserving byte-identical
+        // direct copy for untouched pre-feature imports without a local override.
+        let embeddedSummaryRaw = MeetingSummaryStore.readJSON(from: codemyriadNS)
+        let embeddedSummaryValid = MeetingSummaryStore.decodeValid(from: embeddedSummaryRaw) != nil
+        let summaryRemovedLocally = raw?["received"]?[MeetingSummaryStore.localSummaryRemovedKey] == .bool(true)
+        if let raw {
+            if let localSummaryRaw = raw["summary"] {
+                guard embeddedSummaryValid,
+                      let embeddedSummaryRaw,
+                      jsonStructurallyEqual(localSummaryRaw, embeddedSummaryRaw) else {
+                    return nil
+                }
+            } else if summaryRemovedLocally && embeddedSummaryValid {
+                return nil
+            }
         }
 
         if let quoteOverride = raw?["quoteOverride"], quoteOverride != .null {
@@ -314,6 +366,40 @@ public enum BulkZipExporter {
             name = stem + ending
         }
         return name
+    }
+
+    private static func jsonStructurallyEqual(_ lhs: JSON, _ rhs: JSON) -> Bool {
+        switch (lhs, rhs) {
+        case (.null, .null):
+            return true
+        case let (.bool(a), .bool(b)):
+            return a == b
+        case let (.string(a), .string(b)):
+            return a == b
+        case let (.number(a), .number(b)):
+            if a == b { return true }
+            guard let da = Decimal(string: a, locale: Locale(identifier: "en_US_POSIX")), !da.isNaN,
+                  let db = Decimal(string: b, locale: Locale(identifier: "en_US_POSIX")), !db.isNaN else {
+                return false
+            }
+            return da == db
+        case let (.array(a), .array(b)):
+            return a.count == b.count && zip(a, b).allSatisfy(jsonStructurallyEqual)
+        case let (.object(a), .object(b)):
+            guard a.count == b.count else { return false }
+            var mapB: [String: JSON] = [:]
+            mapB.reserveCapacity(b.count)
+            for (key, value) in b { mapB[key] = value }
+            guard mapB.count == b.count else { return false }
+            for (key, valueA) in a {
+                guard let valueB = mapB[key], jsonStructurallyEqual(valueA, valueB) else {
+                    return false
+                }
+            }
+            return true
+        default:
+            return false
+        }
     }
 
     private static func existingRegular(at url: URL) throws -> Bool {

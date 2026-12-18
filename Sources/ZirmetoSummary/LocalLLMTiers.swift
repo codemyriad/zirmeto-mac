@@ -115,6 +115,20 @@ public struct LocalLLMTierCatalog: Codable, Equatable, Sendable {
         }
     }
 
+    /// Returns `true` only when `id` is an eligible summary model for `tierID`
+    /// (excluding `title_only_model`).
+    public func isEligibleSummaryModel(id: String, forTier tierID: String) -> Bool {
+        if let titleOnly = titleOnlyModel?.id, id == titleOnly {
+            return false
+        }
+        guard let tier = tiers.first(where: { $0.id == tierID }) else {
+            return false
+        }
+        return tier.defaultModel.id == id
+            || tier.defaultModel.idHighRam == id
+            || (tier.alternatives?.contains { $0.id == id } ?? false)
+    }
+
     public static func bundledData() throws -> Data {
         guard let url = Bundle.module.url(
             forResource: "local-llm-tiers",

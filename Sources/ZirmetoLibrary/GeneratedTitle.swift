@@ -17,7 +17,13 @@ public enum GeneratedTitle {
     }
 
     @discardableResult
-    public static func commit(_ title: String, stage: Stage, for meeting: LibraryMeeting) throws -> Int64? {
+    public static func commit(
+        _ title: String,
+        stage: Stage,
+        for meeting: LibraryMeeting,
+        shouldCommit: @Sendable () -> Bool = { true }
+    ) throws -> Int64? {
+        guard !Task.isCancelled, shouldCommit() else { return nil }
         guard !meeting.metadataReadOnly, meeting.state.lifecycle == .saved,
               meeting.state.origin != .received, let revision = meeting.metadataRevision,
               let digest = meeting.sidecarDigest,
@@ -25,7 +31,7 @@ public enum GeneratedTitle {
         let writer = try MeetingMetadataWriter(directory: meeting.folder, id: meeting.id)
         var committedRevision: Int64?
         try writer.transaction(ifRevision: revision) { metadata in
-            guard !Task.isCancelled,
+            guard !Task.isCancelled, shouldCommit(),
                   metadata["titleSource"] as? String == "meeting-window",
                   metadata["received"] is NSNull,
                   (metadata["transcript"] as? [String: Any])?["status"] as? String == "done" else { return }
@@ -47,7 +53,7 @@ public enum GeneratedTitle {
             let current = try LibraryFileCache().read(sidecar) {
                 Data(SHA256.hash(data: try regularData($0, limit: 64 * 1024 * 1024)))
             }
-            guard current == digest, !Task.isCancelled else { return }
+            guard current == digest, !Task.isCancelled, shouldCommit() else { return }
             metadata["title"] = normalized
             metadata["titleSource"] = "meeting-window"
             metadata["titleGeneration"] = stage.rawValue

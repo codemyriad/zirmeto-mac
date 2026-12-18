@@ -369,6 +369,10 @@ public enum MeetingFileExporter {
         var notes: JSON?, namespace: JSON?, mergedCopy = false, own = false
         // D65: a namespace schema this app doesn't know is refused, never shipped next to
         // content its revision doesn't describe (also for a file opened from outside).
+        let manifestSpeakerLabels = Dictionary(
+            (original?.speakers ?? []).map { ($0.id, $0.label) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let baseRevision = try foreign.map(CodemyriadNamespace.validated)
         if !includePrivateData {
             // Public-only export strips all private `x` namespaces (D123 / MAPPING.md).
@@ -383,6 +387,7 @@ public enum MeetingFileExporter {
             }
         } else if let foreign {
             let merged = try CodemyriadNamespace.merged(foreign,with:meeting,originalNotes:originalNotes,importedTranscript:importedTranscript,
+                                                        manifestSpeakerLabels:manifestSpeakerLabels,
                                                         body:transcripts.digest + "\u{0}" + dated,bodyMatchesOriginal:carriedOnly && timestampsUnchanged,damaged:damaged)
             notes = merged.notes; namespace = merged.namespace; mergedCopy = true
         } else {
@@ -401,7 +406,7 @@ public enum MeetingFileExporter {
                 throw MeetingExportError.libraryFolderNotWritable
             }
             if foreign == nil, !unsaved, let stored, !meeting.metadataReadOnly, !meeting.issues.contains(.invalidMetadata) {
-                namespace = try CodemyriadNamespace.make(meeting,stored:stored,dateTag:dateTag,originalTitle:originalTitle,now:Date(),zone:timeZone)
+                namespace = try CodemyriadNamespace.make(meeting,stored:stored,dateTag:dateTag,originalTitle:originalTitle,manifestSpeakerLabels:manifestSpeakerLabels,now:Date(),zone:timeZone)
                     .map { try CodemyriadNamespace.marking($0,damaged:damaged) }
                 own = namespace != nil
             }
@@ -453,7 +458,10 @@ public enum MeetingFileExporter {
                 guard let id = entry["id"]?.string else { continue }
                 // A merged-away id takes its target's name; a cleared target is numbered by its own place.
                 let target = resolvedID(id), place = target == id ? index : (listedIDs.firstIndex(of:target) ?? index)
-                let unnamed = cleared.contains(target) ? LibraryLocalization.shared.text("common.speaker.unnamed",["n":String(place + 1)]) : nil
+                let unnamed = cleared.contains(target)
+                    ? (meeting.speakers.first { $0.id == target }?.label
+                        ?? LibraryLocalization.shared.text("common.speaker.unnamed",["n":String(place + 1)]))
+                    : nil
                 let label = named[target] ?? unnamed ?? (carriedOnly ? nil : projected.first { $0.id == id }?.label)
                 guard let label, entry["label"]?.string != label else { continue }
                 merged[index] = try entry.setting("label",to:.string(label))

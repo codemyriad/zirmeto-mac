@@ -30,7 +30,7 @@ struct AppMetadata: Decodable {
     struct Speaker: Decodable { let id: String; let name: String?; let provenance: NameProvenance; let colourIndex: Int; let label: String?; let nameCleared: Bool?; let background: Bool? }
     struct Transcript: Decodable { let status: TranscriptStatus; let reference: Reference?; let model: String?; let paused: Bool? }
     struct Reference: Decodable { let kind: String; let file: String; let format: String?; let transcriptId: String? }
-    struct Received: Decodable { let originalName: String; let originalFolderName: String?; let sha256: String; let importedAtMs: Int64 }
+    struct Received: Decodable { let originalName: String; let originalFolderName: String?; let sha256: String; let importedAtMs: Int64; let summaryRemoved: Bool? }
     static let safe: Int64 = 9_007_199_254_740_991
     func validate(id folderID: UUID, received isReceived: Bool) throws {
         func require(_ condition: Bool) throws { if !condition { throw MetadataError.invalid } }

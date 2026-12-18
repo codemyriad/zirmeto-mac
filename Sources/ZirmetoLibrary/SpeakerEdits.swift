@@ -101,7 +101,8 @@ public enum SpeakerEdits {
                             "provenance": (speaker.provenance ?? (speaker.name == nil ? .unnamed : .user)).rawValue,
                             "colourIndex": speaker.colourIndex
                         ]
-                        if let label = speaker.label { entry["label"] = label }
+                        // D48: own-recording track labels already live in speakers[index], and received
+                        // D48 labels stay in original.opus; never copy a manifest label into meeting.json.
                     }
                     if let rawName = change.name {
                         let name=normalizedName(rawName)

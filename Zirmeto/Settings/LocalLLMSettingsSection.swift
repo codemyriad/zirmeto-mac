@@ -91,7 +91,7 @@ struct LocalLLMSettingsSection: View {
                             Text(UXText.text("models.status.downloading", ["percent": String(Int(progress * 100))]))
                                 .font(.system(size: 11))
                                 .foregroundStyle(ZirmetoTheme.ink2)
-                        } else if let installed = controller.activeInstalledModel {
+                        } else if let installed = controller.activeInstalledModel ?? controller.installedModelForActiveTier {
                             Text("\(UXText.mac("summary.settings.installed")) · \(LibraryFormat.size(bytes: Int64(installed.bytes)))")
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(ZirmetoTheme.success)
@@ -114,7 +114,7 @@ struct LocalLLMSettingsSection: View {
                         controller.cancelOperation()
                     }
                     .accessibilityIdentifier("settings-local-llm-cancel")
-                } else if let tierID = controller.activeTierID, controller.activeInstalledModel != nil {
+                } else if let tierID = controller.activeTierID, controller.installedModelForActiveTier != nil {
                     Button(UXText.text("models.remove")) {
                         controller.removeInstalled(tierID: tierID)
                     }
@@ -122,7 +122,7 @@ struct LocalLLMSettingsSection: View {
                     .font(.system(size: 12))
                     .foregroundStyle(ZirmetoTheme.ink2)
                     .accessibilityIdentifier("settings-local-llm-remove")
-                } else if controller.activeTierID != nil {
+                } else if controller.hasApprovedSummaryPinForSelectedTier {
                     Button(UXText.mac("summary.settings.importGGUF")) {
                         controller.chooseLocalGGUF()
                     }

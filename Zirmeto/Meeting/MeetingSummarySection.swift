@@ -16,7 +16,10 @@ struct MeetingSummarySection: View {
     private var meeting: LibraryMeeting { model.meeting }
     private var phase: MeetingSummaryPhase { controller.phase(for: meeting) }
     private var canGenerate: Bool {
-        !model.isFrozen && model.fileURL == nil && meeting.canGenerateSummary
+        !model.isFrozen
+            && model.fileURL == nil
+            && meeting.canGenerateSummary
+            && modelController.hasApprovedSummaryPinForSelectedTier
     }
 
     private var shouldDisplay: Bool {
@@ -150,7 +153,9 @@ struct MeetingSummarySection: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("meeting-summary-paused")
         case .modelUnavailable:
-            unavailablePrompt
+            if canGenerate {
+                unavailablePrompt
+            }
         case .failed(let reason):
             VStack(alignment: .leading, spacing: 8) {
                 Text(reason)

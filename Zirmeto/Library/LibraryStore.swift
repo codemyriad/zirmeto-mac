@@ -265,6 +265,7 @@ final class LibraryStore {
                         var meeting = meeting
                         let decision = LibraryLaunchContext.argument("-ZirmetoLongMeetingFixture") == "YES" ? "\n\n\(timestamp)" : "\n- Review the decision at \(timestamp)."
                         meeting.summaryMarkdown = "# Meeting summary\n\nReview the budget and agree on the next steps.\n\n- [ ] Share the updated figures." + decision
+                        meeting.publicSummaryMarkdown = meeting.summaryMarkdown
                         return meeting
                     }
                 }

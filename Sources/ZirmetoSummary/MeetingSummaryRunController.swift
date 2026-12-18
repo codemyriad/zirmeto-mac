@@ -12,14 +12,51 @@ import Observation
 @MainActor
 @Observable
 public final class MeetingSummaryRunController {
+    private final class RunOwnershipTable: @unchecked Sendable {
+        private let lock = NSLock()
+        private var currentRunByMeeting: [UUID: UUID] = [:]
+
+        func set(_ runID: UUID, for meetingID: UUID) {
+            lock.lock()
+            currentRunByMeeting[meetingID] = runID
+            lock.unlock()
+        }
+
+        func clear(for meetingID: UUID, matching runID: UUID? = nil) {
+            lock.lock()
+            if let runID {
+                if currentRunByMeeting[meetingID] == runID {
+                    currentRunByMeeting.removeValue(forKey: meetingID)
+                }
+            } else {
+                currentRunByMeeting.removeValue(forKey: meetingID)
+            }
+            lock.unlock()
+        }
+
+        func isCurrent(meetingID: UUID, runID: UUID) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return currentRunByMeeting[meetingID] == runID
+        }
+    }
+
     private struct ActiveRun {
         let runID: UUID
         let task: Task<Void, Never>
         let existingSummary: PersistedMeetingSummary?
+        var committedSummary: PersistedMeetingSummary?
+    }
+
+    private struct ReadyCacheState {
+        let summary: PersistedMeetingSummary
+        let replacedSummary: PersistedMeetingSummary?
     }
 
     public private(set) var phases: [UUID: MeetingSummaryPhase] = [:]
     @ObservationIgnored private var activeRuns: [UUID: ActiveRun] = [:]
+    @ObservationIgnored private var readyCacheByMeeting: [UUID: ReadyCacheState] = [:]
+    @ObservationIgnored private let ownership = RunOwnershipTable()
     @ObservationIgnored private let onPhaseChange: ((UUID, MeetingSummaryPhase) -> Void)?
 
     public init(onPhaseChange: ((UUID, MeetingSummaryPhase) -> Void)? = nil) {
@@ -32,15 +69,28 @@ public final class MeetingSummaryRunController {
         currentDigest: String? = nil
     ) -> MeetingSummaryPhase {
         if let active = phases[meetingID] {
-            if let currentDigest, case .ready(let cached) = active {
-                if !cached.transcriptDigest.isEmpty {
-                    if !currentDigest.isEmpty, cached.transcriptDigest == currentDigest {
-                        return .ready(cached)
-                    }
+            if case .ready(let cached) = active {
+                if let currentDigest,
+                   !cached.transcriptDigest.isEmpty,
+                   (currentDigest.isEmpty || cached.transcriptDigest != currentDigest) {
                     // Cached local summary is stale for the current resolved transcript.
+                    readyCacheByMeeting.removeValue(forKey: meetingID)
                     return persisted.map { .ready($0) } ?? .idle
                 }
-                return persisted.map { .ready($0) } ?? .ready(cached)
+                if let pending = readyCacheByMeeting[meetingID], pending.summary == cached {
+                    if persisted == cached {
+                        // Scanner caught up; disk is now authoritative.
+                        readyCacheByMeeting.removeValue(forKey: meetingID)
+                        return .ready(cached)
+                    }
+                    if persisted == pending.replacedSummary {
+                        // Newly committed summary is still propagating through the scanner.
+                        return .ready(cached)
+                    }
+                    // Disk moved to a different summary or deletion; drop the obsolete cache.
+                    readyCacheByMeeting.removeValue(forKey: meetingID)
+                }
+                return persisted.map { .ready($0) } ?? .idle
             }
             return active
         }
@@ -59,6 +109,27 @@ public final class MeetingSummaryRunController {
         activeRuns[meetingID]?.runID == runID
     }
 
+    /// Thread-safe synchronous ownership check usable inside writer locks without hopping to `@MainActor`.
+    public nonisolated func isCurrentRunSync(meetingID: UUID, runID: UUID) -> Bool {
+        ownership.isCurrent(meetingID: meetingID, runID: runID)
+    }
+
+    /// Record that `runID` has durably committed `summary` to disk so subsequent cancellation
+    /// or failure during title refinement preserves the newly committed summary.
+    public func markCommittedSummary(_ summary: PersistedMeetingSummary, for meetingID: UUID, runID: UUID) {
+        guard var active = activeRuns[meetingID], active.runID == runID else { return }
+        active.committedSummary = summary
+        activeRuns[meetingID] = active
+        if !summary.transcriptDigest.isEmpty {
+            readyCacheByMeeting[meetingID] = ReadyCacheState(
+                summary: summary,
+                replacedSummary: active.existingSummary
+            )
+        } else {
+            readyCacheByMeeting.removeValue(forKey: meetingID)
+        }
+    }
+
     private func setPhase(_ phase: MeetingSummaryPhase, for meetingID: UUID) {
         phases[meetingID] = phase
         onPhaseChange?(meetingID, phase)
@@ -66,21 +137,52 @@ public final class MeetingSummaryRunController {
 
     /// Update the phase only if `runID` is still the active run for `meetingID`.
     public func updatePhase(_ phase: MeetingSummaryPhase, for meetingID: UUID, runID: UUID) {
-        guard activeRuns[meetingID]?.runID == runID else { return }
+        guard var active = activeRuns[meetingID], active.runID == runID else { return }
+        if case .ready(let summary) = phase {
+            if summary != active.existingSummary, !summary.transcriptDigest.isEmpty {
+                active.committedSummary = summary
+                activeRuns[meetingID] = active
+                if readyCacheByMeeting[meetingID]?.summary != summary {
+                    readyCacheByMeeting[meetingID] = ReadyCacheState(
+                        summary: summary,
+                        replacedSummary: active.existingSummary
+                    )
+                }
+            } else if active.committedSummary == nil {
+                readyCacheByMeeting.removeValue(forKey: meetingID)
+            }
+        } else if !phase.isRunning, active.committedSummary == nil {
+            readyCacheByMeeting.removeValue(forKey: meetingID)
+        }
         setPhase(phase, for: meetingID)
     }
 
-    /// Cancel the active run for `meetingID`, immediately restoring any existing summary
-    /// (or `.cancelled` if no summary existed). The cancelled task's `runID` is invalidated
-    /// immediately so its unwinding cannot overwrite the restored phase or a replacement run.
+    /// Cancel the active run for `meetingID`, immediately restoring any newly committed or
+    /// existing summary (or `.cancelled` if none existed). The cancelled task's `runID` is
+    /// invalidated immediately (including for off-main writer locks) so its unwinding cannot
+    /// overwrite the restored phase, disk metadata, or a replacement run.
     public func cancel(meetingID: UUID, restoreExisting existing: PersistedMeetingSummary? = nil) {
+        ownership.clear(for: meetingID)
         let removed = activeRuns.removeValue(forKey: meetingID)
         removed?.task.cancel()
-        if let preserved = existing ?? removed?.existingSummary {
+        if let preserved = removed?.committedSummary ?? existing ?? removed?.existingSummary {
+            if readyCacheByMeeting[meetingID]?.summary != preserved {
+                readyCacheByMeeting.removeValue(forKey: meetingID)
+            }
             setPhase(.ready(preserved), for: meetingID)
         } else {
+            readyCacheByMeeting.removeValue(forKey: meetingID)
             setPhase(.cancelled, for: meetingID)
         }
+    }
+
+    /// Cancel any active run and discard cached phase state for a removed meeting.
+    public func clear(meetingID: UUID) {
+        ownership.clear(for: meetingID)
+        let removed = activeRuns.removeValue(forKey: meetingID)
+        removed?.task.cancel()
+        readyCacheByMeeting.removeValue(forKey: meetingID)
+        phases.removeValue(forKey: meetingID)
     }
 
     /// Start a new summary run gated by a fresh `runID`.
@@ -98,44 +200,59 @@ public final class MeetingSummaryRunController {
         if !regenerate, existingSummary != nil {
             return nil
         }
+        if readyCacheByMeeting[meetingID]?.summary != existingSummary {
+            readyCacheByMeeting.removeValue(forKey: meetingID)
+        }
         let runID = UUID()
+        ownership.set(runID, for: meetingID)
         setPhase(initialPhase, for: meetingID)
 
         let task = Task { @MainActor [weak self] in
             await work(runID)
             if let self, self.activeRuns[meetingID]?.runID == runID {
+                self.ownership.clear(for: meetingID, matching: runID)
                 self.activeRuns.removeValue(forKey: meetingID)
             }
         }
         activeRuns[meetingID] = ActiveRun(
             runID: runID,
             task: task,
-            existingSummary: existingSummary
+            existingSummary: existingSummary,
+            committedSummary: nil
         )
         return task
     }
 
     /// Handle `CancellationError` from within a running task (e.g., lifecycle preemption).
-    /// Restores the existing summary if one existed, gated on `runID`.
+    /// Restores the newly committed summary (or prior existing summary) if one exists, gated on `runID`.
     public func handleCancellation(meetingID: UUID, runID: UUID) {
         guard let active = activeRuns[meetingID], active.runID == runID else { return }
-        if let preserved = active.existingSummary {
+        if let preserved = active.committedSummary ?? active.existingSummary {
+            if readyCacheByMeeting[meetingID]?.summary != preserved {
+                readyCacheByMeeting.removeValue(forKey: meetingID)
+            }
             setPhase(.ready(preserved), for: meetingID)
         } else {
+            readyCacheByMeeting.removeValue(forKey: meetingID)
             setPhase(.cancelled, for: meetingID)
         }
     }
 
     /// Handle failure or stale transcript from within a running task.
-    /// When an existing summary was present, restores `.ready(existing)` so regenerating
-    /// never wipes out a valid displayed summary; otherwise transitions to `.failed` or `.idle`.
+    /// When a committed or existing summary is present, restores `.ready(preserved)` so regenerating
+    /// or post-commit title failure never wipes out a valid displayed summary.
     public func handleFailure(_ message: String?, for meetingID: UUID, runID: UUID) {
         guard let active = activeRuns[meetingID], active.runID == runID else { return }
-        if let preserved = active.existingSummary {
+        if let preserved = active.committedSummary ?? active.existingSummary {
+            if readyCacheByMeeting[meetingID]?.summary != preserved {
+                readyCacheByMeeting.removeValue(forKey: meetingID)
+            }
             setPhase(.ready(preserved), for: meetingID)
         } else if let message {
+            readyCacheByMeeting.removeValue(forKey: meetingID)
             setPhase(.failed(message), for: meetingID)
         } else {
+            readyCacheByMeeting.removeValue(forKey: meetingID)
             setPhase(.idle, for: meetingID)
         }
     }

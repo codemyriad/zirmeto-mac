@@ -143,7 +143,7 @@ public struct LibraryScanner: Sendable {
         var file: ZirmetoFile?
         var original: URL?
         var embeddedNames: [String: String] = [:]
-        var embeddedBackground: Set<String> = []
+        var embeddedSpeakers: [String: MeetingSummaryStore.EmbeddedSpeakerInfo] = [:]
         if received, let receivedMetadata = metadata?.received {
             do {
                 let url = try safeFile(receivedMetadata.originalName, in: folder); original = url; seen.insert(url)
@@ -165,11 +165,7 @@ public struct LibraryScanner: Sendable {
                         meeting.publicSummaryMarkdown = file.manifest?.summaryMarkdown
                         meeting.summaryMarkdown = file.manifest?.summaryMarkdown
                         for speaker in file.manifest?.speakers ?? [] { embeddedNames[speaker.id] = speaker.label }
-                        if let xSpeakers = file.manifest?.raw["x"]?["codemyriad.io"]?["meeting"]?["speakers"]?.array {
-                            for entry in xSpeakers where entry["background"] == .bool(true) {
-                                if let speakerID = entry["id"]?.string { embeddedBackground.insert(speakerID) }
-                            }
-                        }
+                        embeddedSpeakers = MeetingSummaryStore.embeddedSpeakerInfo(from: file.manifest?.raw["x"]?["codemyriad.io"])
                         if metadata?.moments == nil,
                            let embeddedMoments = MeetingMoments.read(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
                             meeting.moments = MeetingMoments.decodedMoments(from: embeddedMoments)
@@ -276,7 +272,7 @@ public struct LibraryScanner: Sendable {
         let sorted = words
         // D24: merges are applied once, here; the stored words keep their own speaker ids.
         // Known ids (GNOME parity): meeting.json speakers, the received file's speakers, and the words'.
-        let known = Set((metadata?.speakers ?? []).map(\.id)).union(embeddedNames.keys).union(sorted.map(\.speaker))
+        let known = Set((metadata?.speakers ?? []).map(\.id)).union(embeddedNames.keys).union(embeddedSpeakers.keys).union(sorted.map(\.speaker))
         let merges = (metadata?.speakerMerges ?? []).map { SpeakerMerges.Entry(from: $0.from, into: $0.into) }
         meeting.speakerMergeCount = merges.count
         meeting.mergedInto = SpeakerMerges.resolve(merges, known: known)
@@ -308,22 +304,34 @@ public struct LibraryScanner: Sendable {
         let overrides = Dictionary(uniqueKeysWithValues: (metadata?.speakers ?? []).map { ($0.id, $0) })
         meeting.speakers = ids.enumerated().map { index, id in
             let override = overrides[id]
-            let storedLabel = embeddedNames[id]
-            let classification = storedLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let embedded = classification.flatMap { $0.isEmpty || $0.range(of: "^Speaker [0-9]+$", options: .regularExpression) != nil ? nil : storedLabel }
-            let name = override != nil ? override?.name : embedded
-            let background = override != nil ? (override?.background == true) : embeddedBackground.contains(id)
-            return .init(id: id, name: name, provenance: override?.name != nil ? override?.provenance : (name == nil ? .unnamed : nil), colourIndex: override?.colourIndex ?? firstSpeechColourIndex[id] ?? index, label: override?.label ?? (override?.nameCleared == true ? nil : storedLabel), speakingOrder: index, background: background)
+            return MeetingSummaryStore.resolveSpeaker(
+                id: id,
+                speakingOrder: index,
+                defaultColourIndex: firstSpeechColourIndex[id] ?? index,
+                isReceived: received,
+                manifestLabel: embeddedNames[id],
+                embeddedInfo: embeddedSpeakers[id],
+                hasOverride: override != nil,
+                overrideName: override?.name,
+                overrideProvenance: override?.provenance,
+                overrideColourIndex: override?.colourIndex,
+                overrideLabel: override?.label,
+                overrideNameCleared: override?.nameCleared == true,
+                overrideBackground: override?.background == true
+            )
         }
         if [.done, .queued, .running].contains(meeting.state.transcript) || meeting.transcriptPaused, !words.isEmpty {
             meeting.quote = normalizedOverride(metadata?.quoteOverride) ?? defaultQuote(chronological)
         }
         // D123: resolve private summary from meeting.json (or embedded x["codemyriad.io"] for
-        // received files before local write) and show it ONLY when its transcriptDigest matches
-        // the current resolved transcript (including speaker labels & excluding background speech).
-        // Otherwise fall back to the public summary.md attachment when available.
+        // received files before local write, unless explicitly removed locally) and show it ONLY
+        // when its transcriptDigest matches the current resolved transcript (including speaker
+        // labels & excluding background speech). Otherwise fall back to public summary.md.
+        let summaryRemovedLocally = metadata?.received?.summaryRemoved == true
         let candidateSummary: MeetingSummaryRecord? = metadata?.summary
-            ?? (received && file?.state == .ok ? MeetingSummaryStore.read(from: file?.manifest?.raw["x"]?["codemyriad.io"]) : nil)
+            ?? (received && !summaryRemovedLocally && file?.state == .ok
+                ? MeetingSummaryStore.read(from: file?.manifest?.raw["x"]?["codemyriad.io"])
+                : nil)
         if let candidate = candidateSummary, candidate.isValid,
            let currentDigest = MeetingSummaryStore.transcriptDigest(for: meeting),
            candidate.transcriptDigest == currentDigest {

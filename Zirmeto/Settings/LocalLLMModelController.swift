@@ -86,6 +86,28 @@ import UniformTypeIdentifiers
         !installedByTier.isEmpty
     }
 
+    /// Raw installed model for the selected tier (even if no longer pinned), so old models remain removable.
+    var installedModelForActiveTier: LocalLLMInstalledModel? {
+        guard let tierID = activeTierID else { return nil }
+        return installedByTier[tierID]
+    }
+
+    /// Whether at least one approved, catalog-eligible summary pin exists for the selected tier.
+    var hasApprovedSummaryPinForSelectedTier: Bool {
+        guard let catalog, let tierID = activeTierID else { return false }
+        return allowedPins.contains { pin in
+            catalog.isEligibleSummaryModel(id: pin.id, forTier: tierID)
+        }
+    }
+
+    /// Whether any catalog tier has at least one approved, eligible summary pin.
+    var hasAnyApprovedSummaryPin: Bool {
+        guard let catalog else { return false }
+        return allowedPins.contains { pin in
+            catalog.isEligibleSummaryModel(id: pin.id)
+        }
+    }
+
     func installedModelURL(for tierID: String) async -> URL? {
         await store.installedModelURL(for: tierID)
     }
@@ -144,7 +166,7 @@ import UniformTypeIdentifiers
     }
 
     func chooseLocalGGUF() {
-        guard !busy, let tierID = activeTierID else { return }
+        guard !busy, hasApprovedSummaryPinForSelectedTier, let tierID = activeTierID else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -181,7 +203,7 @@ import UniformTypeIdentifiers
                 }.value
                 guard let catalog,
                       let matchedPin = allowedPins.first(where: {
-                          $0.sourceSHA256 == actualSHA && catalog.isEligibleSummaryModel(id: $0.id)
+                          $0.sourceSHA256 == actualSHA && catalog.isEligibleSummaryModel(id: $0.id, forTier: targetTierID)
                       }) else {
                     throw LocalLLMModelStoreError.unverifiedModelIdentity(sourceURL.lastPathComponent)
                 }
@@ -276,8 +298,8 @@ import UniformTypeIdentifiers
                 return "Not enough disk space (\(LibraryFormat.size(bytes: Int64(required))) required, \(LibraryFormat.size(bytes: Int64(available))) available)."
             case .checksumMismatch:
                 return "Downloaded model failed SHA-256 verification."
-            case .unverifiedModelIdentity:
-                return "Selected GGUF file does not match a verified summary model pin."
+            case .unverifiedModelIdentity(let name):
+                return UXText.text("errors.modelDownloadFailed.line", ["model": name])
             case .truncatedDownload:
                 return "Model download was incomplete."
             case .unsafeOrigin:
