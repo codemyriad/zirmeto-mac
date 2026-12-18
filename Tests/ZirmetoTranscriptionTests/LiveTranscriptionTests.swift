@@ -387,6 +387,7 @@ struct LiveTranscriptionTests {
         )
         #expect(try follower.step())
         #expect(calls == 1)
+        #expect(follower.nextPollDelay(didWork: true, interval: 0.1) == 0.1)
         #expect(collector.snapshot.isEmpty)
         follower.setSheddingLevel(.paused)
         #expect(try follower.step() == false)
@@ -455,6 +456,69 @@ struct LiveTranscriptionTests {
         #expect(!FileManager.default.fileExists(atPath: session.directory.appendingPathComponent(SegmentRecognitionCache.filename).path))
         follower.cancel()
         #expect(follower.takeVerifiedPrefixes().values.flatMap(\.segments).count >= 3)
+    }
+
+    @Test func anUnavailableEngineBacksOffAndCanRecoverWithoutLosingEarlierSpans() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: (1...10).map { Double($0) * 110 })
+        let collector = SegmentCollector()
+        var now = 0.0, available = false
+        var calls: [String: Int] = [:]
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, clock: { now }, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                let key = SegmentRecognitionCache.pcmF32Sha256(samples) ?? "invalid"
+                calls[key, default: 0] += 1
+                guard available else { throw TranscriptionFailure.runtime("temporarily unavailable") }
+                return Self.pureRecognize(tag: "live")(samples)
+            }, onSegment: { collector.append($0) }
+        )
+        try Self.drainBounded(follower)
+        let delays: [TimeInterval] = [5, 10, 20, 40, 60, 60]
+        for (index, delay) in delays.enumerated() {
+            #expect(calls.values.sorted() == Array(repeating: 2, count: 3 + index))
+            #expect(follower.nextPollDelay(didWork: true, interval: 0.1) == delay)
+            now += delay - 1
+            #expect(try !follower.step())
+            now += 1
+            available = index == delays.count - 1
+            try Self.drainBounded(follower)
+        }
+        #expect(calls.values.sorted() == [1, 1] + Array(repeating: 2, count: 8))
+        #expect(follower.nextPollDelay(didWork: true, interval: 0.1) == 0)
+        #expect(collector.snapshot.count == 2)
+        follower.cancel()
+        let prefixes = follower.takeVerifiedPrefixes()
+        #expect(prefixes.values.flatMap(\.segments).count == 10)
+    }
+
+    @Test func onlyAnActualPauseCanEndAnEngineBackoffEarly() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440, 550, 660, 770])
+        var calls = 0
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, clock: { 0 }, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                calls += 1
+                if calls <= 6 { throw TranscriptionFailure.runtime("unavailable") }
+                return Self.pureRecognize(tag: "live")(samples)
+            }
+        )
+        try Self.drainBounded(follower)
+        follower.resume()
+        follower.setSheddingLevel(.full)
+        #expect(try !follower.step())
+        #expect(calls == 6)
+        follower.setSheddingLevel(.paused)
+        #expect(try !follower.step())
+        follower.setSheddingLevel(.noVoiceMatch)
+        try Self.drainBounded(follower)
+        #expect(calls == 7)
+        #expect(follower.stats.segmentsRecognized == 1)
     }
 
     @Test func stopDuringRecognitionSuppressesDeliveryAndRetainsClosedSpeech() throws {

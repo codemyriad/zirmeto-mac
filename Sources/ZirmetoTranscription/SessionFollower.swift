@@ -146,6 +146,7 @@ public final class SessionFollower {
     private var paused = false
     private var sheddingLevel: LiveSheddingLevel = .full
     private var shedRequested = false
+    private var resumeAfterPause = false
     private let backlog: LiveSpeechBacklog
     private var nextSpeakerTrack = 0
     private var deferredSpeakerResult: (track: TrackState, updates: [LiveSpeakerInfo])?
@@ -160,7 +161,10 @@ public final class SessionFollower {
     private var cache: SegmentRecognitionCache.Store
     // Owned by the serial follower. A cache hit gives no evidence that the recognizer recovered.
     private var consecutiveFailedSegments = 0
-    private var recognitionSuspended: Bool { consecutiveFailedSegments >= 3 }
+    private static let backoff: [TimeInterval] = [5, 10, 20, 40, 60]
+    private var suspendedUntil: TimeInterval?
+    private var recognitionSuspended: Bool { suspendedUntil != nil }
+    private var retryOnNextPoll = false
     public private(set) var stats = Stats()
 
     public init(
@@ -221,19 +225,14 @@ public final class SessionFollower {
         sheddingLevel = level
         paused = (level == .paused)
         backlog.setPaused(paused)
+        if paused { resumeAfterPause = true }
         if !level.allowsDiarization { shedRequested = true }
         condition.broadcast()
         condition.unlock()
     }
 
     public func pause() {
-        condition.lock()
-        paused = true
-        sheddingLevel = .paused
-        backlog.setPaused(true)
-        shedRequested = true
-        condition.broadcast()
-        condition.unlock()
+        setSheddingLevel(.paused)
     }
 
     public func resume() {
@@ -264,10 +263,33 @@ public final class SessionFollower {
         if requested { diarizationCoordinator?.markShed() }
     }
 
-    /// Stop optional work on cancellation or sustained recognition failure. Capture and batch run independently.
+    // On the worker, give a single failed call one normal poll interval.
+    // After three failed spans, probe only fresh spans at increasing intervals.
+    // Neither sleeping nor waiting for the engine ever touches the capture queue.
+    func nextPollDelay(didWork: Bool, interval: TimeInterval) -> TimeInterval {
+        if let suspendedUntil { return max(0, suspendedUntil - backlog.now) }
+        return didWork && !retryOnNextPoll ? 0 : interval
+    }
+
+    private func readyForStep() -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        guard !cancelled && !paused else { return false }
+        if resumeAfterPause {
+            resumeAfterPause = false
+            consecutiveFailedSegments = 0
+        } else if let suspendedUntil, backlog.now < suspendedUntil {
+            return false
+        }
+        suspendedUntil = nil
+        retryOnNextPoll = false
+        return true
+    }
+
+    /// Cancel and pause wake a sleeping worker immediately, even during backoff.
     public func runLoop(pollIntervalMs: Int = 100) {
-        let interval = max(10, pollIntervalMs)
-        while !isCancelled && !recognitionSuspended {
+        let interval = Double(max(10, pollIntervalMs)) / 1000.0
+        while !isCancelled {
             condition.lock()
             while paused && !cancelled {
                 condition.wait()
@@ -285,10 +307,11 @@ public final class SessionFollower {
                 if isCancelled { break }
                 didWork = false
             }
-            if !didWork {
+            let delay = nextPollDelay(didWork: didWork, interval: interval)
+            if delay > 0 {
                 condition.lock()
-                if !cancelled && !paused {
-                    _ = condition.wait(until: Date().addingTimeInterval(Double(interval) / 1000.0))
+                if !cancelled && !paused && !resumeAfterPause {
+                    _ = condition.wait(until: Date().addingTimeInterval(delay))
                 }
                 condition.unlock()
             }
@@ -297,10 +320,10 @@ public final class SessionFollower {
 
     /// Performs one fair-scheduled block step across active tracks.
     /// Returns true for a block, recognition attempt or bounded speaker work.
-    /// A suspended follower leaves remaining audio for Stop.
+    /// A suspended follower leaves the failed spans for Stop.
     @discardableResult
     public func step() throws -> Bool {
-        if isCancelled || isPaused || recognitionSuspended { return false }
+        guard readyForStep() else { return false }
         applyRequestedShedding()
         refreshManifest()
         if isCancelled || isPaused { return false }
@@ -505,11 +528,16 @@ public final class SessionFollower {
                 if error is CancellationError { return .advance }
                 if !state.retryingHead {
                     state.retryingHead = true
+                    retryOnNextPoll = true
                     return .retryLater
                 }
                 // Only advance the live queue. state.segments and its exact PCM still go to Stop.
                 consecutiveFailedSegments += 1
-                if recognitionSuspended { diarizationCoordinator?.markShed() }
+                if consecutiveFailedSegments >= 3 {
+                    let index = min(consecutiveFailedSegments - 3, Self.backoff.count - 1)
+                    suspendedUntil = backlog.now + Self.backoff[index]
+                    diarizationCoordinator?.markShed()
+                }
                 return .advance
             }
             guard !isCancelled else { return .advance }
@@ -528,7 +556,11 @@ public final class SessionFollower {
         guard !isCancelled && !isPaused else { return .retryLater }
         let startMs = Int64(((state.startOffsetMs ?? 0.0) + Double(segment.startSample) * 1000.0 / 16000.0).rounded())
         let endMs = max(startMs, Int64(((state.startOffsetMs ?? 0.0) + Double(segment.endSample) * 1000.0 / 16000.0).rounded()))
-        if !state.isMixedTrack, state.isVoiceMatchEligible, let diarizationCoordinator {
+        // A saved voice may have been renamed or forgotten during the retry.
+        // Single-speaker tracks do this inside appendSingleSpeakerVoiceSamples.
+        if state.isMixedTrack, let diarizationCoordinator {
+            for speaker in diarizationCoordinator.refreshSavedVoices() { onSpeakerUpdate?(speaker) }
+        } else if state.isVoiceMatchEligible, let diarizationCoordinator {
             let updatedSpeakers = diarizationCoordinator.appendSingleSpeakerVoiceSamples(
                 samples,
                 for: state.id,

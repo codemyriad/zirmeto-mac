@@ -42,6 +42,24 @@ At the reserve, capture stops and finalizes, retaining the audio and showing the
 catalog's stopped-to-keep-space line. The hosted fixture can inject free/total bytes
 only while the existing hosted-only RAM-input mode is enabled; it never fills a disk.
 
+## Live transcription when the worker falls behind
+
+The worker checks the readable audio on every track before spending time on
+speaker matching. It runs one optional speaker operation at a time. When the
+queue grows it can show the track label first, then update the same line when
+the name becomes available. The final pass checks any interrupted speaker work.
+
+The follower measures pending speech, lag behind the last readable sample and
+the last eight recognition calls made within five active seconds. A deliberate
+pause stops this clock. The resampler's lookahead stays outside the lag
+measurement. Power, memory and thermal limits still apply.
+
+A failed live call can retry once after a normal poll. The second failure leaves
+that span for Stop. After three consecutive failed spans the follower waits
+five seconds before trying another span. Further failures double the wait up to
+one minute. A successful call or a real pause and resume resets the wait. Stop
+wakes the worker immediately and checks each saved result against the recording.
+
 ## Recording comfort (W4-1)
 
 The pushed Recording page uses the sink's real source peaks and a monotonic clock.
