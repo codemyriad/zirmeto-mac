@@ -10,8 +10,8 @@ import Observation
 @MainActor @Observable final class MeetingSummaryController {
     static let shared = MeetingSummaryController()
 
-    private(set) var phases: [UUID: MeetingSummaryPhase] = [:]
-    @ObservationIgnored private var runController: MeetingSummaryRunController!
+    private let runController = MeetingSummaryRunController()
+    var phases: [UUID: MeetingSummaryPhase] { runController.phases }
     @ObservationIgnored private var thermalObserver: NSObjectProtocol?
     @ObservationIgnored private var memoryPressureSource: DispatchSourceMemoryPressure?
     @ObservationIgnored private let backendBox = BackendHolder()
@@ -56,9 +56,6 @@ import Observation
         let holder = self.backendBox
         self.lifecycle = LocalLLMLifecycleController {
             await holder.releaseAll()
-        }
-        self.runController = MeetingSummaryRunController { [weak self] meetingID, phase in
-            self?.phases[meetingID] = phase
         }
         LocalLLMModelController.shared.setBeforeModelChangeHandler {
             await holder.releaseAll()

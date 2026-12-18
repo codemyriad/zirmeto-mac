@@ -2,6 +2,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import Observation
 import Testing
 @testable import ZirmetoSummary
 
@@ -153,6 +154,27 @@ private struct FakeGGUFDownloadTransport: LocalLLMDownloadTransport {
         let count = reportedBytes ?? UInt64(payload.count)
         progress(count, expectedBytes)
         return count
+    }
+}
+
+@MainActor @Observable
+private final class ObservableSummaryWrapper {
+    private let runController = MeetingSummaryRunController()
+    func phase(for meetingID: UUID, persisted: PersistedMeetingSummary?) -> MeetingSummaryPhase {
+        runController.phase(for: meetingID, persisted: persisted)
+    }
+    @discardableResult
+    func startRun(
+        meetingID: UUID,
+        work: @escaping @MainActor (_ runID: UUID) async -> Void
+    ) -> Task<Void, Never>? {
+        runController.startRun(meetingID: meetingID, existingSummary: nil, regenerate: true, work: work)
+    }
+    func cancel(meetingID: UUID) {
+        runController.cancel(meetingID: meetingID, restoreExisting: nil)
+    }
+    func updatePhase(_ phase: MeetingSummaryPhase, for meetingID: UUID, runID: UUID) {
+        runController.updatePhase(phase, for: meetingID, runID: runID)
     }
 }
 
@@ -808,5 +830,183 @@ struct EndToEndSummaryTests {
 
         #expect(controller.phase(for: meetingID, persisted: existingSummary) == .ready(replacementSummary))
         #expect(controller.isRunning(for: meetingID) == false)
+    }
+
+    // MARK: 9. SwiftUI Observation Tracking (Start -> Cancel -> Retry -> Fail -> Ready)
+
+    @Test("MeetingSummaryRunController notifies Observation tracking across start -> cancel -> retry")
+    @MainActor
+    func controllerObservationStartCancelRetry() async {
+        final class ChangeFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var fired = false
+            var didFire: Bool { lock.withLock { fired } }
+            func markFired() { lock.withLock { fired = true } }
+        }
+
+        func expectObservationChange(
+            on wrapper: ObservableSummaryWrapper,
+            meetingID: UUID,
+            performing mutation: () -> Void
+        ) -> MeetingSummaryPhase {
+            let flag = ChangeFlag()
+            let before = withObservationTracking {
+                wrapper.phase(for: meetingID, persisted: nil)
+            } onChange: {
+                flag.markFired()
+            }
+            _ = before
+            mutation()
+            #expect(flag.didFire == true)
+            return wrapper.phase(for: meetingID, persisted: nil)
+        }
+
+        let meetingID = UUID()
+        let wrapper = ObservableSummaryWrapper()
+        #expect(wrapper.phase(for: meetingID, persisted: nil) == .idle)
+
+        // 1. Start -> .summarizing must notify Observation.
+        let (run1Entered, run1EnteredCont) = AsyncStream<Void>.makeStream()
+        let (run1Release, run1ReleaseCont) = AsyncStream<Void>.makeStream()
+        var task1: Task<Void, Never>?
+        let afterStart = expectObservationChange(on: wrapper, meetingID: meetingID) {
+            task1 = wrapper.startRun(meetingID: meetingID) { _ in
+                run1EnteredCont.yield(())
+                run1EnteredCont.finish()
+                for await _ in run1Release { break }
+            }
+        }
+        #expect(afterStart == .summarizing)
+        for await _ in run1Entered { break }
+
+        // 2. Cancel -> .cancelled must notify Observation.
+        let afterCancel = expectObservationChange(on: wrapper, meetingID: meetingID) {
+            wrapper.cancel(meetingID: meetingID)
+        }
+        #expect(afterCancel == .cancelled)
+        run1ReleaseCont.yield(())
+        run1ReleaseCont.finish()
+        await task1?.value
+
+        // 3. Retry -> .summarizing must notify Observation.
+        let (run2Entered, run2EnteredCont) = AsyncStream<Void>.makeStream()
+        let (run2FailGate, run2FailCont) = AsyncStream<Void>.makeStream()
+        let (run2Done, run2DoneCont) = AsyncStream<Void>.makeStream()
+        var task2: Task<Void, Never>?
+        var capturedRun2ID: UUID?
+        let afterRetry = expectObservationChange(on: wrapper, meetingID: meetingID) {
+            task2 = wrapper.startRun(meetingID: meetingID) { runID in
+                capturedRun2ID = runID
+                run2EnteredCont.yield(())
+                run2EnteredCont.finish()
+                for await _ in run2FailGate { break }
+                run2DoneCont.yield(())
+                run2DoneCont.finish()
+            }
+        }
+        #expect(afterRetry == .summarizing)
+        for await _ in run2Entered { break }
+
+        // 4. Failure transition -> .failed must notify Observation.
+        let run2ID = capturedRun2ID!
+        let afterFailure = expectObservationChange(on: wrapper, meetingID: meetingID) {
+            wrapper.updatePhase(.failed("backend error"), for: meetingID, runID: run2ID)
+        }
+        #expect(afterFailure == .failed("backend error"))
+        run2FailCont.yield(())
+        run2FailCont.finish()
+        for await _ in run2Done { break }
+        await task2?.value
+    }
+
+    // MARK: 10. AF_UNIX Transport Cancellation & Prompt Disconnect (Event-Gated, No Sleeps)
+
+    @Test("UnixSocketLlamaServerTransport cancels pending response and disconnects client socket promptly")
+    func unixSocketTransportCancelsPendingResponseAndDisconnects() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("uds-c-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let sockPath = dir.appendingPathComponent("c.sock").path
+        Darwin.unlink(sockPath)
+
+        let serverFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        #expect(serverFD >= 0)
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(sockPath.utf8)
+        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: UInt8.self, capacity: bytes.count + 1) { dst in
+                for (i, b) in bytes.enumerated() { dst[i] = b }
+                dst[bytes.count] = 0
+            }
+        }
+        let bindRes = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(serverFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        #expect(bindRes == 0)
+        #expect(Darwin.listen(serverFD, 4) == 0)
+
+        let (requestReceived, requestReceivedCont) = AsyncStream<Void>.makeStream()
+        let (peerDisconnected, peerDisconnectedCont) = AsyncStream<Bool>.makeStream()
+
+        let serverTask = Task.detached {
+            defer { Darwin.close(serverFD) }
+            let clientFD = Darwin.accept(serverFD, nil, nil)
+            guard clientFD >= 0 else {
+                requestReceivedCont.finish()
+                peerDisconnectedCont.yield(false)
+                peerDisconnectedCont.finish()
+                return
+            }
+            defer { Darwin.close(clientFD) }
+
+            // Read the incoming HTTP request so we know the transport is now blocked awaiting response.
+            var buf = [UInt8](repeating: 0, count: 4096)
+            _ = Darwin.read(clientFD, &buf, buf.count)
+            requestReceivedCont.yield(())
+            requestReceivedCont.finish()
+
+            // Hold response indefinitely until the cancelled client closes/shuts down its socket.
+            var eofBuf = [UInt8](repeating: 0, count: 64)
+            let n = Darwin.read(clientFD, &eofBuf, eofBuf.count)
+            peerDisconnectedCont.yield(n <= 0)
+            peerDisconnectedCont.finish()
+        }
+
+        let transport = UnixSocketLlamaServerTransport(socketPath: sockPath, requestTimeout: 300)
+        var req = URLRequest(url: URL(string: "http://localhost/v1/chat/completions")!)
+        req.httpMethod = "POST"
+        req.httpBody = Data(#"{"messages":[]}"#.utf8)
+
+        let clientTask = Task {
+            try await transport.send(req)
+        }
+
+        // Wait until the server has received the request and the transport is waiting for the response.
+        for await _ in requestReceived { break }
+
+        // Cancel the parent task -> must propagate to the detached socket task and disconnect promptly.
+        clientTask.cancel()
+
+        do {
+            _ = try await clientTask.value
+            Issue.record("Expected CancellationError")
+        } catch is CancellationError {
+            // Expected
+        } catch {
+            Issue.record("Expected CancellationError, got \(error)")
+        }
+
+        var sawDisconnect = false
+        for await disconnected in peerDisconnected {
+            sawDisconnect = disconnected
+            break
+        }
+        await serverTask.value
+        #expect(sawDisconnect == true)
     }
 }

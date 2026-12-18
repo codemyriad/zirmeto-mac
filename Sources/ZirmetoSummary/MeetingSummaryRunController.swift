@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
+import Observation
 
 /// Per-meeting summary run state machine with per-run identity gating.
 ///
@@ -9,6 +10,7 @@ import Foundation
 /// - Stale callbacks, error handlers, and `defer` task cleanup from a cancelled or superseded
 ///   run can never overwrite a replacement run's phase or clear its active-run entry.
 @MainActor
+@Observable
 public final class MeetingSummaryRunController {
     private struct ActiveRun {
         let runID: UUID
@@ -17,8 +19,8 @@ public final class MeetingSummaryRunController {
     }
 
     public private(set) var phases: [UUID: MeetingSummaryPhase] = [:]
-    private var activeRuns: [UUID: ActiveRun] = [:]
-    private let onPhaseChange: ((UUID, MeetingSummaryPhase) -> Void)?
+    @ObservationIgnored private var activeRuns: [UUID: ActiveRun] = [:]
+    @ObservationIgnored private let onPhaseChange: ((UUID, MeetingSummaryPhase) -> Void)?
 
     public init(onPhaseChange: ((UUID, MeetingSummaryPhase) -> Void)? = nil) {
         self.onPhaseChange = onPhaseChange
@@ -35,7 +37,8 @@ public final class MeetingSummaryRunController {
     }
 
     public func isRunning(for meetingID: UUID) -> Bool {
-        activeRuns[meetingID] != nil || (phases[meetingID]?.isRunning ?? false)
+        let phaseRunning = phases[meetingID]?.isRunning ?? false
+        return phaseRunning || activeRuns[meetingID] != nil
     }
 
     public func isCurrentRun(meetingID: UUID, runID: UUID) -> Bool {

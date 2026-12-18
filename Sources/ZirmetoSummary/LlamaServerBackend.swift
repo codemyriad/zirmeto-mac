@@ -86,26 +86,88 @@ public final class UnixSocketLlamaServerTransport: LlamaServerHTTPTransport, Sen
         self.requestTimeout = requestTimeout
     }
 
+    private final class SocketCancelState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var fd: Int32 = -1
+        private var cancelled = false
+
+        var isCancelled: Bool {
+            lock.withLock { cancelled }
+        }
+
+        func checkCancellation() throws {
+            if Task.isCancelled || isCancelled {
+                throw CancellationError()
+            }
+        }
+
+        func register(fd: Int32) -> Bool {
+            lock.withLock {
+                if cancelled { return false }
+                self.fd = fd
+                return true
+            }
+        }
+
+        func cancel() {
+            lock.withLock {
+                cancelled = true
+                if fd >= 0 {
+                    _ = Darwin.shutdown(fd, SHUT_RDWR)
+                }
+            }
+        }
+
+        func close() {
+            let toClose: Int32 = lock.withLock {
+                let current = fd
+                fd = -1
+                return current
+            }
+            if toClose >= 0 {
+                Darwin.close(toClose)
+            }
+        }
+    }
+
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         try Task.checkCancellation()
         let path = self.socketPath
         let timeout = request.timeoutInterval > 0 ? request.timeoutInterval : self.requestTimeout
         let reqCopy = request
-        return try await Task.detached(priority: .userInitiated) {
-            try Self.performBlocking(request: reqCopy, socketPath: path, timeout: timeout)
-        }.value
+        let cancelState = SocketCancelState()
+        let task = Task.detached(priority: .userInitiated) {
+            try Self.performBlocking(
+                request: reqCopy,
+                socketPath: path,
+                timeout: timeout,
+                cancelState: cancelState
+            )
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            cancelState.cancel()
+            task.cancel()
+        }
     }
 
     private static func performBlocking(
         request: URLRequest,
         socketPath: String,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        cancelState: SocketCancelState
     ) throws -> (Data, HTTPURLResponse) {
+        try cancelState.checkCancellation()
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {
             throw LocalLLMBackendError.serverStartupFailed("AF_UNIX socket() failed with errno \(errno)")
         }
-        defer { Darwin.close(fd) }
+        guard cancelState.register(fd: fd) else {
+            Darwin.close(fd)
+            throw CancellationError()
+        }
+        defer { cancelState.close() }
 
         var noSigPipe: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
@@ -129,6 +191,7 @@ public final class UnixSocketLlamaServerTransport: LlamaServerHTTPTransport, Sen
                 Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
+        try cancelState.checkCancellation()
         guard connectRes == 0 else {
             throw LocalLLMBackendError.serverStartupFailed("AF_UNIX connect() failed with errno \(errno)")
         }
@@ -165,17 +228,22 @@ public final class UnixSocketLlamaServerTransport: LlamaServerHTTPTransport, Sen
 
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0.5, timeout) * 1_000_000_000)
 
-        try writeAll(fd: fd, data: outgoing, deadline: deadline)
-        let rawResponse = try readAll(fd: fd, deadline: deadline)
+        try writeAll(fd: fd, data: outgoing, deadline: deadline, cancelState: cancelState)
+        let rawResponse = try readAll(fd: fd, deadline: deadline, cancelState: cancelState)
         return try parseHTTPResponse(raw: rawResponse, url: url)
     }
 
-    private static func writeAll(fd: Int32, data: Data, deadline: UInt64) throws {
+    private static func writeAll(
+        fd: Int32,
+        data: Data,
+        deadline: UInt64,
+        cancelState: SocketCancelState
+    ) throws {
         var offset = 0
         try data.withUnsafeBytes { rawBuf in
             guard let base = rawBuf.baseAddress else { return }
             while offset < data.count {
-                try Task.checkCancellation()
+                try cancelState.checkCancellation()
                 let now = DispatchTime.now().uptimeNanoseconds
                 if now >= deadline {
                     throw URLError(.timedOut)
@@ -183,12 +251,14 @@ public final class UnixSocketLlamaServerTransport: LlamaServerHTTPTransport, Sen
                 let remainingMs = Int32(min(50, max(1, (deadline - now) / 1_000_000)))
                 var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
                 let ready = Darwin.poll(&pfd, 1, remainingMs)
+                try cancelState.checkCancellation()
                 if ready < 0 {
                     if errno == EINTR { continue }
                     throw LocalLLMBackendError.invalidResponse("poll(POLLOUT) failed: \(errno)")
                 }
                 if ready == 0 { continue }
                 let written = Darwin.write(fd, base.advanced(by: offset), data.count - offset)
+                try cancelState.checkCancellation()
                 if written < 0 {
                     if errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR { continue }
                     throw LocalLLMBackendError.invalidResponse("AF_UNIX write() failed: \(errno)")
@@ -198,11 +268,15 @@ public final class UnixSocketLlamaServerTransport: LlamaServerHTTPTransport, Sen
         }
     }
 
-    private static func readAll(fd: Int32, deadline: UInt64) throws -> Data {
+    private static func readAll(
+        fd: Int32,
+        deadline: UInt64,
+        cancelState: SocketCancelState
+    ) throws -> Data {
         var result = Data()
         var buffer = [UInt8](repeating: 0, count: 16_384)
         while true {
-            try Task.checkCancellation()
+            try cancelState.checkCancellation()
             let now = DispatchTime.now().uptimeNanoseconds
             if now >= deadline {
                 throw URLError(.timedOut)
@@ -210,12 +284,14 @@ public final class UnixSocketLlamaServerTransport: LlamaServerHTTPTransport, Sen
             let remainingMs = Int32(min(50, max(1, (deadline - now) / 1_000_000)))
             var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             let ready = Darwin.poll(&pfd, 1, remainingMs)
+            try cancelState.checkCancellation()
             if ready < 0 {
                 if errno == EINTR { continue }
                 throw LocalLLMBackendError.invalidResponse("poll(POLLIN) failed: \(errno)")
             }
             if ready == 0 { continue }
             let n = Darwin.read(fd, &buffer, buffer.count)
+            try cancelState.checkCancellation()
             if n < 0 {
                 if errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR { continue }
                 throw LocalLLMBackendError.invalidResponse("AF_UNIX read() failed: \(errno)")
