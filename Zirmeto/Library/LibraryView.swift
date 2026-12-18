@@ -424,7 +424,14 @@ struct LibraryView: View {
             store.start()
             if navigation.detail == nil { openSelection() }
         }
-        .onDisappear { rename.cancel(); dateTime.cancel(); sessionPlayback.stop(); navigation.back(); search.close() }
+        .onDisappear {
+            dockedToggles.cancel()
+            rename.cancel()
+            dateTime.cancel()
+            sessionPlayback.stop()
+            navigation.back()
+            search.close()
+        }
         .onChange(of: recorder.isSaving) { _,saving in
             if saving, let folder = recorder.directory { navigation.captureBeganSaving(at:folder) }
         }

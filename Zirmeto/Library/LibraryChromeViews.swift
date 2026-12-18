@@ -1675,12 +1675,16 @@ fileprivate final class MeetingTitlebarOverlayModel {
 
     @objc private func handleDisplayLink(_ sender: CADisplayLink) {
         layoutNow()
+        // Use the same instant for both deadlines. Reading the clock again
+        // after inspecting the split can drop the last tick without finishing.
+        let now = CACurrentMediaTime()
         if let pending = sidebarSettlement,
-           CACurrentMediaTime() >= pending.deadline || settledSidebarVisibility() == pending.show {
+           now >= pending.deadline || settledSidebarVisibility() == pending.show {
             sidebarSettlement = nil
             pending.finish()
         }
-        if CACurrentMediaTime() >= transitionDeadline {
+        // The completion may itself have started the reverse transition.
+        if now >= transitionDeadline {
             stopDisplayLink()
         }
     }
