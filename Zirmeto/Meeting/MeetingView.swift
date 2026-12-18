@@ -798,20 +798,25 @@ private struct FloatingGlassCapsuleModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let dark = scheme == .dark
-        let tint = dark ? ZirmetoTokens.line : ZirmetoTheme.surface
         Group {
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
-                content.glassEffect(.regular.tint(tint.opacity(0.8)), in: .capsule)
+                content.glassEffect(.regular.tint(ZirmetoTheme.legacySidebarTint), in: .capsule)
             } else {
-                content.background(tint, in: Capsule())
+                content.background {
+                    LegacyTintedSidebarBackground()
+                        .clipShape(Capsule())
+                }
             }
             #else
-            content.background(tint, in: Capsule())
+            content.background {
+                LegacyTintedSidebarBackground()
+                    .clipShape(Capsule())
+            }
             #endif
         }
         .overlay {
-            Capsule().strokeBorder(ZirmetoTheme.ink.opacity(dark ? 0.30 : 0.20), lineWidth: 1)
+            Capsule().strokeBorder(ZirmetoTheme.cardStroke, lineWidth: 1)
                 .allowsHitTesting(false)
         }
         .shadow(color: dark ? ZirmetoTheme.shadow : ZirmetoTheme.ink.opacity(0.18),
