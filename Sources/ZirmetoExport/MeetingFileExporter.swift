@@ -58,6 +58,9 @@ public enum MeetingFileExporter {
     /// A site-local label requires the offset actually recorded at capture start.
     /// `includePrivateData`: when `false`, strips all private `x` extensions (including
     /// `x["codemyriad.io"]` and `x["gocassini.com"]`) while preserving public attachments.
+    /// Received non-OK opaque Zirmeto documents (states other than `.ok` and `.plainAudio`)
+    /// cannot safely have untrusted metadata rewritten, so `includePrivateData: false`
+    /// fails closed with `MeetingExportError.invalidSource` rather than copying them unchanged.
     public static func zirmeto(_ meeting: LibraryMeeting, assets: OpusAssets?,
                                temporaryRoot: URL = FileManager.default.temporaryDirectory,
                                timeZone: TimeZone = .current,
@@ -86,8 +89,11 @@ public enum MeetingFileExporter {
             let file = try ZirmetoReader.read(audio)
             // A non-OK Zirmeto document is an opaque original. Never replace its
             // identity, claims or transcripts with a fresh authenticated manifest.
+            // D123: public-only export must strip `x`, which cannot be done safely
+            // by rewriting an untrusted document, so fail closed before copying.
             if file.state != .ok && file.state != .plainAudio {
                 if shouldCancel() {throw CancellationError()}
+                guard includePrivateData else {throw MeetingExportError.invalidSource}
                 guard FileManager.default.createFile(atPath:artifact.url.path,contents:audio,attributes:[.posixPermissions:0o600]) else {throw MeetingExportError.invalidSource}
                 return artifact
             }
