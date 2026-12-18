@@ -172,6 +172,81 @@ final class HeadStartVectorTests: XCTestCase {
         }
     }
 
+    func testCacheHashesExactFloatBitsAcrossChunkBoundary() {
+        // SHA-256 of 4,095 little-endian 0.25 samples followed by -0, the smallest
+        // positive subnormal, and the most negative finite Float.
+        var samples = [Float](repeating: 0.25, count: 4095)
+        samples.append(contentsOf: [Float(bitPattern: 0x80000000), .leastNonzeroMagnitude, -Float.greatestFiniteMagnitude])
+        XCTAssertEqual(
+            SegmentRecognitionCache.pcmF32Sha256(samples),
+            "e465428514ee5ae5f56289b4e8ac25f97d3a7fcf00f52fdbde4913a036e2f290"
+        )
+    }
+
+    func testCacheProbeKeepsKeyOnlyForCacheableSamples() throws {
+        let model = WhistleAssets.modelIdentity
+        var store = SegmentRecognitionCache.Store(modelIdentity: model)
+        let samples: [Float] = [0.25, -0.5]
+        XCTAssertNil(store.probe(samples: []))
+        XCTAssertNil(store.probe(samples: [.infinity]))
+        XCTAssertNil(store.probe(samples: [.nan]))
+        XCTAssertNil(SegmentRecognitionCache.Store(modelIdentity: "").probe(samples: samples))
+
+        let miss = try XCTUnwrap(store.probe(samples: samples))
+        XCTAssertEqual(miss.key, SegmentRecognitionCache.deriveKey(modelIdentity: model, samples: samples))
+        XCTAssertNil(miss.entry)
+        XCTAssertNil(store.lookup(samples: samples))
+
+        // Treat a mismatched entry as a miss, so fresh recognition can repair it.
+        store.insert(key: miss.key, entry: .init(sampleCount: 1, text: "bad", language: "en", relativeWords: []))
+        let mismatch = try XCTUnwrap(store.probe(samples: samples))
+        XCTAssertEqual(mismatch.key, miss.key)
+        XCTAssertNil(mismatch.entry)
+        XCTAssertNil(store.lookup(samples: samples))
+
+        let entry = SegmentRecognitionCache.Entry(sampleCount: samples.count, text: "ok", language: "en", relativeWords: [])
+        store.insert(key: mismatch.key, entry: entry)
+        let hit = try XCTUnwrap(store.probe(samples: samples))
+        XCTAssertEqual(hit.key, miss.key)
+        XCTAssertEqual(hit.entry, entry)
+        XCTAssertEqual(store.lookup(samples: samples)?.entry, entry)
+    }
+
+    /// ZIRMETO_BENCHMARK_SEGMENT_CACHE=1 swift test -c release --filter testSegmentCacheMissCPU
+    /// Both paths use the same zero-copy digest to isolate the cost of deriving the key twice.
+    func testSegmentCacheMissCPU() throws {
+        guard ProcessInfo.processInfo.environment["ZIRMETO_BENCHMARK_SEGMENT_CACHE"] == "1" else {
+            throw XCTSkip("Opt-in segment cache benchmark")
+        }
+        let store = SegmentRecognitionCache.Store(modelIdentity: WhistleAssets.modelIdentity)
+        for seconds in [1, 15] {
+            let samples = [Float](repeating: 0.25, count: seconds * 16_000)
+            let expected = try XCTUnwrap(store.probe(samples: samples)?.key)
+            func timePerMiss(reuse: Bool) -> UInt64 {
+                let iterations = 16
+                let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+                for _ in 0..<iterations {
+                    let key: String?
+                    if reuse {
+                        key = store.probe(samples: samples)?.key
+                    } else {
+                        key = store.lookup(samples: samples)?.key
+                            ?? SegmentRecognitionCache.deriveKey(modelIdentity: store.modelIdentity, samples: samples)
+                    }
+                    XCTAssertEqual(key, expected)
+                }
+                return (clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / UInt64(iterations)
+            }
+            var repeated: [UInt64] = [], reused: [UInt64] = []
+            for round in 0..<9 {
+                if round.isMultiple(of: 2) { repeated.append(timePerMiss(reuse: false)) }
+                reused.append(timePerMiss(reuse: true))
+                if !round.isMultiple(of: 2) { repeated.append(timePerMiss(reuse: false)) }
+            }
+            print("SEGMENT_CACHE_CPU seconds=\(seconds) repeat_ns=\(repeated.sorted()[4]) reuse_ns=\(reused.sorted()[4])")
+        }
+    }
+
     func testCacheStoreRejectsSymlinksAndNonFiniteSamplesAndCleansUp() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zirmeto-cache-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

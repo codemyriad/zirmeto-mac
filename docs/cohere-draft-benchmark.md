@@ -16,6 +16,24 @@ python3 scripts/benchmark-cohere-drafts.py --runtime "$RUNTIME" --model "$MODEL"
 
 The first Python command uses the checked-in pipeline golden once alone and once offset against itself. The second uses the seven public WAVs listed with paths and SHA-256 digests in [the script](../scripts/benchmark-cohere-drafts.py). Point `REPOS` to the parent of the three local checkouts. Add `--cpu` for the CPU backend or `--slowdown 16` to stretch each measured call by 16 on the simulated clock. Normal CI uses injected durations and requires no engine assets.
 
+## Checking CPU and cache changes
+
+The CPU patch pinned in [Cohere/pins.json](../Cohere/pins.json) comes from Zirmeto Inference.
+The CPU decoder reuses ggml workers across tokens in a single decode. It releases them before returning,
+including on cancellation. Native Apple Silicon builds still prefer Metal. Compare the CPU runs separately
+from Metal and check transcript hashes before comparing times.
+
+The draft benchmark bypasses the app's segment cache. To isolate the cost of deriving a key twice on
+a cache miss, run the following from the repository root.
+
+```sh
+ZIRMETO_BENCHMARK_SEGMENT_CACHE=1 swift test -c release --filter testSegmentCacheMissCPU
+```
+
+The output reports median thread CPU nanoseconds per miss for 1 and 15 seconds of synthetic audio.
+Both paths hash the same bytes. This check covers key reuse in the worker, independently of model loading,
+native inference and saving the cache to disk.
+
 ## What was measured
 
 One Apple M4, four threads, one resident recognizer, a single warm-up and Verbatim as used by the baseline Mac worker. Transcribe.cpp build `fcdf11ce`, arm64 library SHA-256 `8e59bb9aeedd2c8f61440f6c93aacecce0ed9c7e9d36c9f4e3d504961cd2595b`. Native inference calls are real. Visibility, input arrival and scheduling use a replay clock. Already readable, permission-masked mono tracks enter the real Silero detector and SpeechGate at 16 kHz in 512-sample frames. Each track ends with 1.2 seconds of padding. There is no capture, clock correction, UI rendering or disk queue in these times.

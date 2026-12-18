@@ -390,9 +390,11 @@ public final class SessionFollower {
         guard !isCancelled && !isPaused else { return .retryLater }
         let key: String
         let entry: SegmentRecognitionCache.Entry
-        if let cached = cache.lookup(samples: samples) {
+        let cached = cache.probe(samples: samples)
+        if let cached, let hit = cached.entry {
             stats.cacheHits += 1
-            (key, entry) = cached
+            key = cached.key
+            entry = hit
         } else {
             let transcript: WhistleTranscript
             do {
@@ -412,7 +414,7 @@ public final class SessionFollower {
             guard !isCancelled else { return .advance }
             consecutiveFailedSegments = 0
             stats.segmentsRecognized += 1
-            guard let derived = SegmentRecognitionCache.deriveKey(modelIdentity: modelIdentity, samples: samples),
+            guard let derived = cached?.key,
                   let decoded = SegmentRecognitionCache.entry(from: transcript, sampleCount: samples.count)
             else { return .advance }
             key = derived

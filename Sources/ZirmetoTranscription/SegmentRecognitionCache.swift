@@ -84,6 +84,10 @@ public enum SegmentRecognitionCache {
             guard sample.isFinite else { return nil }
         }
         var hasher = SHA256()
+        #if _endian(little)
+        // On both Mac architectures the array already contains the exact cache bytes.
+        samples.withUnsafeBytes { hasher.update(bufferPointer: $0) }
+        #else
         var chunk = [UInt32](repeating: 0, count: min(samples.count, 4096))
         var index = 0
         while index < samples.count {
@@ -96,6 +100,7 @@ public enum SegmentRecognitionCache {
             }
             index += count
         }
+        #endif
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
@@ -247,11 +252,16 @@ public enum SegmentRecognitionCache {
             return Store(modelIdentity: modelIdentity, segments: valid)
         }
 
-        public func lookup(samples: [Float]) -> (key: String, entry: Entry)? {
-            guard let key = SegmentRecognitionCache.deriveKey(modelIdentity: modelIdentity, samples: samples),
-                  let entry = segments[key],
-                  entry.sampleCount == samples.count else { return nil }
+        /// A cacheable miss keeps its key for insertion after recognition. Invalid inputs have no key.
+        func probe(samples: [Float]) -> (key: String, entry: Entry?)? {
+            guard let key = SegmentRecognitionCache.deriveKey(modelIdentity: modelIdentity, samples: samples) else { return nil }
+            guard let entry = segments[key], entry.sampleCount == samples.count else { return (key, nil) }
             return (key, entry)
+        }
+
+        public func lookup(samples: [Float]) -> (key: String, entry: Entry)? {
+            guard let result = probe(samples: samples), let entry = result.entry else { return nil }
+            return (result.key, entry)
         }
 
         public mutating func insert(key: String, entry: Entry) {
