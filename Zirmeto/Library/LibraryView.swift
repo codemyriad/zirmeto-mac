@@ -42,6 +42,7 @@ struct LibraryView: View {
     private static var initialIsNarrow: Bool { initialWindowWidth < narrowSidebarThreshold }
     @State private var toolbarWidth: CGFloat = Self.initialWindowWidth
     @State private var columnVisibility: NavigationSplitViewVisibility = Self.initialIsNarrow ? .detailOnly : .all
+    @State private var dockedToggles = DockedSidebarToggles()
     @State private var toolbarInSidebar = !Self.initialIsNarrow
     @State private var userHidSidebar = false
     @State private var autoCollapsedSidebar = Self.initialIsNarrow
@@ -644,6 +645,7 @@ struct LibraryView: View {
         let wasNarrow = toolbarWidth < Self.narrowSidebarThreshold
         toolbarWidth = width
         let nowNarrow = width < Self.narrowSidebarThreshold
+        if wasNarrow != nowNarrow { dockedToggles.cancel() }
         if nowNarrow {
             if columnVisibility != .detailOnly {
                 autoCollapsedSidebar = true
@@ -668,17 +670,20 @@ struct LibraryView: View {
         LibrarySidebarState.shared.isVisible = isSidebarVisible
     }
 
-    private func setDockedSidebarVisibility(_ visibility: NavigationSplitViewVisibility, animate: Bool) {
+    private func setDockedSidebarVisibility(_ visibility: NavigationSplitViewVisibility, animate: Bool,
+                                             toggle: DockedSidebarToggles.Transition? = nil) {
+        if toggle == nil { dockedToggles.cancel() }
         if visibility == .detailOnly {
             if animate {
                 collapsedWithoutAnimation = false
                 if let window = windowRef.window {
                     MeetingTitlebarOverlayController.controller(for: window).noteTransition()
                 }
-                withAnimation(Self.sidebarSlideAnimation) {
+                withAnimation(Self.sidebarSlideAnimation, completionCriteria: .removed) {
                     columnVisibility = .detailOnly
                 } completion: {
                     handOverLegacyToolbarIfNeeded()
+                    finishDockedToggle(toggle)
                 }
             } else {
                 collapsedWithoutAnimation = true
@@ -704,8 +709,10 @@ struct LibraryView: View {
                 if let window = windowRef.window {
                     MeetingTitlebarOverlayController.controller(for: window).noteTransition()
                 }
-                withAnimation(Self.sidebarSlideAnimation) {
+                withAnimation(Self.sidebarSlideAnimation, completionCriteria: .removed) {
                     columnVisibility = visibility
+                } completion: {
+                    finishDockedToggle(toggle)
                 }
             } else {
                 toolbarInSidebar = true
@@ -716,7 +723,9 @@ struct LibraryView: View {
                     Task { @MainActor in
                         await Task.yield()
                         guard !isNarrowWindow else { return }
+                        if let toggle, dockedToggles.current != toggle { return }
                         columnVisibility = visibility
+                        finishDockedToggle(toggle)
                     }
                 } else {
                     var transaction = Transaction()
@@ -785,11 +794,18 @@ struct LibraryView: View {
         }
         if isNarrowWindow {
             setFloatingSidebarOpen(!floatingSidebarOpen)
-        } else if columnVisibility == .detailOnly {
-            setDockedSidebarVisibility(.all, animate: true)
-        } else {
-            setDockedSidebarVisibility(.detailOnly, animate: true)
+        } else if let toggle = dockedToggles.toggle(isVisible: columnVisibility != .detailOnly) {
+            runDockedToggle(toggle)
         }
+    }
+
+    private func runDockedToggle(_ toggle: DockedSidebarToggles.Transition) {
+        setDockedSidebarVisibility(toggle.show ? .all : .detailOnly, animate: true, toggle: toggle)
+    }
+
+    private func finishDockedToggle(_ toggle: DockedSidebarToggles.Transition?) {
+        guard let toggle, !isNarrowWindow, let next = dockedToggles.finished(toggle) else { return }
+        runDockedToggle(next)
     }
 
     private func floatingSidebarExtentWidth(for panelWidth: CGFloat) -> CGFloat {
