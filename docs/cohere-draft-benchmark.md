@@ -25,7 +25,12 @@ Android. It checks for Arm dot-product support before entering the specialized o
 original CPU kernels. Native Apple Silicon builds still prefer Metal. Compare the CPU runs separately
 from Metal and check transcript hashes before comparing times.
 
-To refresh the CPU patches and their pins from a sibling checkout run
+The embedded Metal runtime initially compiles 14 libraries with the matrix variants used by Nano.
+The first request for a missing function loads the remaining libraries and matrix variants under
+the pipeline lock. All shaders remain embedded. Measure model opening separately from warm inference.
+Metal caches compiled shaders across processes, so restarting a worker alone does not force a new compile.
+
+To refresh the CPU and Metal patches and their pins from a sibling checkout run
 `python3 ../zirmeto-inference/tools/export_apple.py .` here. Add `--check` to compare without writing.
 
 The draft benchmark bypasses the app's segment cache. To isolate the cost of deriving a key twice on
@@ -39,6 +44,24 @@ The release build enables optimizations. The `DEBUG` flag exposes helpers needed
 The output reports median thread CPU nanoseconds per miss for 1 and 15 seconds of synthetic audio.
 Both paths hash the same bytes. This check covers key reuse in the worker, independently of model loading,
 native inference and saving the cache to disk.
+
+The installer verifies every model before publication. Inventory checks the receipt and exact
+sizes. For installed speech weights in a live job lease, the signed worker checks its parent's
+private directory, lease lock and regular-file sizes. This can miss a same-size edit after
+installation. Unleased and standalone files still require the pinned digest.
+
+On an M4, checking the lease and the 334,728,224-byte GGUF took 0.125 ms versus 122.28 ms
+for the full standalone check. These are medians of ten pairs using the same file with a warm
+filesystem cache and alternating order after one warm-up. They exclude loading the model.
+
+For installation and standalone validation, the model digest now feeds CryptoKit from one reusable
+1 MiB buffer per file. It checks the size, cancellation and the complete SHA-256 through EOF.
+
+On an M4, checking the same 334,728,224-byte Nano GGUF with a warm filesystem cache took
+134.82 ms with `FileHandle.read(upToCount:)` and 113.19 ms with `ModelDigest.sha256`.
+These are medians of 20 paired passes after one warm-up, alternating order for every pair.
+Timing included opening the file, checking its size and hashing all bytes. Every digest matched
+the pin. These numbers cover file verification only.
 
 ## What was measured
 

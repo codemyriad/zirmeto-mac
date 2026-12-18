@@ -37,6 +37,24 @@ private final class StubCohereBackend: CohereRuntimeBackend, @unchecked Sendable
 }
 
 struct CohereTests {
+    @Test func leasedModelUsesExactSizeWhileStandaloneRequiresPinnedContent() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent(CoherePin.modelFilename)
+        try Data().write(to: file)
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: CoherePin.modelBytes)
+        try CohereAssets.verifyModel(file, leased: true)
+        #expect(throws: CohereFailure.invalidModel) { try CohereAssets.verifyModel(file, leased: false) }
+        let link = root.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        #expect(throws: CohereFailure.invalidModel) { try CohereAssets.verifyModel(link, leased: true) }
+        try handle.truncate(atOffset: CoherePin.modelBytes - 1)
+        #expect(throws: CohereFailure.invalidModel) { try CohereAssets.verifyModel(file, leased: true) }
+    }
+
     @Test func pinnedManifestMatchesLiveDistArtifact() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -226,6 +244,7 @@ struct CohereTests {
         let patches = try #require(pins["patches"] as? [[String: String]])
         #expect(patches.compactMap { $0["name"] } == [
             "transcribe-auto-cjk.patch",
+            "transcribe-metal.patch",
             "transcribe-cpu-pool.patch",
             "transcribe-arm64.patch",
         ])

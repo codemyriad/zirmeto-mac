@@ -14,6 +14,10 @@
       "sha256": "04119f1b41e0629a9872b724080c2f8470c9ccac3e14be702b3b05d64df662c0"
     },
     {
+      "name": "transcribe-metal.patch",
+      "sha256": "2d71aeef62e304f3ed35acb8bcd648da9ffa12af86dce350204bcde96b41e161"
+    },
+    {
       "name": "transcribe-cpu-pool.patch",
       "sha256": "0fb1eca4643ef7a9df724b6e51003daef831147b4fde94628368fe732f57ef0e"
     },

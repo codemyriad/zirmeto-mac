@@ -4,6 +4,7 @@ import CryptoKit
 import Security
 import ZirmetoWhistle
 import ZirmetoModels
+import ZirmetoTranscription
 import MachO
 import Darwin
 
@@ -178,11 +179,24 @@ public struct ParakeetAssets {
         for name in ParakeetPin.runtimes.keys { _ = try seal.framework(name,manifest:"Parakeet") }
         return try validated(runtime:app.appendingPathComponent("Contents/Frameworks"),model:model,signedBundle:seal)
     }
+    /// The small token table is parsed by the decoder. Keep its pin when adopting
+    /// a revision and at worker open, without reading the ONNX weights again.
+    public static func hasPinnedTokens(in model: URL) -> Bool {
+        guard let pin = ParakeetPin.files["tokens.txt"],
+              let file = try? contained("tokens.txt", in: model.resolvingSymlinksInPath()) else { return false }
+        return (try? digest(file, size: pin.bytes)) == pin.sha256
+    }
     private static func validated(runtime: URL, model: URL, signedBundle: SignedSpeechBundle? = nil) throws -> Self {
         let root = model.resolvingSymlinksInPath()
+        let leased = signedBundle != nil && SpeechScratch.isJobLease(model, in: ModelStorage.appData.appendingPathComponent("speech-jobs"))
         do {
             for (name,pin) in ParakeetPin.files {
+                try Task.checkCancellation()
                 let file = try contained(name,in:root)
+                if leased && name.hasSuffix(".onnx") {
+                    try opened(file, maximum: pin.bytes, exact: pin.bytes).close()
+                    continue
+                }
                 guard try digest(file,size:pin.bytes) == pin.sha256 else { throw ParakeetFailure.invalidModel }
             }
         } catch is CancellationError { throw CancellationError() }
@@ -209,13 +223,11 @@ public struct ParakeetAssets {
     }
     private static func digest(_ url: URL, size: UInt64) throws -> String {
         let file = try opened(url,maximum:size,exact:size); defer { try? file.close() }
-        var hash = SHA256(), total: UInt64 = 0
-        while let bytes = try file.read(upToCount:1 << 20), !bytes.isEmpty {
-            try Task.checkCancellation(); total += UInt64(bytes.count)
-            guard total <= size else { throw ParakeetFailure.invalidModel }; hash.update(data:bytes)
+        do {
+            return try ModelDigest.sha256(file, size: size)
+        } catch is ModelDownloadError {
+            throw ParakeetFailure.invalidModel
         }
-        guard total == size else { throw ParakeetFailure.invalidModel }
-        return hash.finalize().map { String(format:"%02x",$0) }.joined()
     }
     static func sha(_ data: Data) -> String { SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined() }
     static func verifySourceLibrary(_ data: Data, pins: [UInt32:String]) throws {

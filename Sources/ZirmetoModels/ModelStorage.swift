@@ -28,8 +28,8 @@ public enum ModelStorage {
             ModelFiles.excludeFromBackup(staging)
         }
     }
-    /// Offline inventory. The app may skip the large hashes for its initial
-    /// Settings row; accepted inference jobs still verify their pinned files.
+    /// Offline inventory. Installed speech models use the matching receipt,
+    /// path and pinned byte counts. Installation still checks every digest.
     public static func isInstalled(_ plan: ModelPlan, in appData: URL, verifyHashes: Bool = true) -> Bool {
         let models = appData.appendingPathComponent("models"), revisions = models.appendingPathComponent(plan.pin.id)
         let folder = revisions.appendingPathComponent(plan.pin.sourceSHA256)

@@ -84,8 +84,12 @@ private generated meeting folders, never capture devices.
 Settings keeps Whistle selected by default. Downloading Parakeet does not select
 it; the person chooses the installed model explicitly. Each transcription job
 accepts its model when it starts. Remove immediately selects Whistle for the
-next job while an accepted Parakeet job keeps its leased files. A failed startup
-hash check retires the corrupt installation, persists the Whistle choice and
+next job while an accepted Parakeet job keeps its leased files. The installer
+verifies all files before publication. Inventory checks the receipt and file
+sizes. The signed worker checks its parent's live private lease, exact ONNX
+sizes and token table hash. Same-size changes to installed weights can go
+undetected. Standalone and unleased inputs still require all hashes. A failed
+startup model check retires the installation, persists the Whistle choice and
 retries that job with Whistle before writing any transcript words. Runtime or
 recognition failures remain distinct from an invalid model.
 

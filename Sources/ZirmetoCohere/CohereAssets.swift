@@ -3,6 +3,7 @@ import Foundation
 import CryptoKit
 import ZirmetoWhistle
 import ZirmetoModels
+import ZirmetoTranscription
 import MachO
 import Darwin
 
@@ -131,9 +132,8 @@ public struct CohereAssets {
         let file: URL
         do {
             file = try contained(CoherePin.modelFilename, in: root)
-            guard try digest(file, size: CoherePin.modelBytes) == CoherePin.sourceSHA256 else {
-                throw CohereFailure.invalidModel
-            }
+            let leased = signedBundle != nil && SpeechScratch.isJobLease(model, in: ModelStorage.appData.appendingPathComponent("speech-jobs"))
+            try verifyModel(file, leased: leased)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -185,18 +185,13 @@ public struct CohereAssets {
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func digest(_ url: URL, size: UInt64) throws -> String {
+    static func verifyModel(_ url: URL, leased: Bool) throws {
+        try Task.checkCancellation()
+        let size = CoherePin.modelBytes
         let file = try opened(url, maximum: size, exact: size)
         defer { try? file.close() }
-        var hash = SHA256()
-        var total: UInt64 = 0
-        while let bytes = try file.read(upToCount: 1 << 20), !bytes.isEmpty {
-            try Task.checkCancellation()
-            total += UInt64(bytes.count)
-            guard total <= size else { throw CohereFailure.invalidModel }
-            hash.update(data: bytes)
+        if !leased, try ModelDigest.sha256(file, size: size) != CoherePin.sourceSHA256 {
+            throw CohereFailure.invalidModel
         }
-        guard total == size else { throw CohereFailure.invalidModel }
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
