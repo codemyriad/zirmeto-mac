@@ -11,8 +11,20 @@ jobs:
   release:
     name: Build Release app and package (universal, Xcode 16.4)
     # Ad-hoc CI packaging only; no production signing credentials are used here.
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_RUNNER || 'macos-15' }}
-    timeout-minutes: 66
+    runs-on: >-
+      ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+           || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+          && (github.repository == 'codemyriad/zirmeto-mac' && vars.CM_MAC_RUNNER == 'cm-mac-m4'
+              && vars.CM_MAC_BUILD_RUNNER == 'macos-26'
+              && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+              && fromJSON('["self-hosted","macOS","ARM64","cm-mac-m4","macos-26"]')
+              || vars.CM_MAC_RUNNER)
+          || 'macos-15' }}
+    # Two host-lock acquisitions: one for product restore and one for the release
+    # build + packaging. Allows two one-hour waits when running on a shared host.
+    timeout-minutes: 141
+    env:
+      ZIRMETO_CI_LOCK_SECONDS: '3600'
     defaults:
       run:
         shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" /bin/bash --noprofile --norc -eo pipefail {0}
@@ -22,17 +34,17 @@ jobs:
         with:
           assets: 'true'
           runtime: 'true'
-      - name: Install build tools
-        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
-      - name: Verify pinned Sparkle ZIP before package resolution
-        run: python3 scripts/fetch-sparkle.py --spm-cache "$HOME/Library/Caches/org.swift.swiftpm/artifacts"
-      # No generated Library fixtures here: they belong to the Debug screenshot products only.
-      - run: xcodegen generate
-      - name: Build universal Release app once
+      # Keep artifact uploads outside the host lock, and group all release build,
+      # verification and packaging work into a single locked step (D-1655).
+      - name: Build and package universal Release app once
         env:
           ZIRMETO_CI_ASSETS: ${{ github.workspace }}/build
         run: |
           set -o pipefail
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          python3 scripts/fetch-sparkle.py --spm-cache "$HOME/Library/Caches/org.swift.swiftpm/artifacts"
+          # No generated Library fixtures here: they belong to the Debug screenshot products only.
+          xcodegen generate
           test ! -e UITests/Fixtures/Library
           xcodebuild build -project Zirmeto.xcodeproj -scheme Zirmeto -configuration Release \
             -derivedDataPath build ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
@@ -41,16 +53,13 @@ jobs:
           python3 scripts/check-signing-identifiers.py build/Build/Products/Release/Zirmeto.app
           python3 scripts/check-parakeet-bundle.py build/Build/Products/Release/Zirmeto.app
           python3 scripts/ci-products.py pack release build/ci-upload/release
+          python3 scripts/package-release.py build/Build/Products/Release/Zirmeto.app build/Zirmeto.zip
       - uses: actions/upload-artifact@v7
         with:
           name: ci-release
           path: build/ci-upload/release
           retention-days: 3
           compression-level: 0
-      - name: Package Zirmeto.app
-        # Includes 45 minutes for the host lock and one minute for cancellation.
-        timeout-minutes: 49
-        run: python3 scripts/package-release.py build/Build/Products/Release/Zirmeto.app build/Zirmeto.zip
       - uses: actions/upload-artifact@v7
         with:
           name: Zirmeto-${{ github.sha }}

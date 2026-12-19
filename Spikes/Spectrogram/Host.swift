@@ -7,8 +7,10 @@ enum SpectrogramFixtureHost {
     static func admits(_ environment:[String:String],uid:UInt32,consoleUID:UInt32,aqua:Bool)->Bool {
         guard environment["GITHUB_ACTIONS"] == "true" else { return false }
         if environment["RUNNER_ENVIRONMENT"] == "github-hosted" { return true }
+        // Match scripts/gui_session.py for both dedicated Aqua runner markers.
+        let gui = environment["ZIRMETO_CI_GUI"] == "1" || environment["CASSINI_CI_GUI"] == "1"
         return environment["RUNNER_ENVIRONMENT"] == "self-hosted" &&
-            environment["ZIRMETO_CI_GUI"] == "1" && uid == 503 && consoleUID == uid && aqua
+            gui && uid == 503 && consoleUID == uid && aqua
     }
     static let current: Bool = {
         let environment=ProcessInfo.processInfo.environment

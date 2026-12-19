@@ -17,7 +17,8 @@ class HostLock(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.lock = Path(self.temp.name)/'host.lock'
         self.env = dict(os.environ, RUNNER_ENVIRONMENT='self-hosted',
-                        ZIRMETO_HEAVY_LOCK=str(self.lock), ZIRMETO_HEAVY_LOCK_HELD='')
+                        ZIRMETO_HEAVY_LOCK=str(self.lock), ZIRMETO_HEAVY_LOCK_HELD='',
+                        ZIRMETO_HEAVY_LOCK_ROOT=self.temp.name, ZIRMETO_CI_GUI_SLOT='')
 
     def start(self, code, cwd=None, **overrides):
         process = subprocess.Popen([sys.executable, str(ROOT/'scripts/ci-heavy.py'), sys.executable, '-u', '-c', code],
@@ -31,6 +32,116 @@ class HostLock(unittest.TestCase):
         process.communicate(timeout=10)
         for stream in [process.stdin, process.stdout, process.stderr]:
             if stream is not None: stream.close()
+
+    def gui_slots(self):
+        root = Path(self.temp.name)
+        self.env.update(ZIRMETO_CI_GUI_SLOT='1', ZIRMETO_CI_LOCK_SECONDS='10')
+        paths = [root/f'.big-heavy.slot.{n}' for n in (1, 2, 3)]
+        for path in paths:
+            path.touch(mode=0o400)
+        return paths
+
+    def occupy(self, path):
+        handle = path.open('rb')
+        self.addCleanup(handle.close)
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return handle
+
+    def test_gui_waits_for_a_fleet_slot_before_taking_the_shared_lock(self):
+        slots = self.gui_slots()
+        holders = [self.occupy(path) for path in slots]
+        process = self.start("""
+import os
+assert os.environ['ZIRMETO_HEAVY_LOCK_HELD'] == '1'
+assert os.environ['CASSINI_HEAVY_LOCK_HELD'] == '1'
+assert os.environ['CASSINI_HEAVY_LOCK_ROOT'] == os.environ['ZIRMETO_HEAVY_LOCK_ROOT']
+assert 'ZIRMETO_CI_GUI_SLOT' not in os.environ
+print(os.environ['CASSINI_HEAVY_SLOT'])
+raise SystemExit(37)
+""")
+        self.assertIn('Waiting for GUI fleet slot', process.stdout.readline())
+        # A slot owner (e.g. the iOS simulator gate) must be able to take the shared lock.
+        with self.lock.open('a+') as ios:
+            fcntl.flock(ios, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            holders[2].close()
+            self.assertIn('Waiting for shared', process.stdout.readline())
+            with self.assertRaises(BlockingIOError):
+                self.occupy(slots[2])
+        self.assertEqual(process.stdout.readline().strip(), '3')
+        self.assertEqual(process.wait(timeout=10), 37)
+        self.occupy(self.lock)
+        self.occupy(slots[2])
+
+    def test_gui_cancellation_releases_both_locks_after_stopping_the_child(self):
+        slot = self.gui_slots()[0]
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            process = self.start('import os,sys; print(os.getpid()); sys.stdin.readline()')
+            self.assertIn('Waiting for shared', process.stdout.readline())
+            child = int(process.stdout.readline())
+            for path in (self.lock, slot):
+                with self.assertRaises(BlockingIOError):
+                    self.occupy(path)
+            process.send_signal(sig)
+            self.assertEqual(process.wait(timeout=15), 128 + sig)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(child, 0)
+            for path in (self.lock, slot):
+                self.occupy(path).close()
+
+    def test_gui_slot_wait_obeys_deadline_without_starting_or_changing_a_holder(self):
+        slots = self.gui_slots()
+        for path in slots:
+            self.occupy(path)
+        self.lock.write_text('other owner\n')
+        process = self.start('print("must not start")', ZIRMETO_CI_LOCK_SECONDS='1')
+        out, err = process.communicate(timeout=10)
+        self.assertNotEqual(process.returncode, 0)
+        self.assertIn('Timed out waiting for GUI fleet slot', err)
+        self.assertNotIn('must not start', out)
+        self.assertEqual(self.lock.read_text(), 'other owner\n')
+
+    def test_gui_cancellation_while_waiting_for_compiler_frees_only_its_slot(self):
+        first = self.gui_slots()[0]
+        self.lock.write_text('iOS owner\n')
+        self.occupy(self.lock)
+        process = self.start('raise AssertionError("must not start")')
+        self.assertIn('Waiting for shared', process.stdout.readline())
+        with self.assertRaises(BlockingIOError):
+            self.occupy(first)
+        process.terminate()
+        self.assertEqual(process.wait(timeout=10), 128 + signal.SIGTERM)
+        self.occupy(first)
+        self.assertEqual(self.lock.read_text(), 'iOS owner\n')
+        with self.assertRaises(BlockingIOError):
+            self.occupy(self.lock)
+
+    def test_gui_reuses_an_inherited_slot_but_still_locks_the_compiler(self):
+        for path in self.gui_slots():
+            self.occupy(path)
+        for prefix in ('CASSINI', 'ZIRMETO'):
+            with self.subTest(prefix=prefix):
+                inherited = {f'{prefix}_HEAVY_LOCK_HELD':'1', f'{prefix}_HEAVY_SLOT':'2',
+                             f'{prefix}_HEAVY_LOCK_ROOT':self.temp.name}
+                process = self.start('import os,sys; print(os.environ["CASSINI_HEAVY_SLOT"]); sys.stdin.readline()',
+                                     **inherited)
+                self.assertIn('Waiting for shared', process.stdout.readline())
+                self.assertEqual(process.stdout.readline().strip(), '2')
+                with self.assertRaises(BlockingIOError):
+                    self.occupy(self.lock)
+                process.communicate(timeout=10)
+                self.assertEqual(process.returncode, 0)
+
+    def test_hosted_gui_bypasses_both_locks_and_unprovisioned_self_hosted_gui_fails(self):
+        overrides = dict(ZIRMETO_CI_GUI_SLOT='1', ZIRMETO_HEAVY_LOCK_ROOT=self.temp.name)
+        hosted = self.start('print("hosted")', RUNNER_ENVIRONMENT='github-hosted', **overrides)
+        self.assertEqual(hosted.communicate(timeout=10)[0], 'hosted\n')
+        self.assertFalse(self.lock.exists())
+        unprovisioned = self.start('print("must not start")', **overrides)
+        out, err = unprovisioned.communicate(timeout=10)
+        self.assertNotEqual(unprovisioned.returncode, 0)
+        self.assertIn('No readable GUI fleet slots', err)
+        self.assertNotIn('must not start', out)
+        self.assertFalse(list(Path(self.temp.name).glob('.big-heavy.slot.*')))
 
     def test_completed_command_exit_status_is_not_overridden_by_group_teardown(self):
         # Package managers can leave a protected OS helper in their former
@@ -192,6 +303,69 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             for name in ['Library', 'Sources']:
                 self.assertEqual((workspace/name/'keep').read_text(), 'sentinel')
 
+
+
+class GUIWrapper(unittest.TestCase):
+    """Run the deployed Bash interface with a private HOME, slots and fake Xcode."""
+    def setUp(self):
+        private = tempfile.TemporaryDirectory()
+        self.addCleanup(private.cleanup)
+        self.root = root = Path(private.name)
+        self.env = dict(PATH='/usr/bin:/bin', HOME=str(root/'gui'))
+        self.trace = root/'trace'
+        (root/'bin').mkdir()
+        (root/'gui').mkdir()
+        self.slots = [root/f'.big-heavy.slot.{n}' for n in (1, 2, 3)]
+        for path in self.slots:
+            path.touch(mode=0o400)
+        self.wrapper = (ROOT/'scripts/gui-runner/xcodebuild').read_text().replace('/Users/m1', str(root))
+        self.wrapper = self.wrapper.replace('/usr/bin/xcodebuild', str(root/'tool'))
+        self.command('tool', 'echo "xcodebuild $*" >> trace\nexit "${EXIT_STATUS:-0}"')
+        self.command('bin/heavy-run',
+                     'echo "allocator $CASSINI_HEAVY_LOCK_ROOT $ZIRMETO_HEAVY_LOCK_ROOT $*" >> trace\nexit 38')
+        if sys.platform != 'darwin':
+            # macOS runs real lockf on the temporary files. Linux uses the same flock API.
+            self.command('lockf', 'test "$1" = -k || exit 98\nshift\n'
+                         'if [ "$1" = -s ]; then shift; fi\n'
+                         'test "$1 $2" = "-t 0" || exit 98\nshift 2\nexec flock -n -E 75 "$@"')
+            self.wrapper = self.wrapper.replace('/usr/bin/lockf', str(root/'lockf'))
+
+    def command(self, name, body):
+        path = self.root/name
+        path.write_text('#!/bin/bash\nset -eu\n' + body + '\n')
+        path.chmod(0o700)
+
+    def invoke(self, expected, *args, **env):
+        self.trace.write_text('')
+        result = subprocess.run(['/bin/bash','-c',self.wrapper,'wrapper',*args], cwd=self.root,
+                                env={**self.env,**env},capture_output=True,text=True,timeout=10)
+        self.assertEqual(result.returncode, expected, result.stderr)
+        return self.trace.read_text().splitlines()
+
+    def test_direct_probes_and_standalone_allocator_with_both_root_names(self):
+        for probe in ('-version','-showsdks'):
+            self.assertEqual(self.invoke(0, probe), ['xcodebuild '+probe])
+        self.assertEqual(self.invoke(38, 'build'), [f'allocator {self.root} {self.root} {self.root}/tool build'])
+
+    def test_shared_lock_alone_never_allows_a_fourth_job_or_waits_for_a_slot(self):
+        for path in self.slots:
+            handle = path.open('rb')
+            self.addCleanup(handle.close)
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.assertEqual(self.invoke(75, 'build', ZIRMETO_HEAVY_LOCK_HELD='1'), [])
+        self.assertEqual(self.invoke(75, 'build', ZIRMETO_HEAVY_LOCK_HELD='1',
+                                     ZIRMETO_HEAVY_LOCK_ROOT=str(self.root), ZIRMETO_HEAVY_SLOT='4'), [])
+        self.assertEqual(self.invoke(75, 'build', ZIRMETO_HEAVY_LOCK_HELD='1',
+                                     ZIRMETO_HEAVY_LOCK_ROOT=str(self.root/'gui'), ZIRMETO_HEAVY_SLOT='3'), [])
+        for prefix in ('CASSINI','ZIRMETO'):
+            inherited = {f'{prefix}_HEAVY_LOCK_HELD':'1', f'{prefix}_HEAVY_SLOT':'3',
+                         f'{prefix}_HEAVY_LOCK_ROOT':str(self.root)}
+            self.assertEqual(self.invoke(44, 'build', EXIT_STATUS='44', **inherited), ['xcodebuild build'])
+
+    def test_previous_workflow_can_use_a_free_slot_without_retrying_a_failed_build(self):
+        self.command('tool', 'test "$CASSINI_HEAVY_SLOT" = 1\ntest "$2" = "Some App"\n'
+                     'echo "started" >> trace\nexit 75')
+        self.assertEqual(self.invoke(75, '-scheme', 'Some App', ZIRMETO_HEAVY_LOCK_HELD='1'), ['started'])
 
 
 if __name__ == '__main__': unittest.main()

@@ -172,7 +172,25 @@ class WorkspaceMismatch(ValueError):
 TRANSFER_EXIT = 75  # EX_TEMPFAIL: the action downloads that product once more
 
 
-def unpack(kind, source):
+def small_members(kind, packed):
+    """Bound work outside the compiler lock before extracting anything."""
+    if kind not in ('assets', 'runtime'):
+        raise ValueError('Not a small CI product: '+kind)
+    remaining = 128 * 1024**2
+    members = []
+    for item in packed:
+        remaining -= item.size
+        path = Path(item.name)
+        if (len(members) >= 64 or item.size < 0 or remaining < 0 or item.issparse() or
+                not (item.isfile() or item.isdir()) or '..' in path.parts or
+                not any(path.is_relative_to(name) and (ROOT/path).resolve().is_relative_to(ROOT/name)
+                        for name in PRODUCTS[kind])):
+            raise ValueError('Unexpected small product member: '+item.name)
+        members.append(item)
+    return members
+
+
+def unpack(kind, source, *, small=False):
     if not (source/(kind+'.json')).is_file() or not (source/(kind+'.tar.gz')).is_file():
         raise TransferError('Product download missing: '+kind)
     metadata = json.loads((source/(kind+'.json')).read_text())
@@ -183,8 +201,8 @@ def unpack(kind, source):
     if digest(archive) != metadata['sha256']:
         raise TransferError('Product archive digest mismatch')
     allowed = ['.build'] if kind == 'swiftpm' else ['build']
-    with tarfile.open(archive) as packed:
-        members = packed.getmembers()
+    with tarfile.open(archive, 'r:gz' if small else 'r') as packed:
+        members = small_members(kind, packed) if small else packed.getmembers()
         for item in members:
             path = Path(item.name)
             if path.is_absolute() or '..' in path.parts or path.parts[0] not in allowed:
@@ -263,7 +281,7 @@ def stage_assets(kind, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['pack', 'unpack', 'restore', 'stage-assets'])
+    parser.add_argument('action', choices=['pack', 'unpack', 'unpack-small', 'restore', 'stage-assets'])
     parser.add_argument('kind', choices=list(PRODUCTS)+['Whistle', 'Opus', 'Parakeet', 'Cohere'])
     parser.add_argument('directory', type=Path)
     args = parser.parse_args()
@@ -273,7 +291,10 @@ def main():
         pack(args.kind, args.directory)
     else:
         try:
-            (restore if args.action == 'restore' else unpack)(args.kind, args.directory)
+            if args.action == 'restore':
+                restore(args.kind, args.directory)
+            else:
+                unpack(args.kind, args.directory, small=args.action == 'unpack-small')
         except TransferError as error:
             print(error, file=sys.stderr); sys.exit(TRANSFER_EXIT)
 

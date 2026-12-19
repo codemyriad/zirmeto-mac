@@ -155,14 +155,13 @@ enum ZirmetoTheme {
     static let nsPaneGround: NSColor = ZirmetoTokens.ns.ground
     static let windowGround = ZirmetoTokens.ground
     static let surface = ZirmetoTokens.surface
-    /// Meeting & recording page background (D-1199 item 33): light mode stays white (`surface`),
-    /// dark mode stays `ground` so the sidebar reads as its own lighter layer.
-    static let meetingPageBackground = Color(nsColor: NSColor(name: nil) { appearance in
-        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        return dark
-            ? ZirmetoTokens.groundEntry.resolvedNSColor(dark: true)
-            : ZirmetoTokens.surfaceEntry.resolvedNSColor(dark: false)
-    })
+    /// First-run, meeting & recording page background (D-1199 item 33, D-1565): light mode stays
+    /// white (`surface`), dark mode uses `ground` (`#110C08`).
+    static let nsMeetingPageBackground: NSColor = adaptiveNS(
+        light: ZirmetoTokens.surfaceEntry.resolvedNSColor(dark: false),
+        dark: ZirmetoTokens.groundEntry.resolvedNSColor(dark: true)
+    )
+    static let meetingPageBackground = Color(nsColor: nsMeetingPageBackground)
     static let raised = ZirmetoTokens.raised
     static let subtleWash = ZirmetoTokens.sunken
     static let cardRest = ZirmetoTokens.cardRest

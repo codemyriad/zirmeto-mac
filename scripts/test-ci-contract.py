@@ -10,6 +10,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -100,7 +101,6 @@ class RunnerHygiene(unittest.TestCase):
         for name, job_name, budgets in [
             ('ci.yml', 'kit', [49, 54, 51]),
             ('ci.yml', 'package_tests', [54, 58]),
-            ('ci-build-release.yml', 'release', [49]),
             ('ux-boards.yml', 'spectrogram', [58]),
         ]:
             body = (ROOT/'.github/workflows'/name).read_text()
@@ -111,7 +111,7 @@ class RunnerHygiene(unittest.TestCase):
             job_limit = int(re.search(r'^    timeout-minutes: (\d+)$', job, re.M)[1])
             self.assertGreater(job_limit, max(budgets), name)
 
-    def test_self_hosted_jobs_and_product_restore_share_the_ios_lock(self):
+    def test_self_hosted_jobs_use_the_ios_lock_and_both_restores_check_admission(self):
         for workflow in (ROOT/'.github/workflows').glob('*.yml'):
             for job in re.findall(r'^  [\w-]+:\n.*?(?=^  [\w-]+:|^\S|\Z)', workflow.read_text(), re.M|re.S):
                 if 'vars.CM_MAC' in job:
@@ -128,8 +128,10 @@ class RunnerHygiene(unittest.TestCase):
             if shell == 'bash':
                 probes.append(step.split('run: ', 1)[1].splitlines()[0])
             else:
-                self.assertIn('/scripts/ci-heavy.py" ', shell)
-                self.assertIn('scripts/ci-products.py restore', step)
+                mode = 'verify' if step.startswith('id: verify') else 'retry'
+                self.assertEqual(shell, 'python3 "${{ github.workspace }}/scripts/ci-product-shell.py" ' + mode + ' {0}')
+                self.assertIn('RESTORE_INPUTS: ${{ toJSON(inputs) }}', step)
+                self.assertIn('python3 scripts/ci-products.py "$operation" "$kind" build/ci-products', step)
                 restores.append(step.splitlines()[0])
         self.assertEqual(probes, ['bash scripts/ci-select-xcode.sh', 'bash scripts/ci-product-arch.sh'])
         self.assertEqual(restores, ['id: verify', "if: steps.verify.outputs.retry != ' '"])
@@ -159,6 +161,26 @@ class RunnerHygiene(unittest.TestCase):
         self.assertIn('xcodebuild build-for-testing', app)
         self.assertIn('pack debug', app)
 
+    def test_release_groups_build_verification_and_packaging(self):
+        release = (ROOT/'.github/workflows/ci-build-release.yml').read_text()
+        self.assertIn('uses: ./.github/actions/ci-products', release)
+        self.assert_two_host_waits_budgeted(release, 21)
+        steps = release.split('    steps:\n', 1)[1]
+        locked = [step for step in steps.split('\n      - ') if '\n        run:' in step
+                  and 'shell:' not in step]
+        self.assertEqual(len(locked), 1)
+        for command in (
+            'command -v xcodegen >/dev/null 2>&1 || brew install xcodegen',
+            'scripts/fetch-sparkle.py',
+            'xcodegen generate',
+            '-configuration Release',
+            'pack release',
+            'scripts/package-release.py',
+        ):
+            self.assertIn(command, locked[0])
+        self.assertLess(steps.index('scripts/package-release.py'), steps.index('name: ci-release'))
+        self.assertLess(steps.index('scripts/package-release.py'), steps.index('name: Zirmeto-${{ github.sha }}'))
+
     def test_worker_probes_and_diagnostics_do_not_wait_for_compilation(self):
         job = ci_job('ux_workers')
         self.assert_two_host_waits_budgeted(job, 31)
@@ -181,6 +203,18 @@ class RunnerHygiene(unittest.TestCase):
         self.assertEqual(step_condition(job, '- name: Preserve worker crash diagnostics'),
                          "failure() && steps.worker_checks.outputs.whistle_started == 'true' && "
                          "steps.worker_checks.outputs.whistle_passed != 'true'")
+
+    def test_gui_steps_using_the_xcodebuild_wrapper_reserve_a_slot_before_the_compiler_lock(self):
+        for path in (ROOT/'.github/workflows').glob('*.yml'):
+            jobs = path.read_text().split('\njobs:\n', 1)[1]
+            for name, job in re.findall(r'^  (\w+):\n(.*?)(?=^  \S|^\S|\Z)', jobs, re.M | re.S):
+                if 'vars.CM_MAC_GUI_RUNNER' not in job:
+                    continue
+                for step in job.split('\n    - '):
+                    if re.search(r'(?m)^\s*xcodebuild (?:build|test)', step):
+                        with self.subTest(workflow=path.name, job=name, step=step.splitlines()[0]):
+                            self.assertNotIn('\n      shell:', step)
+                            self.assertIn("ZIRMETO_CI_GUI_SLOT: ${{ runner.environment == 'self-hosted' && '1' || '' }}", step)
 
     def test_acceptance_waits_for_restore_and_build_only_on_a_provisioned_mac(self):
         body = (ROOT/'.github/workflows/ux-boards.yml').read_text()
@@ -376,6 +410,24 @@ class RunnerHygiene(unittest.TestCase):
 
 class NativeSpectrogramScheduling(unittest.TestCase):
     """Boards and native measurements need independent, bounded jobs."""
+    def test_only_the_spectrogram_build_and_measurement_need_the_compiler_slot_after_restore(self):
+        body = (ROOT/'.github/workflows/ux-boards.yml').read_text()
+        job = body.split('\n  spectrogram:\n', 1)[1].split('\n  spectrogram_diagnostics:', 1)[0]
+        defaults, steps = job.split('    steps:\n', 1)
+        self.assertIn('/scripts/ci-heavy.py" ', defaults)
+        blocks = steps.split('\n    - ')
+        for probe in ('gui_session.py', 'command -v displayplacer', 'hosted-display.py'):
+            matches = [step for step in blocks if probe in step]
+            self.assertEqual(len(matches), 1, probe)
+            self.assertIn('shell: bash', matches[0], probe)
+        self.assertIn('command -v displayplacer >/dev/null || python3 scripts/ci-heavy.py brew install displayplacer', steps)
+        measurements = [step for step in blocks if 'swiftc ' in step]
+        self.assertEqual(len(measurements), 1)
+        self.assertNotIn('shell:', measurements[0])
+        for command in ('CheckBudget.swift', '\n        "$RUNNER_TEMP/spectrogram-budget"\n',
+                        'build-spectrogram-probe.py', 'test-spectrogram-app.py', '--phase budgets'):
+            self.assertIn(command, measurements[0])
+
     def test_native_measurements_have_their_own_bounded_gui_job(self):
         body = (ROOT/'.github/workflows/ux-boards.yml').read_text()
         jobs = dict(re.findall(r'^  (\w+):\n(.*?)(?=^  \S|^\S|\Z)',body.split('\njobs:\n',1)[1],re.M|re.S))
@@ -651,7 +703,7 @@ class FoldedJobs(unittest.TestCase):
         shot = (ROOT/'.github/workflows/ux-shot.yml').read_text()
         # Both phases must scope xcodebuild to WindowScreenshots so unrelated suites
         # in ZirmetoWindowScreenshots (such as Beta 19 acceptance tests) do not run here.
-        self.assertEqual(shot.count('xcodebuild test-without-building '), 2)
+        self.assertEqual(shot.count('test-without-building '), 2)
         self.assertEqual(shot.count('-only-testing:ZirmetoWindowScreenshots/WindowScreenshots'), 2)
         # Exporting PNGs, checking them, and cleaning DerivedData must not wait on
         # the shared host compiler lock (ci-heavy.py), and PNG exports are time-bounded
@@ -661,11 +713,22 @@ class FoldedJobs(unittest.TestCase):
             self.assertIn(marker, shot)
             rest = shot[shot.index(marker) + len(marker):]
             return rest.split('\n    - ', 1)[0]
+        for capture in ('Capture actual windows with XCUITest', 'Capture 1120 by 720 windows and sheet'):
+            block = step_block(capture)
+            self.assertIn('shell: bash', block)
+            self.assertIn('"$DEVELOPER_DIR/usr/bin/xcodebuild" test-without-building -xctestrun ', block)
+            self.assertIn('-parallel-testing-enabled NO', block)
+            self.assertNotIn('continue-on-error', block)
+        self.assertIn('command -v displayplacer >/dev/null || python3 scripts/ci-heavy.py brew install displayplacer',
+                      step_block('Install capture tools'))
         for export_step in ('Export window PNGs', 'Export board-size PNGs'):
             block = step_block(export_step)
             self.assertIn('shell: bash', block, export_step)
             self.assertIn('timeout-minutes: 2', block, export_step)
-        for fast_step in ('Require both whole-window PNGs',
+        for fast_step in ('Require a qualified GUI session',
+                          'Install capture tools',
+                          'Select and verify a larger display mode',
+                          'Require both whole-window PNGs',
                           'Require exact board-size PNGs',
                           'Clean screenshot DerivedData after artifact upload'):
             self.assertIn('shell: bash', step_block(fast_step), fast_step)
@@ -695,10 +758,10 @@ class RentedRunnerRouting(unittest.TestCase):
                 if 'vars.CM_MAC' in route:
                     yield path.name,name,' '.join(route.split())
 
-    def test_build_pool_is_opt_in_for_trusted_build_kit_and_worker_jobs_only(self):
+    def test_build_pool_is_opt_in_for_trusted_build_release_kit_and_worker_jobs_only(self):
         canonical='codemyriad/zirmeto-mac'
         pool=['self-hosted','macOS','ARM64','cm-mac-m4','macos-26']
-        expected_jobs={('ci-build.yml','build'),('ci.yml','kit'),('ci.yml','ux_workers')}
+        expected_jobs={('ci-build.yml','build'),('ci-build-release.yml','release'),('ci.yml','kit'),('ci.yml','ux_workers')}
         routes=list(self.runner_expressions())
         self.assertEqual({(path,name) for path,name,expr in routes if 'vars.CM_MAC_BUILD_RUNNER' in expr},expected_jobs)
         for path,name,expr in routes:
@@ -1264,6 +1327,59 @@ class Transport(unittest.TestCase):
                 (self.output/'swiftpm.json').write_text(json.dumps({**self.identity,'sha256':products.digest(archive)}))
                 with self.assertRaisesRegex(ValueError,'Unsafe'): products.unpack('swiftpm',self.output)
 
+    def test_small_products_verify_identity_and_digest_before_extracting(self):
+        for kind in ['assets', 'runtime']:
+            with self.subTest(kind=kind), patch.object(products, 'identity', return_value={**self.identity,'kind':kind}):
+                for name in products.PRODUCTS[kind]:
+                    folder = self.root/name
+                    folder.mkdir(parents=True)
+                    (folder/'library').write_bytes(b'pinned')
+                products.pack(kind, self.output)
+                shutil.rmtree(self.root/'build')
+                with patch.object(products, 'identity', return_value={**self.identity,'kind':kind,'pins':{'new':'pin'}}):
+                    with self.assertRaisesRegex(ValueError, 'do not match'):
+                        products.unpack(kind, self.output, small=True)
+                self.assertFalse((self.root/'build').exists())
+                products.unpack(kind, self.output, small=True)
+                self.assertEqual((folder/'library').read_bytes(), b'pinned')
+                shutil.rmtree(self.root/'build')
+                with (self.output/(kind+'.tar.gz')).open('ab') as stream:
+                    stream.write(b'changed')
+                with self.assertRaises(products.TransferError):
+                    products.unpack(kind, self.output, small=True)
+                self.assertFalse((self.root/'build').exists())
+
+    def test_small_products_bound_total_expansion_before_extraction(self):
+        first = tarfile.TarInfo('build/Whistle/a')
+        first.size = 128 * 1024**2
+        following = tarfile.TarInfo('build/Opus/b')
+        following.size = 1
+        self.assertEqual(products.small_members('assets', [first]), [first])
+        with self.assertRaisesRegex(ValueError, 'Unexpected small product member'):
+            products.small_members('assets', [first, following])
+        with self.assertRaisesRegex(ValueError, 'Not a small CI product'):
+            products.small_members('swiftpm', [])
+
+    def test_small_products_cannot_write_links_other_products_or_excessive_members(self):
+        self.output.mkdir()
+        archive = self.output/'assets.tar.gz'
+        for name, link, count in [('build/Whistle/../other', None, 1), ('build/ci-products/runtime.json', None, 1),
+                                  ('build/Whistle/link', '/tmp/other', 1), ('build/Opus/link', '../Whistle', 1),
+                                  ('build/Opus/many', None, 128)]:
+            with self.subTest(name=name,link=link):
+                with tarfile.open(archive, 'w:gz') as target:
+                    target.addfile(tarfile.TarInfo('build/Whistle/first'))
+                    for index in range(count):
+                        item = tarfile.TarInfo(name if count == 1 else name+str(index))
+                        if link:
+                            item.type=tarfile.SYMTYPE; item.linkname=link
+                        target.addfile(item)
+                identity = {**self.identity, 'kind':'assets', 'sha256':products.digest(archive)}
+                (self.output/'assets.json').write_text(json.dumps(identity))
+                with patch.object(products, 'identity', return_value=identity), self.assertRaises(ValueError):
+                    products.unpack('assets', self.output, small=True)
+                self.assertFalse((self.root/'build').exists())
+
 
 class ReleaseArchitecture(unittest.TestCase):
     """Transport rejects incomplete slices even when metadata and archive digest agree.
@@ -1393,17 +1509,76 @@ class ProductDownloads(unittest.TestCase):
             body.append(line[8:])
         return '\n'.join(body)
 
-    def run_step(self, marker, statuses, env):
+    def run_step(self, marker, statuses, env, oversized=None):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder); stub = folder/'python3'
-            stub.write_text('#!/bin/sh\n' + ''.join(f'[ "$3" = {kind} ] && exit {code}\n' for kind,code in statuses.items()) + 'exit 0\n')
+            stub.write_text('#!/bin/sh\necho "called $2 $3 lock=${ZIRMETO_HEAVY_LOCK_HELD:-0}"\n' +
+                            ''.join(f'[ "$3" = {kind} ] && exit {code}\n' for kind,code in statuses.items()) + 'exit 0\n')
             stub.chmod(0o755); output = folder/'output'; output.write_text('')
-            result = subprocess.run(['bash','-e','-c',self.script(marker)],cwd=folder,capture_output=True,text=True,
-                                    env={**os.environ,'PATH':f'{folder}:{os.environ["PATH"]}','GITHUB_OUTPUT':str(output),**env})
+            archive = folder/'build/ci-products'
+            archive.mkdir(parents=True)
+            for kind in self.KINDS:
+                (archive/(kind+'.json')).write_text('{}')
+                with (archive/(kind+'.tar.gz')).open('wb') as stream:
+                    stream.truncate(128 * 1024 * 1024 if kind == oversized else 1)
+            # Run the composite's actual shell, including its admission decision, on a private lock.
+            script = folder/'restore step.sh'
+            script.write_text(self.script(marker))
+            shell = self.ACTION.split(marker,1)[1].split('shell: ',1)[1].splitlines()[0]
+            command = shlex.split(shell.replace('${{ github.workspace }}',str(ROOT)))
+            self.assertEqual((command[0], command[-1]), ('python3','{0}'))
+            requested = env.get('RETRY','').split()
+            flags = {kind:env.get(f'RESTORE_{kind.upper()}', 'true' if kind in requested else 'false') for kind in self.KINDS}
+            result = subprocess.run([sys.executable,*command[1:-1],str(script)],cwd=folder,capture_output=True,text=True,
+                                    env={**os.environ,'PATH':f'{folder}:{os.environ["PATH"]}','GITHUB_OUTPUT':str(output),
+                                         'RUNNER_ENVIRONMENT':'self-hosted','ZIRMETO_HEAVY_LOCK':str(folder/'lock'),
+                                         'ZIRMETO_HEAVY_LOCK_HELD':'','ZIRMETO_CI_GUI_SLOT':'',
+                                         'RESTORE_INPUTS':json.dumps(flags),**env})
             return result, output.read_text()
+
+    def test_only_small_assets_and_runtime_skip_the_compiler_lock(self):
+        for kinds, light, oversized in [
+            (['assets','runtime'], True, None), (['assets'], True, None), (['runtime'], True, None),
+            (['assets','runtime'], False, 'runtime'), (['swiftpm','assets','runtime'], False, None),
+            (['assets','parakeet'], False, None), (['debug'], False, None), (['release'], False, None),
+        ]:
+            for marker, env in [('- id: verify', {f'RESTORE_{kind.upper()}':'true' for kind in kinds}),
+                                ("- if: steps.verify.outputs.retry != ' '", {'RETRY':' ' + ' '.join(kinds) + ' '})]:
+                with self.subTest(kinds=kinds, marker=marker, oversized=oversized):
+                    result, _ = self.run_step(marker, {}, env, oversized)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    calls = [line for line in result.stdout.splitlines() if line.startswith('called ')]
+                    self.assertEqual(calls, [('called unpack-small %s lock=0' if light else 'called restore %s lock=1') % kind
+                                             for kind in kinds])
+                    self.assertEqual(result.stdout.count('Waiting for shared iOS/Mac host lock:'), 0 if light else 1)
+
+    def test_light_restore_keeps_strict_download_retry_and_mismatch_handling(self):
+        env = {'RESTORE_ASSETS':'true','RESTORE_RUNTIME':'true'}
+        result, output = self.run_step('- id: verify', {'runtime':75}, env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output, 'retry= runtime \n')
+        self.assertIn('::warning::CI product runtime', result.stdout)
+        failed, _ = self.run_step("- if: steps.verify.outputs.retry != ' '", {'runtime':75}, {'RETRY':' runtime '})
+        self.assertEqual(failed.returncode, 75)
+        mismatch, output = self.run_step('- id: verify', {'assets':1}, env)
+        self.assertEqual(mismatch.returncode, 1)
+        self.assertEqual(output, '')
+        self.assertNotIn('called unpack-small runtime', mismatch.stdout)
+
+    def test_retry_cannot_downgrade_a_mixed_batch_or_add_unrequested_products(self):
+        retry = "- if: steps.verify.outputs.retry != ' '"
+        result, _ = self.run_step(retry, {}, {'RESTORE_SWIFTPM':'true','RETRY':' assets '})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('called restore assets lock=1', result.stdout)
+        for invalid in ['unknown', 'assets assets', 'swiftpm']:
+            result, _ = self.run_step(retry, {}, {'RESTORE_SWIFTPM':'false','RETRY':invalid})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn('called ',result.stdout)
 
     def test_downloads_are_strict_and_each_retried_at_most_once(self):
         self.assertNotIn('continue-on-error', self.ACTION)
+        self.assertEqual(list(products.PRODUCTS), self.KINDS)
+        self.assertEqual(list(load('ci-product-shell').PRODUCTS), self.KINDS)
         for kind in self.KINDS:
             with self.subTest(kind=kind):
                 self.assertEqual(self.ACTION.count(f"if: inputs.{kind} == 'true'"), 2)

@@ -2,12 +2,35 @@
 import Foundation
 import AVFoundation
 import Testing
-import ZirmetoKit
+@testable import ZirmetoKit
 import ZirmetoLibrary
 import ZirmetoRecording
 @testable import ZirmetoExport
 
 struct MeetingExportTests {
+    // The local reader can recover older files with descriptor-only fields.
+    // Check the actual chunk body against the published words format too.
+    private func verifyTimedBody(_ file: ZirmetoFile, count: Int) throws {
+        let ref = try #require(file.defaultTranscript?.entry.payloadRef)
+        let tags = try #require(file.tags)
+        let descriptor = ZirmetoReader.ChunkDescriptor(prefix:ref.prefix, chunkCount:ref.chunkCount,
+            sha256:ref.sha256, rawBytes:ref.rawBytes, gzipBytes:ref.gzipBytes, encoding:ref.encoding)
+        let raw = try ZirmetoReader.decodeChunkSet(descriptor, tags:tags).get()
+        #expect(raw["format"]?.string == ZirmetoReader.wordsFormat)
+        #expect(raw["wordCount"]?.int == count)
+        #expect(raw["items"]?.array?.count == count)
+        #expect(file.defaultTranscript?.entry.wordCount == count)
+    }
+
+    @Test func aPlainRecordingExportsATypedEmptyWordsBody() throws {
+        let root = try root(); defer { try? FileManager.default.removeItem(at:root) }
+        let original = try #require(Bundle.module.url(forResource:"stereo-tone",withExtension:"opus",subdirectory:"Fixtures"))
+        let imported = try LibraryImport.copy(original,into:root.appendingPathComponent("Library"))
+        let meeting = try #require(LibraryScanner(root:imported.folder.deletingLastPathComponent()).scan().meetings.first)
+        let artifact = try MeetingFileExporter.zirmeto(meeting,assets:nil,temporaryRoot:root)
+        try verifyTimedBody(ZirmetoReader.read(contentsOf:artifact.url),count:0)
+    }
+
     @Test func portableExportUsesSharedCatalogKeys() {
         let prefix = "export.\(MeetingExportKind.zirmeto.catalogName)"
         #expect(LibraryLocalization.shared.contains("\(prefix).label"))
@@ -113,6 +136,7 @@ struct MeetingExportTests {
         let reopened = try ZirmetoReader.read(contentsOf:artifact.url)
         #expect(reopened.state == .ok)
         #expect(reopened.defaultTranscript?.load.transcript?.items.map(\.text) == ["Keep","discard-echo"])
+        try verifyTimedBody(reopened,count:2)
         #expect(try Data(contentsOf:sidecar) == body)
     }
 
@@ -584,6 +608,7 @@ struct MeetingExportTests {
             try evidence(artifact,name:"words-\(status)")
             let file = try ZirmetoReader.read(contentsOf:artifact.url)
             #expect(file.defaultTranscript?.load.transcript?.items.count == (status == "done" ? 1 : 0))
+            try verifyTimedBody(file,count:status == "done" ? 1 : 0)
             #expect(file.manifest?.transcripts.count == 1 && file.manifest?.raw["readableTranscripts"] == nil)
             #expect(file.manifest?.raw["provenance"]?["speechToText"] == nil)
             // D65: the speakers listed are those of the exported words, so none while the words

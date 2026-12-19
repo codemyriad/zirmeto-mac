@@ -45,7 +45,9 @@ public enum PortableMeetingTags {
         var entries = try originals.map { own == nil ? $0 : try $0.setting("default",to:.bool(false)) }
         let ids = Set((originals + readable).compactMap { $0["id"]?.string })
         if own != nil || entries.isEmpty {
-            let (body,language,wordCount) = own ?? (Data(#"{"items":[],"language":"und"}"#.utf8),"und",0)
+            let (body,language,wordCount) = own ?? (
+                Data(#"{"format":"cassini.words.v1","language":"und","wordCount":0,"items":[]}"#.utf8),"und",0
+            )
             let parsed = try ManifestParser.words(JSONParser.parse(body))
             guard parsed.items.count == wordCount else { throw PayloadError.json("word count mismatch") }
             // Never a carried id or payload prefix.

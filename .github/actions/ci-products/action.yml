@@ -24,7 +24,7 @@ runs:
   steps:
     - uses: ./.github/actions/ci-workspace
     # These probes only select job-local tools. Rosetta installation takes the host lock
-    # inside ci-product-arch.sh. Both restore attempts below may rebuild SwiftPM.
+    # inside ci-product-arch.sh. Both restore attempts use the same admission policy.
     - shell: bash
       run: bash scripts/ci-select-xcode.sh
     # ZIRMETO_CI_ARCH names the products a job runs when they are not the machine's own
@@ -67,20 +67,14 @@ runs:
         name: ci-release
         path: build/ci-products
     - id: verify
-      shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" /bin/bash --noprofile --norc -eo pipefail {0}
+      shell: python3 "${{ github.workspace }}/scripts/ci-product-shell.py" verify {0}
       env:
-        RESTORE_SWIFTPM: ${{ inputs.swiftpm }}
-        RESTORE_ASSETS: ${{ inputs.assets }}
-        RESTORE_PARAKEET: ${{ inputs.parakeet }}
-        RESTORE_RUNTIME: ${{ inputs.runtime }}
-        RESTORE_DEBUG: ${{ inputs.debug }}
-        RESTORE_RELEASE: ${{ inputs.release }}
+        RESTORE_INPUTS: ${{ toJSON(inputs) }}
       run: |
+        operation="$1"; shift
         retry=" "
-        for kind in swiftpm assets parakeet runtime debug release; do
-          flag="RESTORE_$(echo "$kind" | tr '[:lower:]' '[:upper:]')"
-          [ "${!flag}" = true ] || continue
-          status=0; python3 scripts/ci-products.py restore "$kind" build/ci-products || status=$?
+        for kind in "$@"; do
+          status=0; python3 scripts/ci-products.py "$operation" "$kind" build/ci-products || status=$?
           if [ "$status" -eq 75 ]; then
             echo "::warning::CI product $kind arrived incomplete; downloading it once more"
             rm -f "build/ci-products/$kind.json" "build/ci-products/$kind.tar.gz"; retry="$retry$kind "
@@ -118,8 +112,10 @@ runs:
         name: ci-release
         path: build/ci-products
     - if: steps.verify.outputs.retry != ' '
-      shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" /bin/bash --noprofile --norc -eo pipefail {0}
+      shell: python3 "${{ github.workspace }}/scripts/ci-product-shell.py" retry {0}
       env:
+        RESTORE_INPUTS: ${{ toJSON(inputs) }}
         RETRY: ${{ steps.verify.outputs.retry }}
       run: |
-        for kind in $RETRY; do python3 scripts/ci-products.py restore "$kind" build/ci-products; done
+        operation="$1"; shift
+        for kind in "$@"; do python3 scripts/ci-products.py "$operation" "$kind" build/ci-products; done

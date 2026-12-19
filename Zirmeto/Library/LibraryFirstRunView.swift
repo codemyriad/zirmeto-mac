@@ -14,10 +14,8 @@ struct LibraryFirstRunView: View {
             let compact = geometry.size.height < FirstRunHeroMetrics.compactHeight
             ScrollView {
                 VStack(alignment: .leading, spacing: compact ? FirstRunHeroMetrics.compactGap : FirstRunHeroMetrics.gap) {
-                    HStack(spacing: 32) {
-                        ZirmetoBrandMark(height: FirstRunHeroMetrics.mark)
-                        FirstRunWave().frame(maxWidth: 501).frame(height: FirstRunHeroMetrics.mark)
-                    }.padding(.bottom, 4)
+                    FirstRunWave().frame(maxWidth: 501).frame(height: FirstRunHeroMetrics.mark)
+                        .padding(.bottom, 4)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(UXText.text("firstRun.hero.title"))
                             .foregroundStyle(ZirmetoTheme.ink).accessibilityIdentifier("first-run-hero-title")
@@ -44,12 +42,12 @@ struct LibraryFirstRunView: View {
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .center)
             }.safeAreaInset(edge: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ParakeetRecommendationView(afterFirst: true, horizontalPadding: FirstRunHeroMetrics.horizontalPadding, background: ZirmetoTheme.surface)
-                    ParakeetDefaultNotice(horizontalPadding: FirstRunHeroMetrics.horizontalPadding, background: ZirmetoTheme.surface)
+                    ParakeetRecommendationView(afterFirst: true, horizontalPadding: FirstRunHeroMetrics.horizontalPadding, background: ZirmetoTheme.meetingPageBackground)
+                    ParakeetDefaultNotice(horizontalPadding: FirstRunHeroMetrics.horizontalPadding, background: ZirmetoTheme.meetingPageBackground)
                 }
             }.accessibilityElement(children: .contain).accessibilityLabel(UXText.text("library.title"))
                 .accessibilityAddTraits(.isHeader).accessibilityIdentifier("first-run-library")
-        }.background(ZirmetoTheme.surface)
+        }.background(ZirmetoTheme.meetingPageBackground)
             .overlay { LibraryDropListOverlay(state: dropState) }
     }
 }

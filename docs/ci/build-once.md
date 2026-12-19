@@ -77,7 +77,8 @@ reported on the PR against the exact commit.
 
 The 32 GB Mac hosts the iOS simulators and the dedicated Mac GUI runner.
 To keep everyday build work out of their queue, the Mac repository can use
-the 16 GB machine for the shared build, ZirmetoKit tests and UX worker checks.
+the 16 GB machine for the shared build, Release build, ZirmetoKit tests and UX
+worker checks.
 
 This applies only to pull requests with their head in `codemyriad/zirmeto-mac`
 and pushes to its `main` branch. It requires both `CM_MAC_RUNNER=cm-mac-m4`
@@ -90,5 +91,5 @@ Remove `CM_MAC_BUILD_RUNNER` to restore the usual pool for new runs.
 GitHub can leave a job queued when no runner matches. After a rollback,
 start a fresh run for any affected commit that is still needed. Review the
 assigned runner and job log to distinguish queue time from host lock waits.
-Forks retain hosted runners. Release, GUI, scheduled and manual job routing
+Forks retain hosted runners. GUI, scheduled and manual job routing
 stays unchanged.

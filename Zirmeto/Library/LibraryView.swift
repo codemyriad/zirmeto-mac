@@ -263,7 +263,7 @@ struct LibraryView: View {
                 if window.accessibilityIdentifier() != "zirmeto-library-window" {
                     window.setAccessibilityIdentifier("zirmeto-library-window")
                 }
-                let targetBg = showsFirstRun ? NSColor(ZirmetoTheme.surface) : .windowBackgroundColor
+                let targetBg = showsFirstRun ? ZirmetoTheme.nsMeetingPageBackground : .windowBackgroundColor
                 if window.backgroundColor != targetBg {
                     window.backgroundColor = targetBg
                 }

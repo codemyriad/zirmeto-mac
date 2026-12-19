@@ -3,17 +3,30 @@ import Foundation
 
 @main struct CheckHost {
     static func main() {
-        let hosted=["GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted"]
-        let gui=["GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"self-hosted","ZIRMETO_CI_GUI":"1"]
-        precondition(SpectrogramFixtureHost.admits(hosted,uid:501,consoleUID:501,aqua:false))
-        precondition(SpectrogramFixtureHost.admits(gui,uid:503,consoleUID:503,aqua:true))
-        for (environment,uid,console,aqua) in [
-            (gui,UInt32(501),UInt32(503),true),(gui,503,501,true),(gui,503,503,false),
-            (gui.filter { $0.key != "ZIRMETO_CI_GUI" },503,503,true),
-            (gui.filter { $0.key != "GITHUB_ACTIONS" },503,503,true),
-            (hosted.filter { $0.key != "GITHUB_ACTIONS" },501,501,true)] {
-            precondition(!SpectrogramFixtureHost.admits(environment,uid:uid,consoleUID:console,aqua:aqua))
+        let hosted = ["GITHUB_ACTIONS":"true", "RUNNER_ENVIRONMENT":"github-hosted"]
+        precondition(SpectrogramFixtureHost.admits(hosted, uid:501, consoleUID:501, aqua:false))
+        let outsideActions = hosted.filter { $0.key != "GITHUB_ACTIONS" }
+        precondition(!SpectrogramFixtureHost.admits(outsideActions, uid:501, consoleUID:501, aqua:true))
+
+        let dedicated = ["GITHUB_ACTIONS":"true", "RUNNER_ENVIRONMENT":"self-hosted"]
+        precondition(!SpectrogramFixtureHost.admits(dedicated, uid:503, consoleUID:503, aqua:true))
+        let invalidSessions: [(UInt32, UInt32, Bool)] = [
+            (501,503,true), (501,501,true), (503,501,true), (503,503,false)
+        ]
+        for marker in ["ZIRMETO_CI_GUI", "CASSINI_CI_GUI"] {
+            var gui = dedicated
+            gui[marker] = "1"
+            precondition(SpectrogramFixtureHost.admits(gui, uid:503, consoleUID:503, aqua:true))
+            for (uid, console, aqua) in invalidSessions {
+                precondition(!SpectrogramFixtureHost.admits(gui, uid:uid, consoleUID:console, aqua:aqua))
+            }
+            for key in ["GITHUB_ACTIONS", "RUNNER_ENVIRONMENT"] {
+                let missing = gui.filter { $0.key != key }
+                precondition(!SpectrogramFixtureHost.admits(missing, uid:503, consoleUID:503, aqua:true))
+            }
+            gui[marker] = "true"
+            precondition(!SpectrogramFixtureHost.admits(gui, uid:503, consoleUID:503, aqua:true))
         }
-        print("PASS hosted and dedicated Aqua admission; six unsafe contexts rejected")
+        print("PASS hosted and dedicated Aqua admission with both runner markers")
     }
 }

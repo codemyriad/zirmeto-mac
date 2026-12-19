@@ -9,19 +9,31 @@ restore compiled Swift objects from a different source fingerprint.
 ## Changes and audit results
 
 - Self-hosted jobs, including GUI and Intel rows, use `scripts/ci-heavy.py`
-  by default. Both product restore attempts take the lock because SwiftPM can
+  by default. Both restore attempts take one lock per batch if the original
+  request includes SwiftPM, Debug, Release or the Parakeet model. SwiftPM can
   rebuild on a different checkout path. Selecting a job-local Xcode and probing
   an architecture do not need a compiler slot. Installing Rosetta still does.
   The producer groups SwiftPM compilation, path verification and packaging
   into one step. The ARM app build reacquires the lock after cache restores.
-  The worker and macOS 27 acceptance jobs each restore products and then run
-  their selected checks or build in a second step. On provisioned runners all
-  three jobs allow two one-hour waits for serial iPhone and iPad test phases.
+  The Release app job, worker and macOS 27 acceptance jobs each restore
+  products and then run their build/packaging or selected checks in a second
+  step. On provisioned runners all four jobs allow two one-hour waits for
+  serial iPhone and iPad test phases.
   The dedicated GUI runner serializes display setup, tests of the prebuilt app
   and screenshot export.
+- Release builds and macOS 27 acceptance restore only `assets` and `runtime`.
+  Their verified extraction writes to the job's own `build/Whistle`, `build/Opus`,
+  `build/Parakeet` and `build/Cohere`. It cannot compile. For each attempt,
+  `scripts/ci-product-shell.py` keeps these downloads outside the compiler lock
+  if each archive is at most 64 MiB and its metadata at most 64 KiB. Larger or
+  missing downloads use the locked verifier. The small path also rejects links,
+  paths outside the product, more than 64 members or over 128 MiB of expanded
+  files per archive before writing anything from it. Both paths verify source,
+  Xcode, pins, digest and archive safety. Only incomplete transfers get one
+  new download. The subsequent builds still acquire the shared lock.
 - The wrapper uses the **same blocking flock** as iOS `scripts/test-events.py`.
   It prints the current holder and time spent waiting. The default acquisition
-  deadline is 45 minutes. The three jobs above set `ZIRMETO_CI_LOCK_SECONDS`
+  deadline is 45 minutes. The four jobs above set `ZIRMETO_CI_LOCK_SECONDS`
   to 3600. The fleet shares `/Users/m1` across accounts, including the GUI
   account. Other hosts use the current home directory.
   `ZIRMETO_HEAVY_LOCK` or `ZIRMETO_HEAVY_LOCK_ROOT` can override this. The GUI
