@@ -20,8 +20,8 @@ jobs:
               && fromJSON('["self-hosted","macOS","ARM64","cm-mac-m4","macos-26"]')
               || vars.CM_MAC_RUNNER)
           || 'macos-15' }}
-    # Two host-lock acquisitions: one for product restore and one for the release
-    # build + packaging. Allows two one-hour waits when running on a shared host.
+    # Allow one hour each for a locked restore and the release build.
+    # Verified small assets and runtime archives can skip the restore lock.
     timeout-minutes: 141
     env:
       ZIRMETO_CI_LOCK_SECONDS: '3600'
@@ -37,6 +37,7 @@ jobs:
       # Keep artifact uploads outside the host lock, and group all release build,
       # verification and packaging work into a single locked step (D-1655).
       - name: Build and package universal Release app once
+        id: build_release
         env:
           ZIRMETO_CI_ASSETS: ${{ github.workspace }}/build
         run: |
@@ -53,8 +54,11 @@ jobs:
           python3 scripts/check-signing-identifiers.py build/Build/Products/Release/Zirmeto.app
           python3 scripts/check-parakeet-bundle.py build/Build/Products/Release/Zirmeto.app
           python3 scripts/ci-products.py pack release build/ci-upload/release
+          echo "release_ready=true" >> "$GITHUB_OUTPUT"
           python3 scripts/package-release.py build/Build/Products/Release/Zirmeto.app build/Zirmeto.zip
       - uses: actions/upload-artifact@v7
+        # Keep the verified CI product for inspection even if the review ZIP failed.
+        if: ${{ !cancelled() && steps.build_release.outputs.release_ready == 'true' }}
         with:
           name: ci-release
           path: build/ci-upload/release

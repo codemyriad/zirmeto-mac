@@ -15,10 +15,14 @@ restore compiled Swift objects from a different source fingerprint.
   an architecture do not need a compiler slot. Installing Rosetta still does.
   The producer groups SwiftPM compilation, path verification and packaging
   into one step. The ARM app build reacquires the lock after cache restores.
-  The Release app job, worker and macOS 27 acceptance jobs each restore
-  products and then run their build/packaging or selected checks in a second
-  step. On provisioned runners all four jobs allow two one-hour waits for
-  serial iPhone and iPad test phases.
+  The worker and macOS 27 acceptance jobs each restore products and then run
+  their selected checks or build in a second step. The universal Release job
+  also restores products first, then holds one lock for tool setup, Sparkle
+  verification, generation, compilation, bundle checks, packing and ZIP creation.
+  If ZIP creation fails, CI still uploads the verified product and fails the job.
+  Cancellation or an earlier failure prevents both product and ZIP uploads.
+  On provisioned runners these four jobs allow two one-hour waits for serial
+  iPhone and iPad test phases.
   The dedicated GUI runner serializes display setup, tests of the prebuilt app
   and screenshot export.
 - Release builds and macOS 27 acceptance restore only `assets` and `runtime`.
