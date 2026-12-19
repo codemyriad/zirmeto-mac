@@ -170,6 +170,69 @@ final class HeadStartPrecomputeEquivalenceTests: XCTestCase {
         )
     }
 
+    func testStopRecomputesOnlyTheFailedLiveCohereSpanAndMatchesColdOutput() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = "cohere-transcribe-2-nano-q4km-v1@test"
+        let recognize = Self.pureRecognize(engineTag: "cohere", language: "und")
+        let silence = Self.pcm16Chunk(sampleRate: 16000, channels: 1, seconds: 1, frequencyHz: nil)
+        var audio = silence
+        for hz in [440.0, 660.0, 880.0] {
+            audio += Self.pcm16Chunk(sampleRate: 16000, channels: 1, seconds: 1, frequencyHz: hz)
+            audio += silence
+        }
+        func record(_ lane: String) throws -> RecordingSession {
+            let parent = root.appendingPathComponent(lane)
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            let session = try RecordingSession(parent: parent, title: "Live gap", source: "macos")
+            try session.addTrack(id: "mic", label: "Mic", kind: "microphone", sampleRate: 16000, channels: 1)
+            _ = try Self.appendChunked(
+                to: session, id: "mic", pcm: audio, sampleRate: 16000, channels: 1, startOffsetMs: 0
+            )
+            return session
+        }
+        func finish(_ session: RecordingSession, prefixes: [String: PrecomputedTrackPrefix]) throws -> [String] {
+            try session.finish()
+            try MeetingMetadataWriter(directory: session.directory, id: session.manifest.id).createIfNeeded()
+            var calls: [String] = []
+            try MeetingTranscriber.run(
+                directory: session.directory, detector: DeterministicSpeechDetector(),
+                model: model, modelIdentity: model, initialETA: 0.3, initialLanguage: "und",
+                precomputedPrefixes: prefixes, cohereProfile: .vadFinalV1
+            ) { samples in
+                calls.append(try XCTUnwrap(SegmentRecognitionCache.pcmF32Sha256(samples)))
+                return recognize(samples)
+            }
+            return calls
+        }
+
+        let cold = try record("cold")
+        let expected = try finish(cold, prefixes: [:])
+        XCTAssertEqual(expected.count, 3)
+        let gap = try XCTUnwrap(expected.dropFirst().first)
+        let warm = try record("warm")
+        var failures = 0
+        let follower = try SessionFollower(
+            directory: warm.directory, modelIdentity: model, makeDetector: { DeterministicSpeechDetector() },
+            recognize: { samples in
+                if SegmentRecognitionCache.pcmF32Sha256(samples) == gap {
+                    failures += 1
+                    throw TranscriptionFailure.runtime("bad middle span")
+                }
+                return recognize(samples)
+            }
+        )
+        for _ in 0..<32 { if try !follower.step() { break } }
+        XCTAssertFalse(try follower.step())
+        XCTAssertEqual(failures, 2)
+        XCTAssertEqual(follower.stats.segmentsRecognized, 2)
+        follower.cancel()
+        let prefixes = follower.takeVerifiedPrefixes()
+        XCTAssertEqual(prefixes.values.flatMap(\.segments).count, 3)
+        XCTAssertEqual(try finish(warm, prefixes: prefixes), [gap])
+        try assertEquivalentMeetingOutputs(batchDir: cold.directory, precomputeDir: warm.directory, label: "Cohere gap")
+    }
+
     func testPairedSingleTrack48kStereoEquivalenceForBothWhistleAndParakeet() throws {
         for engine in Self.engines {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("zirmeto-pair-1t-\(engine.name)-\(UUID().uuidString)", isDirectory: true)

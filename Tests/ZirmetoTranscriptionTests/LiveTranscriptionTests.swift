@@ -213,6 +213,149 @@ struct LiveTranscriptionTests {
         }
     }
 
+    private static func speechSession(in root: URL, mic: [Double], system: [Double] = []) throws -> RecordingSession {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let session = try RecordingSession(parent: root, title: "Live gaps", source: "macos")
+        for (id, kind, tones) in [("mic", "microphone", mic), ("sys", "system", system)] where !tones.isEmpty {
+            try session.addTrack(id: id, label: id, kind: kind, sampleRate: 16000, channels: 1)
+            var audio = pcm16Chunk(sampleRate: 16000, seconds: 0.4, frequencyHz: nil)
+            for tone in tones {
+                audio += pcm16Chunk(sampleRate: 16000, seconds: 1, frequencyHz: tone)
+                audio += pcm16Chunk(sampleRate: 16000, seconds: 1, frequencyHz: nil)
+            }
+            // Write successive one-second PCM16 chunks within the capture sink's per-append limit.
+            let bytesPerSecond = 16_000 * MemoryLayout<Int16>.stride
+            for start in stride(from: 0, to: audio.count, by: bytesPerSecond) {
+                let end = min(start + bytesPerSecond, audio.count)
+                try session.appendNative(
+                    id: id, pcm: audio.subdata(in: start..<end),
+                    offsetMs: Double(start) * 1000 / Double(bytesPerSecond)
+                )
+            }
+        }
+        return session
+    }
+
+    private static func drainBounded(_ follower: SessionFollower) throws {
+        for _ in 0..<32 {
+            if try !follower.step() { return }
+        }
+        Issue.record("Live follower did not reach the committed frontier in 32 steps")
+    }
+
+    @Test func transientRecognitionErrorYieldsToPressureThenEmitsOnce() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440])
+        let collector = SegmentCollector()
+        var calls = 0
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                calls += 1
+                if calls == 1 { throw TranscriptionFailure.runtime("transient") }
+                return Self.pureRecognize(tag: "live")(samples)
+            },
+            onSegment: { collector.append($0) }
+        )
+        #expect(try follower.step())
+        #expect(calls == 1)
+        #expect(collector.snapshot.isEmpty)
+        follower.setSheddingLevel(.paused)
+        #expect(try follower.step() == false)
+        #expect(calls == 1)
+        follower.resume()
+        try Self.drainBounded(follower)
+        #expect(calls == 2)
+        #expect(collector.snapshot.count == 1)
+        #expect(follower.stats.segmentsRecognized == 1)
+    }
+
+    @Test func permanentLiveGapLeavesAMissAndBothTracksProgress() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440, 660], system: [880])
+        let collector = SegmentCollector()
+        var first: [Float] = []
+        var attempts = 0
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                if first.isEmpty { first = samples }
+                if first == samples {
+                    attempts += 1
+                    throw TranscriptionFailure.runtime("one bad span")
+                }
+                return Self.pureRecognize(tag: "live")(samples)
+            },
+            onSegment: { collector.append($0) }
+        )
+        try Self.drainBounded(follower)
+        #expect(attempts == 2)
+        #expect(collector.snapshot.map(\.trackId).sorted() == ["mic", "sys"])
+        #expect(Set(collector.snapshot.map(\.key)).count == 2)
+        let cache = SegmentRecognitionCache.Store.load(directory: session.directory, modelIdentity: WhistleAssets.modelIdentity)
+        #expect(cache.lookup(samples: first) == nil)
+        follower.cancel()
+        #expect(try follower.step() == false)
+        let prefixes = follower.takeVerifiedPrefixes()
+        #expect(prefixes.count == 2)
+        #expect(prefixes.values.flatMap(\.segments).count == 3)
+    }
+
+    @Test func failingLiveRecognizerStopsAfterThreeDistinctSpansAndHandsOff() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440, 550, 660, 770, 880])
+        var attempts: [String: Int] = [:]
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                let key = SegmentRecognitionCache.pcmF32Sha256(samples) ?? "invalid"
+                attempts[key, default: 0] += 1
+                throw TranscriptionFailure.runtime("engine unavailable")
+            }
+        )
+        try Self.drainBounded(follower)
+        let blocks = follower.stats.blocksDecoded
+        follower.resume()
+        for _ in 0..<4 { #expect(try follower.step() == false) }
+        #expect(attempts.values.sorted() == [2, 2, 2])
+        #expect(follower.stats.blocksDecoded == blocks)
+        #expect(follower.stats.segmentsRecognized == 0)
+        #expect(!FileManager.default.fileExists(atPath: session.directory.appendingPathComponent(SegmentRecognitionCache.filename).path))
+        follower.cancel()
+        #expect(follower.takeVerifiedPrefixes().values.flatMap(\.segments).count >= 3)
+    }
+
+    @Test func stopDuringRecognitionSuppressesDeliveryAndRetainsClosedSpeech() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440, 660])
+        let collector = SegmentCollector()
+        weak var control: SessionFollower?
+        var calls = 0
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                calls += 1
+                control?.cancel()
+                return Self.pureRecognize(tag: "late")(samples)
+            },
+            onSegment: { collector.append($0) }
+        )
+        control = follower
+        #expect(try follower.step())
+        #expect(try follower.step() == false)
+        #expect(calls == 1)
+        #expect(collector.snapshot.isEmpty)
+        #expect(follower.takeVerifiedPrefixes().values.flatMap(\.segments).count == 1)
+    }
+
     @Test func followerPauseStopsWorkUntilResumeAndStopReusesSegmentsWithFallbackOnModelChange() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ZirmetoLiveTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

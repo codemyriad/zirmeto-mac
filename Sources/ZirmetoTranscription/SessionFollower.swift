@@ -40,6 +40,7 @@ public final class SessionFollower {
         var segments: [SpeechSegment] = []
         var pendingSegments: [SpeechSegment] = []
         var pendingSegmentHead: Int = 0
+        var retryingHead = false
         var transferred = false
         var trackSpeaker: LiveSpeakerInfo
         var isMixedTrack: Bool
@@ -66,6 +67,7 @@ public final class SessionFollower {
         }
 
         func consumePendingSegment() {
+            retryingHead = false
             pendingSegmentHead += 1
             if pendingSegmentHead >= pendingSegments.count {
                 pendingSegments.removeAll(keepingCapacity: true)
@@ -142,6 +144,9 @@ public final class SessionFollower {
     private var trackColourSlots: [String: Int] = [:]
     private var nextTrackColourSlot: Int = 0
     private var cache: SegmentRecognitionCache.Store
+    // Owned by the serial follower. A cache hit gives no evidence that the recognizer recovered.
+    private var consecutiveFailedSegments = 0
+    private var recognitionSuspended: Bool { consecutiveFailedSegments >= 3 }
     public private(set) var stats = Stats()
 
     public init(
@@ -232,10 +237,10 @@ public final class SessionFollower {
         condition.unlock()
     }
 
-    /// Runs the follower loop until `cancel()` is called. Wakes immediately on cancellation or resume.
+    /// Stop optional work on cancellation or sustained recognition failure. Capture and batch run independently.
     public func runLoop(pollIntervalMs: Int = 100) {
         let interval = max(10, pollIntervalMs)
-        while !isCancelled {
+        while !isCancelled && !recognitionSuspended {
             condition.lock()
             while paused && !cancelled {
                 condition.wait()
@@ -264,20 +269,19 @@ public final class SessionFollower {
     }
 
     /// Performs one fair-scheduled block step across active tracks.
-    /// Returns `true` if a block was processed, `false` if paused or all tracks are at their safe halo frontier.
+    /// Returns true for a block or recognition attempt. A suspended follower leaves remaining audio for Stop.
     @discardableResult
     public func step() throws -> Bool {
-        if isCancelled || isPaused { return false }
+        if isCancelled || isPaused || recognitionSuspended { return false }
         refreshManifest()
+        if isCancelled || isPaused { return false }
+        if try drainPendingSegments() { return true }
         if let diarizationCoordinator {
             for speaker in diarizationCoordinator.refreshSavedVoices() {
                 onSpeakerUpdate?(speaker)
             }
         }
         if isCancelled || isPaused { return false }
-        if try drainPendingSegments() {
-            return true
-        }
 
         // Find all tracks with committed physical frames beyond the FIR right-halo margin.
         var ready: [(state: TrackState, readableFrames: Int)] = []
@@ -351,7 +355,7 @@ public final class SessionFollower {
     @discardableResult
     private func drainPendingSegments() throws -> Bool {
         var drainedAny = false
-        while !isCancelled && !isPaused {
+        while !isCancelled && !isPaused && !recognitionSuspended {
             var nextTrack: TrackState?
             var nextTimeMs = Double.infinity
             for state in tracks.values where state.hasPendingSegments {
@@ -368,15 +372,57 @@ public final class SessionFollower {
             }
             guard let state = nextTrack else { break }
             let segment = state.pendingSegments[state.pendingSegmentHead]
-            try recognizeAndEmit(segment: segment, on: state)
+            if try recognizeAndEmit(segment: segment, on: state) == .retryLater {
+                // Yield between calls so a pressure change or Stop can preempt the one retry.
+                return true
+            }
             state.consumePendingSegment()
             drainedAny = true
         }
         return drainedAny
     }
 
-    private func recognizeAndEmit(segment: SpeechSegment, on state: TrackState) throws {
+    private enum PendingDisposition { case advance, retryLater }
+
+    private func recognizeAndEmit(segment: SpeechSegment, on state: TrackState) throws -> PendingDisposition {
+        // A short read is not a recognition failure. Leave the cursor and retry budget untouched.
         let samples = try state.readSegmentSamples(segment)
+        guard !isCancelled && !isPaused else { return .retryLater }
+        let key: String
+        let entry: SegmentRecognitionCache.Entry
+        if let cached = cache.lookup(samples: samples) {
+            stats.cacheHits += 1
+            (key, entry) = cached
+        } else {
+            let transcript: WhistleTranscript
+            do {
+                transcript = try recognize(samples)
+            } catch {
+                if isCancelled || isPaused { return .retryLater }
+                if error is CancellationError { return .advance }
+                if !state.retryingHead {
+                    state.retryingHead = true
+                    return .retryLater
+                }
+                // Only advance the live queue. state.segments and its exact PCM still go to Stop.
+                consecutiveFailedSegments += 1
+                if recognitionSuspended { diarizationCoordinator?.markShed() }
+                return .advance
+            }
+            guard !isCancelled else { return .advance }
+            consecutiveFailedSegments = 0
+            stats.segmentsRecognized += 1
+            guard let derived = SegmentRecognitionCache.deriveKey(modelIdentity: modelIdentity, samples: samples),
+                  let decoded = SegmentRecognitionCache.entry(from: transcript, sampleCount: samples.count)
+            else { return .advance }
+            key = derived
+            entry = decoded
+            cache.insert(key: key, entry: entry)
+            // Atomic write without `.transcription.lock`; failure is non-fatal for capture.
+            try? cache.saveAtomically(to: directory)
+        }
+        // A successful in-flight call can warm the cache, but wait for resume before live delivery.
+        guard !isCancelled && !isPaused else { return .retryLater }
         let startMs = Int64(((state.startOffsetMs ?? 0.0) + Double(segment.startSample) * 1000.0 / 16000.0).rounded())
         let endMs = max(startMs, Int64(((state.startOffsetMs ?? 0.0) + Double(segment.endSample) * 1000.0 / 16000.0).rounded()))
         if !state.isMixedTrack, state.isVoiceMatchEligible, let diarizationCoordinator {
@@ -397,66 +443,31 @@ public final class SessionFollower {
                 endSample: segment.endSample
             )
             : (state.isVoiceMatchEligible ? diarizationCoordinator?.singleSpeaker(for: state.id) : nil)
-        let resolvedSpeaker = diarizedSpeaker ?? state.trackSpeaker
-        if let cached = cache.lookup(samples: samples) {
-            stats.cacheHits += 1
-            let emitted = emitLiveSegment(
-                key: cached.key,
-                trackId: state.id,
-                startMs: startMs,
-                endMs: endMs,
-                text: cached.entry.text,
-                speaker: resolvedSpeaker
-            )
-            if emitted, state.isMixedTrack, diarizationCoordinator != nil {
-                let segId = "\(state.id):\(cached.key)"
-                if let diarizedSpeaker {
-                    state.diarizedSegmentIdsBySpeaker[diarizedSpeaker.id, default: []].append(segId)
-                } else {
-                    state.awaitingDiarization.append(.init(
-                        segmentId: segId,
-                        startSample: segment.startSample,
-                        endSample: segment.endSample
-                    ))
-                }
-            }
-            return
-        }
-        let transcript = try recognize(samples)
-        stats.segmentsRecognized += 1
-        if let key = SegmentRecognitionCache.deriveKey(modelIdentity: modelIdentity, samples: samples),
-           let entry = SegmentRecognitionCache.entry(from: transcript, sampleCount: samples.count) {
-            cache.insert(key: key, entry: entry)
-            // Atomic write without `.transcription.lock`; failure is non-fatal for capture.
-            try? cache.saveAtomically(to: directory)
-            let emitted = emitLiveSegment(
-                key: key,
-                trackId: state.id,
-                startMs: startMs,
-                endMs: endMs,
-                text: entry.text,
-                speaker: resolvedSpeaker
-            )
-            if emitted, state.isMixedTrack, diarizationCoordinator != nil {
-                let segId = "\(state.id):\(key)"
-                if let diarizedSpeaker {
-                    state.diarizedSegmentIdsBySpeaker[diarizedSpeaker.id, default: []].append(segId)
-                } else {
-                    state.awaitingDiarization.append(.init(
-                        segmentId: segId,
-                        startSample: segment.startSample,
-                        endSample: segment.endSample
-                    ))
-                }
+        guard !isCancelled else { return .advance }
+        let emitted = emitLiveSegment(
+            key: key, trackId: state.id, startMs: startMs, endMs: endMs,
+            text: entry.text, speaker: diarizedSpeaker ?? state.trackSpeaker
+        )
+        if emitted, state.isMixedTrack, diarizationCoordinator != nil {
+            let segId = "\(state.id):\(key)"
+            if let diarizedSpeaker {
+                state.diarizedSegmentIdsBySpeaker[diarizedSpeaker.id, default: []].append(segId)
+            } else {
+                state.awaitingDiarization.append(.init(
+                    segmentId: segId,
+                    startSample: segment.startSample,
+                    endSample: segment.endSample
+                ))
             }
         }
+        return .advance
     }
 
     /// Flushes any trailing un-diarized audio on mixed tracks (when not shed) and collects
     /// live diarization snapshots so Stop-time finalization can validate them via
     /// `LiveDiarizationBatchEquivalenceGate`.
     public func takeLiveDiarizationSnapshots() -> [String: LiveDiarizationSnapshot] {
-        guard let diarizationCoordinator else { return [:] }
+        guard !recognitionSuspended, let diarizationCoordinator else { return [:] }
         let level = currentSheddingLevel
         var result: [String: LiveDiarizationSnapshot] = [:]
         for state in tracks.values where state.isMixedTrack {
