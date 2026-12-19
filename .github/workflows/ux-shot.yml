@@ -37,15 +37,19 @@ jobs:
         debug: 'true'
     - name: Require a qualified GUI session
       id: hosted
+      shell: bash
       run: python3 scripts/gui_session.py
+    # The sole GUI runner serializes both captures. Use the selected Xcode
+    # directly for prebuilt tests so neither waits for the compiler allocator.
     - name: Capture actual windows with XCUITest
+      shell: bash
       env:
         TEST_RUNNER_ZIRMETO_HOSTED_SCREENSHOTS: '1'
         TEST_RUNNER_ZIRMETO_GUI_SCREENSHOTS: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
       run: |
         set -o pipefail
         mkdir -p build
-        xcodebuild test-without-building -xctestrun "$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)" -destination 'platform=macOS' -parallel-testing-enabled NO \
+        "$DEVELOPER_DIR/usr/bin/xcodebuild" test-without-building -xctestrun "$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)" -destination 'platform=macOS' -parallel-testing-enabled NO \
           -only-testing:ZirmetoWindowScreenshots/WindowScreenshots \
           -derivedDataPath "$RUNNER_TEMP/zirmeto-window-screenshots-derived-data" \
           -resultBundlePath build/WindowScreenshots.xcresult \
@@ -84,9 +88,11 @@ jobs:
     # Board-size phase (formerly ux-board-shot.yml).
     - name: Install capture tools
       if: ${{ !cancelled() && steps.hosted.outcome == 'success' }}
-      run: command -v displayplacer >/dev/null || brew install displayplacer
+      shell: bash
+      run: command -v displayplacer >/dev/null || python3 scripts/ci-heavy.py brew install displayplacer
     - name: Select and verify a larger display mode
       if: ${{ !cancelled() && steps.hosted.outcome == 'success' }}
+      shell: bash
       run: |
         set -o pipefail
         mkdir -p build
@@ -94,13 +100,14 @@ jobs:
         python3 scripts/hosted-display.py 2>&1 | tee build/display-mode.log
     - name: Capture 1120 by 720 windows and sheet
       if: ${{ !cancelled() && steps.hosted.outcome == 'success' }}
+      shell: bash
       env:
         TEST_RUNNER_ZIRMETO_HOSTED_SCREENSHOTS: '1'
         TEST_RUNNER_ZIRMETO_GUI_SCREENSHOTS: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
         TEST_RUNNER_ZIRMETO_SCREENSHOT_SIZE: 1120x720
       run: |
         set -o pipefail
-        xcodebuild test-without-building -xctestrun "$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)" -destination 'platform=macOS' -parallel-testing-enabled NO \
+        "$DEVELOPER_DIR/usr/bin/xcodebuild" test-without-building -xctestrun "$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)" -destination 'platform=macOS' -parallel-testing-enabled NO \
           -only-testing:ZirmetoWindowScreenshots/WindowScreenshots \
           -derivedDataPath "$RUNNER_TEMP/zirmeto-window-screenshots-derived-data" \
           -resultBundlePath build/BoardScreenshots.xcresult \

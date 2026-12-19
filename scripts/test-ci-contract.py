@@ -398,6 +398,24 @@ class RunnerHygiene(unittest.TestCase):
 
 class NativeSpectrogramScheduling(unittest.TestCase):
     """Boards and native measurements need independent, bounded jobs."""
+    def test_only_the_spectrogram_build_and_measurement_need_the_compiler_slot_after_restore(self):
+        body = (ROOT/'.github/workflows/ux-boards.yml').read_text()
+        job = body.split('\n  spectrogram:\n', 1)[1].split('\n  spectrogram_diagnostics:', 1)[0]
+        defaults, steps = job.split('    steps:\n', 1)
+        self.assertIn('/scripts/ci-heavy.py" ', defaults)
+        blocks = steps.split('\n    - ')
+        for probe in ('gui_session.py', 'command -v displayplacer', 'hosted-display.py'):
+            matches = [step for step in blocks if probe in step]
+            self.assertEqual(len(matches), 1, probe)
+            self.assertIn('shell: bash', matches[0], probe)
+        self.assertIn('command -v displayplacer >/dev/null || python3 scripts/ci-heavy.py brew install displayplacer', steps)
+        measurements = [step for step in blocks if 'swiftc ' in step]
+        self.assertEqual(len(measurements), 1)
+        self.assertNotIn('shell:', measurements[0])
+        for command in ('CheckBudget.swift', '\n        "$RUNNER_TEMP/spectrogram-budget"\n',
+                        'build-spectrogram-probe.py', 'test-spectrogram-app.py', '--phase budgets'):
+            self.assertIn(command, measurements[0])
+
     def test_native_measurements_have_their_own_bounded_gui_job(self):
         body = (ROOT/'.github/workflows/ux-boards.yml').read_text()
         jobs = dict(re.findall(r'^  (\w+):\n(.*?)(?=^  \S|^\S|\Z)',body.split('\njobs:\n',1)[1],re.M|re.S))
@@ -673,7 +691,7 @@ class FoldedJobs(unittest.TestCase):
         shot = (ROOT/'.github/workflows/ux-shot.yml').read_text()
         # Both phases must scope xcodebuild to WindowScreenshots so unrelated suites
         # in ZirmetoWindowScreenshots (such as Beta 19 acceptance tests) do not run here.
-        self.assertEqual(shot.count('xcodebuild test-without-building '), 2)
+        self.assertEqual(shot.count('test-without-building '), 2)
         self.assertEqual(shot.count('-only-testing:ZirmetoWindowScreenshots/WindowScreenshots'), 2)
         # Exporting PNGs, checking them, and cleaning DerivedData must not wait on
         # the shared host compiler lock (ci-heavy.py), and PNG exports are time-bounded
@@ -683,11 +701,22 @@ class FoldedJobs(unittest.TestCase):
             self.assertIn(marker, shot)
             rest = shot[shot.index(marker) + len(marker):]
             return rest.split('\n    - ', 1)[0]
+        for capture in ('Capture actual windows with XCUITest', 'Capture 1120 by 720 windows and sheet'):
+            block = step_block(capture)
+            self.assertIn('shell: bash', block)
+            self.assertIn('"$DEVELOPER_DIR/usr/bin/xcodebuild" test-without-building -xctestrun ', block)
+            self.assertIn('-parallel-testing-enabled NO', block)
+            self.assertNotIn('continue-on-error', block)
+        self.assertIn('command -v displayplacer >/dev/null || python3 scripts/ci-heavy.py brew install displayplacer',
+                      step_block('Install capture tools'))
         for export_step in ('Export window PNGs', 'Export board-size PNGs'):
             block = step_block(export_step)
             self.assertIn('shell: bash', block, export_step)
             self.assertIn('timeout-minutes: 2', block, export_step)
-        for fast_step in ('Require both whole-window PNGs',
+        for fast_step in ('Require a qualified GUI session',
+                          'Install capture tools',
+                          'Select and verify a larger display mode',
+                          'Require both whole-window PNGs',
                           'Require exact board-size PNGs',
                           'Clean screenshot DerivedData after artifact upload'):
             self.assertIn('shell: bash', step_block(fast_step), fast_step)

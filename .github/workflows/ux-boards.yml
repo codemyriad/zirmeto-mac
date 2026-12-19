@@ -368,22 +368,25 @@ jobs:
       with:
         release: 'true'
     - name: Require qualified GUI session
+      shell: bash
       run: python3 scripts/gui_session.py
-    - run: command -v displayplacer >/dev/null || brew install displayplacer
+    - name: Install display tools if missing
+      shell: bash
+      run: command -v displayplacer >/dev/null || python3 scripts/ci-heavy.py brew install displayplacer
     - uses: actions/setup-python@v7
       if: runner.environment == 'github-hosted'
       with:
         python-version: '3.12'
     - name: Prepare qualified display
+      shell: bash
       run: python3 scripts/hosted-display.py
-    - name: Pure hosted budget policy boundaries (D36.2)
-      run: |
-        swiftc Spikes/Spectrogram/Budget.swift Spikes/Spectrogram/CheckBudget.swift -o "$RUNNER_TEMP/spectrogram-budget"
-        "$RUNNER_TEMP/spectrogram-budget"
     - name: Production spectrogram A–E budgets and native views without devices
+      # Compile the D36.2 policy check and measure the native app under one host lock.
       # Includes 45 minutes for the host lock and one minute for cancellation.
       timeout-minutes: 58
       run: |
+        swiftc Spikes/Spectrogram/Budget.swift Spikes/Spectrogram/CheckBudget.swift -o "$RUNNER_TEMP/spectrogram-budget"
+        "$RUNNER_TEMP/spectrogram-budget"
         python3 scripts/test-spectrogram-harness.py
         swiftc Spikes/Spectrogram/Host.swift Spikes/Spectrogram/CheckHost.swift -o build/check-spectrogram-host
         build/check-spectrogram-host
