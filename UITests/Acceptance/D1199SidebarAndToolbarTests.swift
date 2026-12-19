@@ -388,12 +388,16 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                         pageStopBtn.click()
                     }
                 }
-                XCTAssertTrue(waitForElement(recordBtn, timeout: 10), "toolbar-record should return after stopping (\(size))")
+                XCTAssertTrue(
+                    waitFor({ recordBtn.exists && recordBtn.isHittable }, timeout: 10),
+                    "toolbar-record should return after stopping (\(size))"
+                )
             }
 
             func checkLivePill(scenario: String, iteration: Int) {
                 let pill = window.descendants(matching: .any)["toolbar-live-pill"].firstMatch
-                if !waitForElement(pill, timeout: 10) {
+                _ = waitFor({ pill.exists && pill.isHittable && pill.frame.width >= 40.0 }, timeout: 10)
+                if !pill.exists {
                     failures.append("toolbar-live-pill missing (\(scenario) iter \(iteration) \(size))")
                     return
                 }
@@ -463,6 +467,10 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 }
 
                 // Scenario 2: start with another meeting open.
+                XCTAssertTrue(
+                    waitFor({ cards.count >= 2 && cards.element(boundBy: 1).isHittable }, timeout: 10),
+                    "Expected at least 2 hittable meeting cards before Scenario 2 (iter \(iteration) \(size))"
+                )
                 cards.element(boundBy: 1).click()
                 recordBtn.click()
                 dismissRecordFirstSheetIfNeeded()
@@ -473,6 +481,10 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 recordBtn.click()
                 dismissRecordFirstSheetIfNeeded()
                 checkLivePill(scenario: "switch-before", iteration: iteration)
+                XCTAssertTrue(
+                    waitFor({ cards.count >= 2 && cards.element(boundBy: 0).isHittable && cards.element(boundBy: 1).isHittable }, timeout: 10),
+                    "Expected at least 2 hittable meeting cards before Scenario 3 switching (iter \(iteration) \(size))"
+                )
                 cards.element(boundBy: 0).click()
                 checkLivePill(scenario: "switch-to-0", iteration: iteration)
                 cards.element(boundBy: 1).click()
@@ -483,18 +495,54 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 recordBtn.click()
                 dismissRecordFirstSheetIfNeeded()
                 checkLivePill(scenario: "sidebar-before-close", iteration: iteration)
+                let outline = window.outlines.firstMatch
+                let pageStopBtn = window.buttons["recording-page-stop"].firstMatch
+                let openDetailX: CGFloat? = waitForElement(pageStopBtn, timeout: 5) ? pageStopBtn.frame.minX : nil
                 app.typeKey("s", modifierFlags: [.command, .control])
-                app.typeKey("s", modifierFlags: [.command, .control])
-                XCTAssertTrue(waitForElement(importBtn, timeout: 10), "toolbar-import must reappear after reopening sidebar")
-                // Existence can precede the end of the sidebar animation. AppKit's AX
-                // presentation frame is fractional in that interval, so wait for the
-                // requested idle anchor before measuring it. Keep the 1-point contract.
+                // Wait for the sidebar close transition to complete and settle before
+                // reopening. Sending a second ⌃⌘S mid-animation can leave the sidebar
+                // closed on macOS 27 while toolbar-import stays visible at its idle anchor.
+                var lastClosedDetailX: CGFloat?
+                var stableClosedPolls = 0
                 XCTAssertTrue(waitFor({
+                    guard !outline.exists else { return false }
+                    let pill = window.descendants(matching: .any)["toolbar-live-pill"].firstMatch
+                    guard pill.exists, pill.isHittable, importBtn.exists, importBtn.isHittable else { return false }
+                    if let openX = openDetailX, pageStopBtn.exists {
+                        let currentX = pageStopBtn.frame.minX
+                        guard currentX < openX - 40.0 else {
+                            lastClosedDetailX = currentX
+                            stableClosedPolls = 0
+                            return false
+                        }
+                        if let previousX = lastClosedDetailX, abs(currentX - previousX) <= 0.5 {
+                            stableClosedPolls += 1
+                        } else {
+                            stableClosedPolls = 0
+                        }
+                        lastClosedDetailX = currentX
+                        return stableClosedPolls >= 2
+                    }
+                    return true
+                }, timeout: 10), "Sidebar must close and settle while recording (iter \(iteration) \(size))")
+                app.typeKey("s", modifierFlags: [.command, .control])
+                // Wait for the sidebar outline/cards to reappear on-screen and for
+                // toolbar-import to settle at its idle anchor (Option E keeps toolbar-import
+                // visible even while closed, so checking importBtn alone is not sufficient).
+                XCTAssertTrue(waitFor({
+                    guard outline.exists, cards.count >= 2 else { return false }
+                    let secondCard = cards.element(boundBy: 1)
+                    guard secondCard.exists, secondCard.isHittable, secondCard.frame.minX >= window.frame.minX else {
+                        return false
+                    }
+                    if let openX = openDetailX, pageStopBtn.exists {
+                        guard abs(pageStopBtn.frame.minX - openX) <= 2.0 else { return false }
+                    }
                     guard importBtn.exists, importBtn.isHittable else { return false }
                     let frame = importBtn.frame
                     return abs(frame.minX - idleImportFrame.minX) <= 1.0
                         && abs(frame.minY - idleImportFrame.minY) <= 1.0
-                }, timeout: 10), "toolbar-import must settle at its idle anchor after reopening sidebar")
+                }, timeout: 10), "Sidebar and toolbar-import must reopen and settle at their idle anchors (iter \(iteration) \(size))")
                 checkLivePill(scenario: "sidebar-reopened", iteration: iteration)
                 stopRecording()
 
