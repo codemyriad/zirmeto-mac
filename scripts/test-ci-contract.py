@@ -97,11 +97,11 @@ class RunnerHygiene(unittest.TestCase):
                         self.assertRegex(job, r'(?m)^    timeout-minutes: \d+$', workflow.name)
 
     def test_locked_short_steps_allow_queue_and_cleanup_budgets(self):
-        # Original command budgets plus 2700s (45m) acquisition and 60s cleanup.
+        # Original command budgets plus 2700s (45m) or 3600s (60m) acquisition and 60s cleanup.
         for name, job_name, budgets in [
             ('ci.yml', 'kit', [49, 54, 51]),
             ('ci.yml', 'package_tests', [54, 58]),
-            ('ux-boards.yml', 'spectrogram', [58]),
+            ('ux-boards.yml', 'spectrogram', [73]),
         ]:
             body = (ROOT/'.github/workflows'/name).read_text()
             jobs = dict(re.findall(r'^  ([\w-]+):\n(.*?)(?=^  [\w-]+:|^\S|\Z)', body, re.M|re.S))
@@ -259,6 +259,52 @@ class RunnerHygiene(unittest.TestCase):
         self.assertEqual(steps.count('"$DEVELOPER_DIR/usr/bin/xcodebuild" test-without-building'), 2)
         for tool in ('displayplacer', 'xcodegen'):
             self.assertIn(f'command -v {tool} >/dev/null || python3 scripts/ci-heavy.py brew install {tool}', steps)
+
+    def test_nightly_schedule_and_remaining_gui_and_whistle_jobs_bound_host_waits(self):
+        # D-1656: Mac nightly starts well before screenshot-refresh (02:17 UTC) and
+        # iOS nightly gates (02:53 / 03:23 UTC), and GUI / Whistle jobs avoid
+        # unnecessary lock waits while allowing 60m per remaining wait.
+        ci_text = (ROOT / '.github/workflows/ci.yml').read_text()
+        cron_match = re.search(r'(?m)^  schedule:\n  - cron: (\S+ \S+ \S+ \S+ \S+)$', ci_text)
+        self.assertIsNotNone(cron_match)
+        minute, hour = [int(x) for x in cron_match.group(1).split()[:2]]
+        self.assertLess(hour * 60 + minute, 2 * 60, 'Mac nightly must start well before 02:17 UTC iOS/screenshot-refresh window')
+
+        shot = (ROOT / '.github/workflows/ux-shot.yml').read_text()
+        self.assertIn("ZIRMETO_CI_LOCK_SECONDS: '3600'", shot)
+        shot_limit = int(re.search(r'(?m)^    timeout-minutes: (\d+)$', shot)[1])
+        self.assertGreaterEqual(shot_limit, 91)
+        shot_steps = shot.split('    steps:\n', 1)[1]
+        shot_locked = [step for step in shot_steps.split('\n    - ') if '\n      run:' in step and '\n      shell:' not in step]
+        self.assertEqual(shot_locked, [])
+        self.assertIn('command -v displayplacer >/dev/null || python3 scripts/ci-heavy.py brew install displayplacer', shot_steps)
+
+        boards = (ROOT / '.github/workflows/ux-boards.yml').read_text()
+        spectro = boards.split('\n  spectrogram:\n', 1)[1]
+        spectro = re.split(r'(?m)^  [\w-]+:', spectro)[0]
+        self.assert_two_host_waits_budgeted(spectro, 21)
+        spectro_steps = spectro.split('    steps:\n', 1)[1]
+        spectro_locked = [step for step in spectro_steps.split('\n    - ') if '\n      run:' in step
+                          and '\n      shell:' not in step and "if: runner.environment == 'github-hosted'" not in step]
+        self.assertEqual(len(spectro_locked), 1)
+        self.assertIn('timeout-minutes: 73', spectro_locked[0])
+        self.assertIn('command -v displayplacer >/dev/null || python3 scripts/ci-heavy.py brew install displayplacer', spectro_steps)
+
+        whistle = (ROOT / '.github/workflows/ux-whistle.yml').read_text().split('  worker:', 1)[1].split('  bundle:', 1)[0]
+        self.assert_two_host_waits_budgeted(whistle, 21)
+        whistle_steps = whistle.split('    steps:\n', 1)[1]
+        whistle_locked = [step for step in whistle_steps.split('\n    - ') if '\n      run:' in step and '\n      shell:' not in step]
+        self.assertEqual(len(whistle_locked), 1)
+        for cmd in (
+            'swift test --skip-build --filter Whistle',
+            'python3 scripts/test-worker-events.py',
+            'python3 scripts/test-whistle-worker-events.py',
+            'python3 scripts/test-whistle-fetch.py',
+            'ZIRMETO_WHISTLE_TEST_ASSETS="$GITHUB_WORKSPACE/build/Whistle" swift test --skip-build --filter WhistleAssetIntegrationTests',
+            "ZIRMETO_PIPELINE_REPORT_DIR=\"$GITHUB_WORKSPACE/build/pipeline\" swift test --skip-build --filter 'PipelineTests|TranscriptionMeetingTests|SampleRateAcceptanceTests'",
+            'python3 scripts/test-whistle-worker.py',
+        ):
+            self.assertIn(cmd, whistle_locked[0])
 
     def test_workflows_and_actions_avoid_node20_deprecated_github_actions(self):
         # Minimum major versions that target Node 24 (or SHA-pinned references).
@@ -475,7 +521,7 @@ class NativeSpectrogramScheduling(unittest.TestCase):
         for requirement in ['vars.CM_MAC_GUI_RUNNER',"|| 'macos-15' }}",'needs: [build, release]',
                             'inputs.products_ready','!cancelled()',
                             "release: 'true'",'github-hosted',
-                            'hosted-display.py','timeout-minutes: 61','timeout-minutes: 58',
+                            'hosted-display.py','timeout-minutes: 141','timeout-minutes: 73',
                             'if: always()','name: ux-spectrogram']:
             self.assertIn(requirement,native)
         self.assertNotIn("debug: 'true'",native)
@@ -873,7 +919,11 @@ class RentedRunnerRouting(unittest.TestCase):
         self.assertIn('      ZIRMETO_CI_ARCH: ${{ matrix.arch }}\n',worker)
         self.assertIn('    defaults:\n      run:\n        shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" arch -${{ matrix.arch }} /bin/bash --noprofile --norc -eo pipefail {0}\n',worker)
         for job in [package,worker]:
-            self.assertNotRegex(job,r'(?m)^\s+shell: (?!python3 "\$\{\{ github\.workspace \}\}/scripts/ci-heavy\.py" arch -)','no step may leave the product architecture')
+            self.assertNotRegex(
+                job,
+                r'''(?m)^\s+shell: (?!python3 "\$\{\{ github\.workspace \}\}/scripts/ci-heavy\.py" arch -|/bin/bash -eo pipefail -c 'exec arch -"\$ZIRMETO_CI_ARCH" )''',
+                'no step may leave the product architecture',
+            )
             self.assertNotIn('swift build',job)
         # Hosted runners install Python 3.12. A rented Mac cannot (the installer needs /Users/runner):
         # its Intel Whistle row uses the selected Xcode's universal Python, and the worker job checks

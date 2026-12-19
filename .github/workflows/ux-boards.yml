@@ -349,7 +349,11 @@ jobs:
     needs: [build, release]
     if: ${{ always() && !cancelled() && (inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'spectrogram') && (inputs.products_ready || needs.build.result == 'success' && needs.release.result == 'success') }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_GUI_RUNNER || 'macos-15' }}
-    timeout-minutes: 61
+    # Allow one hour for an iOS simulator phase before each of restore and the
+    # grouped budget/profiling step, plus 21 minutes for the work itself (D-1656).
+    timeout-minutes: 141
+    env:
+      ZIRMETO_CI_LOCK_SECONDS: '3600'
     defaults:
       run:
         shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" /bin/bash --noprofile --norc -eo pipefail {0}
@@ -382,8 +386,8 @@ jobs:
       run: python3 scripts/hosted-display.py
     - name: Production spectrogram A–E budgets and native views without devices
       # Compile the D36.2 policy check and measure the native app under one host lock.
-      # Includes 45 minutes for the host lock and one minute for cancellation.
-      timeout-minutes: 58
+      # Includes 60 minutes for the host lock and one minute for cancellation.
+      timeout-minutes: 73
       run: |
         swiftc Spikes/Spectrogram/Budget.swift Spikes/Spectrogram/CheckBudget.swift -o "$RUNNER_TEMP/spectrogram-budget"
         "$RUNNER_TEMP/spectrogram-budget"

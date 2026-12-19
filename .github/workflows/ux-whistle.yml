@@ -24,9 +24,11 @@ jobs:
         - runner: macos-15-intel
           arch: x86_64
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_RUNNER || matrix.runner }}
-    timeout-minutes: 66
+    # One wait before restoring products, one before running the grouped Whistle checks (D-1656).
+    timeout-minutes: 141
     env:
       ZIRMETO_CI_ARCH: ${{ matrix.arch }}
+      ZIRMETO_CI_LOCK_SECONDS: '3600'
     # On a rented Apple Silicon Mac the Intel row runs its x86_64 products through Rosetta 2;
     # on a machine of that architecture `arch` changes nothing.
     defaults:
@@ -39,6 +41,7 @@ jobs:
         swiftpm: 'true'
         assets: 'true'
     - run: test "$GITHUB_ACTIONS" = true && { test "$RUNNER_ENVIRONMENT" = github-hosted || test "$RUNNER_ENVIRONMENT" = self-hosted; }
+      shell: /bin/bash -eo pipefail -c 'exec arch -"$ZIRMETO_CI_ARCH" /bin/bash --noprofile --norc -eo pipefail "$1"' _ {0}
     - uses: actions/setup-python@v7
       if: runner.environment == 'github-hosted'
       with:
@@ -47,6 +50,7 @@ jobs:
     # universal Python, which runs as x86_64 under `arch -x86_64`.
     - name: Use the selected Xcode's universal Python for the Intel row on a rented Mac
       if: runner.environment != 'github-hosted' && matrix.arch == 'x86_64'
+      shell: /bin/bash -eo pipefail -c 'exec arch -"$ZIRMETO_CI_ARCH" /bin/bash --noprofile --norc -eo pipefail "$1"' _ {0}
       run: |
         mkdir -p "$RUNNER_TEMP/python"
         ln -sf "$(xcrun -f python3)" "$RUNNER_TEMP/python/python3"
@@ -54,33 +58,24 @@ jobs:
     # The interpreter compiles and loads the constructor fixture below, so it has the
     # architecture of the worker it tests.
     - run: test "$(python3 -c 'import platform; print(platform.machine())')" = "$ZIRMETO_CI_ARCH"
-    - name: Build worker and Whistle regressions
+      shell: /bin/bash -eo pipefail -c 'exec arch -"$ZIRMETO_CI_ARCH" /bin/bash --noprofile --norc -eo pipefail "$1"' _ {0}
+    - name: Run Whistle regressions, integration and goldens
+      env:
+        ZIRMETO_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
+        NEEDLE_TELEMETRY: '0'
+        DO_NOT_TRACK: '1'
+        ORT_DISABLE_TELEMETRY: '1'
       run: |
         swift test --skip-build --filter Whistle
         python3 scripts/test-worker-events.py
         python3 scripts/test-whistle-worker-events.py
-    - name: Recover corrupt or truncated artifact caches
-      run: python3 scripts/test-whistle-fetch.py
-    - name: Verified model memory and process ownership
-      env:
-        ZIRMETO_WHISTLE_TEST_ASSETS: ${{ github.workspace }}/build/Whistle
-        NEEDLE_TELEMETRY: '0'
-        DO_NOT_TRACK: '1'
-        ORT_DISABLE_TELEMETRY: '1'
-      run: swift test --skip-build --filter WhistleAssetIntegrationTests
-    - name: Shared FIR, segmentation and strict Whistle goldens
-      env:
-        ZIRMETO_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
-        ZIRMETO_PIPELINE_REPORT_DIR: ${{ github.workspace }}/build/pipeline
-        NEEDLE_TELEMETRY: '0'
-        DO_NOT_TRACK: '1'
-        ORT_DISABLE_TELEMETRY: '1'
-      run: swift test --skip-build --filter 'PipelineTests|TranscriptionMeetingTests|SampleRateAcceptanceTests'
-    - name: Constructor privacy guard and persistent worker JFK golden
-      run: python3 scripts/test-whistle-worker.py --worker .build/debug/zirmeto-whistle-worker --bundle build/Whistle
-        --report build/whistle-${{ matrix.runner }}.json
+        python3 scripts/test-whistle-fetch.py
+        ZIRMETO_WHISTLE_TEST_ASSETS="$GITHUB_WORKSPACE/build/Whistle" swift test --skip-build --filter WhistleAssetIntegrationTests
+        ZIRMETO_PIPELINE_REPORT_DIR="$GITHUB_WORKSPACE/build/pipeline" swift test --skip-build --filter 'PipelineTests|TranscriptionMeetingTests|SampleRateAcceptanceTests'
+        python3 scripts/test-whistle-worker.py --worker .build/debug/zirmeto-whistle-worker --bundle build/Whistle --report build/whistle-${{ matrix.runner }}.json
     - name: Preserve worker crash diagnostics
       if: failure()
+      shell: /bin/bash -eo pipefail -c 'exec arch -"$ZIRMETO_CI_ARCH" /bin/bash --noprofile --norc -eo pipefail "$1"' _ {0}
       run: |
         python3 - <<'PY'
         from pathlib import Path

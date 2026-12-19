@@ -9,8 +9,11 @@ name: CI
   push:
     branches:
     - main
+  # Run well before screenshot-refresh (02:17 UTC), iOS ci.yml (02:53 UTC), and
+  # iOS simulator-gate.yml (03:23 UTC) so the nightly gates do not contend on
+  # the shared 32 GB Scaleway Mac host lock (D-1656).
   schedule:
-  - cron: 43 2 * * *
+  - cron: 13 0 * * *
   workflow_dispatch: null
 # D66 mac-P1-1: a newer push to a pull request cancels that PR's older code-push run, while
 # labeled runs use their own non-cancelling group so synchronize/opened + labeled on the same head
