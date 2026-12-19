@@ -204,6 +204,18 @@ class RunnerHygiene(unittest.TestCase):
                          "failure() && steps.worker_checks.outputs.whistle_started == 'true' && "
                          "steps.worker_checks.outputs.whistle_passed != 'true'")
 
+    def test_gui_steps_using_the_xcodebuild_wrapper_reserve_a_slot_before_the_compiler_lock(self):
+        for path in (ROOT/'.github/workflows').glob('*.yml'):
+            jobs = path.read_text().split('\njobs:\n', 1)[1]
+            for name, job in re.findall(r'^  (\w+):\n(.*?)(?=^  \S|^\S|\Z)', jobs, re.M | re.S):
+                if 'vars.CM_MAC_GUI_RUNNER' not in job:
+                    continue
+                for step in job.split('\n    - '):
+                    if re.search(r'(?m)^\s*xcodebuild (?:build|test)', step):
+                        with self.subTest(workflow=path.name, job=name, step=step.splitlines()[0]):
+                            self.assertNotIn('\n      shell:', step)
+                            self.assertIn("ZIRMETO_CI_GUI_SLOT: ${{ runner.environment == 'self-hosted' && '1' || '' }}", step)
+
     def test_acceptance_waits_for_restore_and_build_only_on_a_provisioned_mac(self):
         body = (ROOT/'.github/workflows/ux-boards.yml').read_text()
         job = body.split('\n  acceptance_macos27:\n')[1]

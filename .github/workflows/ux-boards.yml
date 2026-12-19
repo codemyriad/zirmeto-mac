@@ -515,6 +515,7 @@ jobs:
       # Includes 60 minutes for the host lock and one minute for cancellation.
       timeout-minutes: 76
       env:
+        ZIRMETO_CI_GUI_SLOT: ${{ runner.environment == 'self-hosted' && '1' || '' }}
         ZIRMETO_CI_ASSETS: ${{ runner.environment != 'github-hosted' && format('{0}/build', github.workspace) || '' }}
       run: |
         set -o pipefail

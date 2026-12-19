@@ -1,8 +1,28 @@
 #!/bin/bash
 set -euo pipefail
-# Every heavyweight GUI build/test uses the existing three-slot host allocator.
-# Its explicit root option avoids creating a second per-user pool.
-if [[ ${ZIRMETO_HEAVY_LOCK_HELD:-0} == 1 || ${1:-} == -version || ${1:-} == -showsdks ]]; then
+root=/Users/m1
+# Only a numbered fleet slot from this pool covers Xcode. The shared iOS/Mac
+# compiler flock alone also sets ZIRMETO_HEAVY_LOCK_HELD.
+if [[ ${1:-} == -version || ${1:-} == -showsdks ]] ||
+   [[ ${CASSINI_HEAVY_LOCK_HELD:-} == 1 && ${CASSINI_HEAVY_SLOT:-} == [123] &&
+      ${CASSINI_HEAVY_LOCK_ROOT:-$HOME} == "$root" ]] ||
+   [[ ${ZIRMETO_HEAVY_LOCK_HELD:-} == 1 && ${ZIRMETO_HEAVY_SLOT:-} == [123] &&
+      ${ZIRMETO_HEAVY_LOCK_ROOT:-$HOME} == "$root" ]]; then
   exec /usr/bin/xcodebuild "$@"
 fi
-exec env ZIRMETO_HEAVY_LOCK_ROOT=/Users/m1 /Users/m1/bin/heavy-run /usr/bin/xcodebuild "$@"
+
+export CASSINI_HEAVY_LOCK_ROOT="$root" ZIRMETO_HEAVY_LOCK_ROOT="$root"
+if [[ ${ZIRMETO_HEAVY_LOCK_HELD:-} == 1 ]]; then
+  # Older checkouts take the compiler flock first. Never wait here for an iOS
+  # slot owner that needs it. Only probe with true, never retry a real build.
+  for slot in 1 2 3; do
+    path="$root/.big-heavy.slot.$slot"
+    if [[ -r "$path" ]] && /usr/bin/lockf -k -s -t 0 "$path" true; then
+      exec /usr/bin/lockf -k -t 0 "$path" env CASSINI_HEAVY_LOCK_HELD=1 CASSINI_HEAVY_SLOT="$slot" \
+        /usr/bin/xcodebuild "$@"
+    fi
+  done
+  echo 'No free GUI fleet slot while holding the compiler lock. Retry with slot-first CI.' >&2
+  exit 75
+fi
+exec "$root/bin/heavy-run" /usr/bin/xcodebuild "$@"

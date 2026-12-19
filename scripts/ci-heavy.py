@@ -5,6 +5,7 @@
 Hosted runners pass through. The lock inode is retained (also used by iOS
 scripts/test-events.py), so waiting jobs cannot acquire different inodes.
 """
+from contextlib import ExitStack
 import fcntl
 import os
 from pathlib import Path
@@ -62,13 +63,55 @@ def stop_owned(process):
             time.sleep(0.05)
 
 
+def inherited_slot(prefix, root):
+    slot = os.environ.get(f'{prefix}_HEAVY_SLOT')
+    if (slot in ('1', '2', '3') and os.environ.get(f'{prefix}_HEAVY_LOCK_HELD') == '1'
+            and Path(os.environ.get(f'{prefix}_HEAVY_LOCK_ROOT') or Path.home()) == root):
+        return slot
+    return None
+
+
+def acquire_gui_slot(stack, root):
+    # Like the host's lockf -k allocator, retain the slot inode. GUI has read access only.
+    slots = {}
+    for number in ('1', '2', '3'):
+        path = root/f'.big-heavy.slot.{number}'
+        try:
+            slots[number] = stack.enter_context(path.open('rb'))
+        except (FileNotFoundError, PermissionError) as error:
+            print(f'Unavailable GUI fleet slot: {error}', file=sys.stderr, flush=True)
+    if not slots:
+        raise RuntimeError(f'No readable GUI fleet slots under {root}')
+    announced = False
+    while True:
+        for number, handle in slots.items():
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            if not os.path.samestat(os.fstat(handle.fileno()), os.stat(handle.name)):
+                raise RuntimeError(f'GUI fleet slot replaced during admission: {handle.name}')
+            return number
+        if not announced:
+            print(f'Waiting for GUI fleet slot under {root}', flush=True)
+            announced = True
+        time.sleep(1)  # Poll all three under the same SIGALRM deadline as the shared lock.
+
+
 def run(command):
-    if os.environ.get('RUNNER_ENVIRONMENT') != 'self-hosted' or os.environ.get('ZIRMETO_HEAVY_LOCK_HELD') == '1':
+    if os.environ.get('RUNNER_ENVIRONMENT') != 'self-hosted':
         os.execvp(command[0], command)
     # The GUI account shares the fleet host with /Users/m1's iOS/headless
     # runners. Use their inode too, matching gui-runner/xcodebuild's root.
     root = Path(os.environ.get('ZIRMETO_HEAVY_LOCK_ROOT',
                                '/Users/m1' if Path('/Users/m1').is_dir() else str(Path.home())))
+    gui = os.environ.get('ZIRMETO_CI_GUI_SLOT') == '1'
+    # A renamed heavy-run can use the same marker for a numbered slot alone.
+    slot = inherited_slot('ZIRMETO', root) if gui else None
+    if os.environ.get('ZIRMETO_HEAVY_LOCK_HELD') == '1' and not slot:
+        os.execvp(command[0], command)
+    if gui and not slot:
+        slot = inherited_slot('CASSINI', root)
     lock = Path(os.environ.get('ZIRMETO_HEAVY_LOCK', str(root/'.zirmeto-heavy.lock')))
     process = None
 
@@ -78,6 +121,8 @@ def run(command):
         raise SystemExit(128 + signum)
 
     def timed_out(_signum, _frame):
+        if gui and not slot:
+            raise TimeoutError(f'Timed out waiting for GUI fleet slot under {root} after {timeout_seconds}s')
         holder = read_holder(lock)
         detail = f' (held by: {holder})' if holder else ''
         raise TimeoutError(
@@ -92,14 +137,17 @@ def run(command):
         # flock permits exclusive locks on a read-only descriptor. A standard
         # GUI account can coordinate on the owner's 0644 file without changing it.
         handle = lock.open('r')
-    with handle:
+    with ExitStack() as stack, handle:
         signal.signal(signal.SIGALRM, timed_out)
-        holder = read_holder(lock)
-        detail = f' (held by: {holder})' if holder else ''
-        print(f'Waiting for shared iOS/Mac host lock: {lock}{detail}', flush=True)
-        wait_started = time.monotonic()
         signal.alarm(timeout_seconds)
         try:
+            # The iOS simulator gate owns a fleet slot before waiting for this flock.
+            if gui and not slot:
+                slot = acquire_gui_slot(stack, root)
+            holder = read_holder(lock)
+            detail = f' (held by: {holder})' if holder else ''
+            print(f'Waiting for shared iOS/Mac host lock: {lock}{detail}', flush=True)
+            wait_started = time.monotonic()
             fcntl.flock(handle, fcntl.LOCK_EX)
         finally:
             signal.alarm(0)
@@ -117,8 +165,13 @@ def run(command):
                 run_id = os.environ.get('GITHUB_RUN_ID', 'local')
                 handle.write(f'zirmeto-mac CI {job} run {run_id} (pid {os.getpid()})\n')
                 handle.flush()
-            process = subprocess.Popen(command, start_new_session=True,
-                                       env=dict(os.environ, ZIRMETO_HEAVY_LOCK_HELD='1'))
+            child_env = dict(os.environ, ZIRMETO_HEAVY_LOCK_HELD='1')
+            if gui:
+                child_env.pop('ZIRMETO_CI_GUI_SLOT')
+                # The installed GUI wrapper expects the legacy allocator's slot marker.
+                child_env.update(CASSINI_HEAVY_LOCK_HELD='1', CASSINI_HEAVY_SLOT=slot,
+                                 CASSINI_HEAVY_LOCK_ROOT=str(root))
+            process = subprocess.Popen(command, start_new_session=True, env=child_env)
             status = process.wait()
             return status if status >= 0 else 128 - status
         finally:

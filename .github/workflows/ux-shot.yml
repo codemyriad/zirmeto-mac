@@ -46,6 +46,7 @@ jobs:
       env:
         TEST_RUNNER_ZIRMETO_HOSTED_SCREENSHOTS: '1'
         TEST_RUNNER_ZIRMETO_GUI_SCREENSHOTS: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
+        ZIRMETO_CI_GUI_SLOT: ${{ runner.environment == 'self-hosted' && '1' || '' }}
       run: |
         set -o pipefail
         mkdir -p build
@@ -105,6 +106,7 @@ jobs:
         TEST_RUNNER_ZIRMETO_HOSTED_SCREENSHOTS: '1'
         TEST_RUNNER_ZIRMETO_GUI_SCREENSHOTS: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
         TEST_RUNNER_ZIRMETO_SCREENSHOT_SIZE: 1120x720
+        ZIRMETO_CI_GUI_SLOT: ${{ runner.environment == 'self-hosted' && '1' || '' }}
       run: |
         set -o pipefail
         "$DEVELOPER_DIR/usr/bin/xcodebuild" test-without-building -xctestrun "$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)" -destination 'platform=macOS' -parallel-testing-enabled NO \
