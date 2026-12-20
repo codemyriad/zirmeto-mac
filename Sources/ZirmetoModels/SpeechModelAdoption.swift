@@ -67,8 +67,9 @@ public struct SpeechModelAdoption: Sendable, Equatable {
             choice = .cohereNano
             pendingAnnouncementRevision = nil
         case .parakeet:
-            guard verifiedRevision != nil else { return }
+            guard let verified = verifiedRevision else { return }
             choice = .parakeet
+            adoptedRevision = verified
         }
     }
 

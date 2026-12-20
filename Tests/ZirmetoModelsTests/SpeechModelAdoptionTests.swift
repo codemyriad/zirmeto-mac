@@ -22,9 +22,10 @@ struct SpeechModelAdoptionTests {
         model.verified("parakeet-A", adoptAsChoice: false)
         #expect(model.choice == .cohereNano)
 
-        // Explicit Parakeet choice survives relaunch and inventory refresh.
+        // Explicit Parakeet choice survives relaunch and inventory refresh, and records adoptedRevision.
         model.choose(.parakeet)
         #expect(model.choice == .parakeet)
+        #expect(model.adoptedRevision == "parakeet-A")
         #expect(model.hasReadySpeechModel)
 
         var relaunched = SpeechModelAdoption(choice: model.choice, adoptedRevision: model.adoptedRevision)
