@@ -308,15 +308,19 @@ private final class OffMainModelBox: @unchecked Sendable {
             }
             do {
                 asrModel = try await SpeechModelController.shared.modelForNewJob()
+                guard let readyASR = asrModel else {
+                    await releaseModelsOffMain(takeModels())
+                    return nil
+                }
                 diarizationLease = await DiarizationModelController.shared.leaseForJob()
                 voiceLease = await SavedVoicesController.shared.leaseForJob()
                 guard !Task.isCancelled, canContinue() else {
                     await releaseModelsOffMain(takeModels())
                     return nil
                 }
-                let engine = asrModel?.engineName ?? "whistle"
-                let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + (asrModel?.workerExecutableName ?? "zirmeto-whistle-worker"))
-                let arguments: [String] = asrModel.map { ["--model", $0.lease.directory.path] } ?? []
+                let engine = readyASR.engineName
+                let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + readyASR.workerExecutableName)
+                let arguments: [String] = ["--model", readyASR.lease.directory.path]
                 let voicesDir = SpeechModelController.appData.appendingPathComponent("voices", isDirectory: true)
                 struct FollowRequest: Encodable {
                     let id: String
@@ -370,40 +374,9 @@ private final class OffMainModelBox: @unchecked Sendable {
                 struct FollowResponse: Decodable { let error: String?; let code: String? }
                 let decoded = try? JSONDecoder().decode(FollowResponse.self, from: reply.line)
                 if let activeModel = asrModel, reply.exited, decoded?.code == "invalid-model" {
-                    let keptDiarization = diarizationLease
-                    let keptVoice = voiceLease
-                    diarizationLease = nil
-                    voiceLease = nil
                     await worker.terminateImmediatelyAsync(releasing: takeModels())
                     await SpeechModelController.shared.invalidModel(engine: activeModel.engine, generation: activeModel.generation)
-                    diarizationLease = keptDiarization
-                    voiceLease = keptVoice
-                    guard !Task.isCancelled, canContinue() else {
-                        await releaseModelsOffMain(takeModels())
-                        return nil
-                    }
-                    let whistleExe = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/zirmeto-whistle-worker")
-                    let whistleWorker = try await Task.detached(priority: .utility) {
-                        try WarmSpeechWorker(executable: whistleExe, arguments: [], environment: WhistleEnvironment.worker(), onEvent: onEvent)
-                    }.value
-                    if Task.isCancelled || !canContinue() {
-                        await whistleWorker.terminateImmediatelyAsync(releasing: takeModels())
-                        return nil
-                    }
-                    let whistleReply: WarmSpeechWorker.Reply
-                    do {
-                        whistleReply = try await whistleWorker.send(requestData, timeout: 60)
-                    } catch {
-                        await whistleWorker.terminateImmediatelyAsync(releasing: takeModels())
-                        return nil
-                    }
-                    let whistleDecoded = try? JSONDecoder().decode(FollowResponse.self, from: whistleReply.line)
-                    guard !whistleReply.exited, whistleDecoded?.error == nil,
-                          !Task.isCancelled, canContinue() else {
-                        await whistleWorker.terminateImmediatelyAsync(releasing: takeModels())
-                        return nil
-                    }
-                    return WarmWorkerLease(worker: whistleWorker, engine: "whistle", token: takeModels(), followingFolder: folder)
+                    return nil
                 }
                 guard !reply.exited, decoded?.error == nil,
                       !Task.isCancelled, canContinue() else {
@@ -600,8 +573,12 @@ private final class OffMainModelBox: @unchecked Sendable {
         }
         let candidates = meetings.filter(\.canQueueAutomatically)
             .sorted { ($0.timeSortKey ?? "") < ($1.timeSortKey ?? "") }
+        let speechReady = SpeechModelController.shared.hasReadySpeechModel
         for meeting in candidates where !schedulingFailures.contains(meeting.folder.path) {
             if mode == .recordOnly, meeting.state.transcript == .none { continue }
+            // D-1662 / D-1666: allow offline recording before setup without auto-failing
+            // untranscribed recordings until a speech model is installed.
+            if !speechReady, meeting.state.transcript == .none { continue }
             if let stopped = userStoppedRevisions[meeting.folder.path], (meeting.metadataRevision ?? -1) <= stopped { continue }
             enqueue(meeting, automatic: true)
         }
@@ -610,7 +587,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                 refinements.consider(meeting)
             }
         }
-        if mode == .transcribeWhileRecording {
+        if mode == .transcribeWhileRecording, speechReady {
             if task == nil, pending.isEmpty, let recording = recordingMeeting {
                 ensureResourceMonitor(for: recording.folder)
             } else {
@@ -786,7 +763,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                     } else if SpeechModelController.shared.usesParakeet && SpeechModelController.shared.downloaded {
                         desiredEngine = "parakeet"
                     } else {
-                        desiredEngine = "whistle"
+                        desiredEngine = "none"
                     }
                     var fixtureOverridesWorker = false
                     #if DEBUG
@@ -825,26 +802,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                         let response = try? JSONDecoder().decode(Response.self, from: reply.line)
                         if let model = warm.token?.asr, reply.exited, response?.code == "invalid-model" {
                             await SpeechModelController.shared.invalidModel(engine: model.engine, generation: model.generation)
-                            try Task.checkCancellation(); activeModel = "whistle"
-                            let whistleWorker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/zirmeto-whistle-worker")
-                            let fallbackResult = try await WhistleSubprocess.run(executable: whistleWorker, arguments: [], environment: WhistleEnvironment.worker(), input: warmInput, timeout: 24 * 60 * 60, onEvent: onProgressEvent)
-                            guard fallbackResult.status == 0, fallbackResult.inputError == nil else { throw TranscriptionFailure.runtime("worker exited") }
-                            let fallbackResponse = try JSONDecoder().decode(Response.self, from: fallbackResult.stdout)
-                            if let error = fallbackResponse.error {
-                                if error.contains("meeting is already being written down") {
-                                    retryDeferred = true
-                                    #if DEBUG
-                                    debugOutcome = .lockContended
-                                    #endif
-                                } else {
-                                    throw TranscriptionFailure.runtime(error)
-                                }
-                            } else {
-                                completedSuccessfully = true
-                                #if DEBUG
-                                debugOutcome = .completed
-                                #endif
-                            }
+                            throw TranscriptionFailure.runtime("speech model invalid or unavailable")
                         } else {
                             guard (!reply.exited || reply.status == 0), let response else { throw TranscriptionFailure.runtime("worker exited") }
                             if let error = response.error {
@@ -865,36 +823,34 @@ private final class OffMainModelBox: @unchecked Sendable {
                         }
                         SpeechModelController.shared.transcriptionFinished(engine: activeModel ?? "", succeeded: completedSuccessfully)
                     } else {
-                        let model = try await SpeechModelController.shared.modelForNewJob()
+                        guard let model = try await SpeechModelController.shared.modelForNewJob() else {
+                            throw TranscriptionFailure.runtime("speech model not installed")
+                        }
                         let diarizationLease = await DiarizationModelController.shared.leaseForJob()
                         let voiceLease = await SavedVoicesController.shared.leaseForJob()
                         defer { withExtendedLifetime((model, diarizationLease, voiceLease)) {} }
                         let input = try encodeTranscribeRequest(diarization: diarizationLease, voice: voiceLease)
-                        var worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + (model?.workerExecutableName ?? "zirmeto-whistle-worker"))
-                        var arguments: [String] = model.map { ["--model",$0.lease.directory.path] } ?? []
-                        activeModel = model?.engineName ?? "whistle"
+                        var worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + model.workerExecutableName)
+                        var arguments: [String] = ["--model", model.lease.directory.path]
+                        activeModel = model.engineName
                         #if DEBUG
                         if SettingsFixture.id != nil, let acceptance = fixtureAcceptance {
-                            await acceptance(meeting.folder,activeModel ?? "")
+                            await acceptance(meeting.folder, activeModel ?? "")
                         }
                         if RecordingFixture.transcribes, LibraryLaunchContext.argument("-ZirmetoFailTranscriptionOnce") == "YES", !failedFixtureOnce {
                             failedFixtureOnce = true; worker = URL(fileURLWithPath: "/usr/bin/false")
                         }
                         if RecordingFixture.transcribes, LibraryLaunchContext.argument("-ZirmetoSlowTranscription") == "YES" {
-                            worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/zirmeto-whistle-worker")
                             arguments = ["--fixture-wait-for-cancellation"]
                         }
                         #endif
-                        var result = try await WhistleSubprocess.run(executable: worker, arguments: arguments, environment: WhistleEnvironment.worker(), input: input, timeout: 24 * 60 * 60, onEvent: onProgressEvent)
-                        // Startup model checks fail before the Parakeet worker can read
-                        // or edit the meeting. Inspect the structured error even on a
-                        // nonzero exit, reset the choice, then retry this job in Whistle.
-                        if let model, result.status != 0,
-                           (try? JSONDecoder().decode(Response.self,from:result.stdout).code) == "invalid-model" {
-                            await SpeechModelController.shared.invalidModel(engine:model.engine,generation:model.generation)
-                            try Task.checkCancellation(); activeModel = "whistle"
-                            worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/zirmeto-whistle-worker")
-                            result = try await WhistleSubprocess.run(executable:worker,arguments:[],environment:WhistleEnvironment.worker(),input:input,timeout:24 * 60 * 60,onEvent:onProgressEvent)
+                        let result = try await WhistleSubprocess.run(executable: worker, arguments: arguments, environment: WhistleEnvironment.worker(), input: input, timeout: 24 * 60 * 60, onEvent: onProgressEvent)
+                        // Startup model checks fail before the worker can read or edit the meeting.
+                        // Never silently fall back to Whistle or switch models; preserve recording for retry.
+                        if result.status != 0,
+                           (try? JSONDecoder().decode(Response.self, from: result.stdout).code) == "invalid-model" {
+                            await SpeechModelController.shared.invalidModel(engine: model.engine, generation: model.generation)
+                            throw TranscriptionFailure.runtime("speech model invalid or unavailable")
                         }
                         guard result.status == 0, result.inputError == nil else { throw TranscriptionFailure.runtime("worker exited") }
                         let response = try JSONDecoder().decode(Response.self, from: result.stdout)

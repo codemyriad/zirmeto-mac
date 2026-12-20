@@ -55,43 +55,20 @@ import ZirmetoModels
             await models.reloadInventory()
             guard try Data(contentsOf:legacy.appendingPathComponent("legacy-model")) == legacyBytes else { throw POSIXError(.EINVAL) }
             let recommendationEligible = models.recommendationCapable && models.recommendationDiskAvailable
-            guard !models.downloaded, !models.usesParakeet, models.showsSettingsSuggestion == recommendationEligible,
-                  !models.showsAfterFirstSuggestion else { throw POSIXError(.EINVAL) }
-            let firstWhistle = try meeting(root:root,title:"First Whistle transcription")
-            phase("first Whistle queue completion")
-            let firstResult: (URL,String,Bool) = await withCheckedContinuation { continuation in
-                queue.fixtureCompletion = { folder,engine,succeeded in
-                    queue.fixtureCompletion = nil
-                    continuation.resume(returning:(folder,engine,succeeded))
-                }
-                queue.enqueue(firstWhistle)
-            }
-            phase("first Whistle completed")
-            guard firstResult.0 == firstWhistle.folder, firstResult.1 == "whistle", firstResult.2,
-                  models.hasCompletedWhistle else { throw POSIXError(.EINVAL) }
-            if recommendationEligible {
-                guard models.takeAfterFirstSuggestion() || models.hasPresentedAfterFirst,
-                      !models.takeAfterFirstSuggestion() else { throw POSIXError(.EINVAL) }
-            } else {
-                guard !models.showsAfterFirstSuggestion, !models.takeAfterFirstSuggestion() else { throw POSIXError(.EINVAL) }
-            }
-            _ = try checked(firstWhistle,model:"whistle",language:"en")
-            models.dismissSuggestion()
-            guard !models.showsSettingsSuggestion, !models.showsAfterFirstSuggestion else { throw POSIXError(.EINVAL) }
+            guard !models.downloaded, !models.usesParakeet else { throw POSIXError(.EINVAL) }
+            models.dismissSetupBanner()
+            guard !models.showsSetupBanner else { throw POSIXError(.EINVAL) }
             let relaunchedSuggestion = SpeechModelController()
             await relaunchedSuggestion.refresh()
-            guard !relaunchedSuggestion.showsSettingsSuggestion, !relaunchedSuggestion.showsAfterFirstSuggestion else { throw POSIXError(.EINVAL) }
+            guard !relaunchedSuggestion.showsSetupBanner else { throw POSIXError(.EINVAL) }
             phase("installing and verifying model")
             try install(backup)
             await models.reloadInventory()
             guard !FileManager.default.fileExists(atPath:legacy.path) else { throw POSIXError(.EINVAL) }
-            guard models.downloaded, models.usesParakeet,
-                  models.takeDefaultAnnouncement() || models.hasAnnouncedDefault,
-                  !models.takeDefaultAnnouncement() else { throw POSIXError(.EINVAL) }
-            models.chooseParakeet(false); await models.reloadInventory()
+            guard models.downloaded else { throw POSIXError(.EINVAL) }
+            models.chooseParakeet(true)
             let relaunchedChoice = SpeechModelController(); await relaunchedChoice.refresh()
-            guard !models.usesParakeet, !relaunchedChoice.usesParakeet,
-                  !relaunchedChoice.takeDefaultAnnouncement() else { throw POSIXError(.EINVAL) }
+            guard models.usesParakeet, relaunchedChoice.usesParakeet else { throw POSIXError(.EINVAL) }
             // A broken unused installation must not hide Remove and wedge
             // Download/Try again. Inventory cleans it without a network client.
             for name in ["tokens.txt","receipt.json","NOTICE.txt"] {
@@ -102,10 +79,9 @@ import ZirmetoModels
                       !FileManager.default.fileExists(atPath:SpeechModelController.modelDirectory.path) else { throw POSIXError(.EINVAL) }
                 try install(backup)
                 await models.reloadInventory()
-                guard models.downloaded,models.usesParakeet else { throw POSIXError(.EINVAL) }
-                models.chooseParakeet(false)
+                guard models.downloaded else { throw POSIXError(.EINVAL) }
+                models.chooseParakeet(true)
             }
-            models.chooseParakeet(true)
             let first = try meeting(root:root,title:"Parakeet active")
             let second = try meeting(root:root,title:"Whistle queued")
             phase("accepting Parakeet queue job")
@@ -162,7 +138,7 @@ import ZirmetoModels
             await models.waitForOperation()
             guard !models.usesParakeet, !models.downloaded,
                   !FileManager.default.fileExists(atPath:SpeechModelController.modelDirectory.path),
-                  models.message == UXText.text("models.parakeetUltra.removedFallback") else { throw POSIXError(.EINVAL) }
+                  models.message == UXText.mac("models.parakeetUltra.removedFallback.none") else { throw POSIXError(.EINVAL) }
             guard queue.activeModel == "parakeet",queue.active == first.folder else { throw POSIXError(.EINVAL) }
             phase("waiting for Parakeet and queued Whistle")
             workerRelease.yield(()); workerRelease.finish()
@@ -194,8 +170,7 @@ import ZirmetoModels
             try await completion(of:third,queue:queue) { queue.enqueue(third) }
             _ = try checked(third,model:"whistle",language:nil)
             guard !models.usesParakeet, !models.downloaded,
-                  models.message == UXText.text("models.parakeetUltra.invalidFallback"),
-                  RecordingPreferences.defaults.string(forKey:"ZirmetoSpeechModel") == "whistle",
+                  models.message == UXText.mac("models.parakeetUltra.invalidFallback.none"),
                   !FileManager.default.fileExists(atPath:SpeechModelController.modelDirectory.path) else { throw POSIXError(.EINVAL) }
             phase("DC-only empty transcript")
             let quiet = try meeting(root:root,title:"DC-only empty transcript",dcOnly:true)

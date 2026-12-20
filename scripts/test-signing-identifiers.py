@@ -13,7 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 PROFILES = {'':'Zirmeto/Zirmeto.entitlements','.quicklook':'QuickLook/ZirmetoQuickLook.entitlements',
     '.browser-setup':'BrowserSetup/BrowserSetup.entitlements','.models':'ModelDownloads/ModelDownloads.entitlements',
-    '.whistle-worker':'Whistle/worker.entitlements','.parakeet-worker':'Whistle/worker.entitlements',
+    '.parakeet-worker':'Whistle/worker.entitlements',
     '.cohere-worker':'Whistle/worker.entitlements'}
 
 class SigningIdentifiersTests(unittest.TestCase):
@@ -47,20 +47,19 @@ class SigningIdentifiersTests(unittest.TestCase):
             (macos/'Fixture').write_bytes(self.binary.read_bytes())
             (bundle/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(CFBundleExecutable='Fixture',
                 CFBundleIdentifier='io.codemyriad.zirmeto'+suffix, CFBundlePackageType='APPL' if not relative else 'XPC!')))
-        for name in ['browser-host','control-host','whistle-worker','parakeet-worker','cohere-worker']:
+        for name in ['browser-host','control-host','parakeet-worker','cohere-worker']:
             path = self.app/'Contents/MacOS'/('zirmeto-'+name)
             path.write_bytes(self.binary.read_bytes()); self.sign(path, 'io.codemyriad.zirmeto.'+name)
-        for engine, names in [('Whistle',['libneedle3.dylib','libonnxruntime.1.23.2.dylib']),
+        for engine, names in [('Whistle',['libonnxruntime.1.23.2.dylib']),
                               ('Parakeet',['libsherpa-onnx-c-api.dylib','libonnxruntime.dylib']),
                               ('Cohere',['libtranscribe.dylib'])]:
             resources = self.app/'Contents/Resources'/engine; resources.mkdir(parents=True)
             frameworks = self.app/'Contents/Frameworks'; frameworks.mkdir(exist_ok=True)
-            paths = [self.app/'Contents/MacOS'/('zirmeto-'+engine.lower()+'-worker')]
+            paths = [] if engine == 'Whistle' else [self.app/'Contents/MacOS'/('zirmeto-'+engine.lower()+'-worker')]
             for name in names:
                 path = frameworks/name; path.write_bytes(self.binary.read_bytes());self.sign(path,name);paths.append(path)
             if engine == 'Whistle':
-                for name in ['silero_vad.onnx','whistle.cact']:
-                    path = resources/name;path.write_bytes(b'generated public fixture');paths.append(path)
+                path = resources/'silero_vad.onnx';path.write_bytes(b'generated public fixture');paths.append(path)
             (resources/'bundle-sha256.json').write_text(json.dumps({p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}))
         info_file = self.app/'Contents/Info.plist'
         info = plistlib.loads(info_file.read_bytes()); info['CFBundleIconName'] = 'AppIcon'
@@ -89,9 +88,17 @@ class SigningIdentifiersTests(unittest.TestCase):
         self.sign(self.app/'Contents/MacOS/zirmeto-browser-host','com.example.unrelated')
         result=self.inspect();self.assertNotEqual(result.returncode,0);self.assertIn('com.example.unrelated',result.stderr)
     def testChangedWorkerBytesInvalidateRecordedHash(self):
-        worker=self.app/'Contents/MacOS/zirmeto-whistle-worker'
+        worker=self.app/'Contents/MacOS/zirmeto-cohere-worker'
         with worker.open('ab') as stream:stream.write(b'changed after build')
         result=self.inspect();self.assertNotEqual(result.returncode,0);self.assertIn('signed bytes changed',result.stderr)
+    def testBundledCohereWeightsAreRejected(self):
+        weights=self.app/'Contents/Resources/Cohere/cohere-transcribe-2.0-nano-Q4_K_M.gguf'
+        weights.write_bytes(b'dummy weights')
+        result=self.inspect();self.assertNotEqual(result.returncode,0);self.assertIn('must not be bundled',result.stderr)
+    def testRetiredWhistleModelIsRejected(self):
+        whistle=self.app/'Contents/Resources/Whistle/whistle.cact'
+        whistle.write_bytes(b'retired')
+        result=self.inspect();self.assertNotEqual(result.returncode,0);self.assertIn('retired Whistle artifact',result.stderr)
     def testAdHocRuntimePolicyAndStrictFlagCheck(self):
         service=self.app/'Contents/XPCServices/ZirmetoModelDownloads.xpc'
         subprocess.run(['codesign','--force','--sign','-','--timestamp=none','--options','0',
@@ -119,7 +126,7 @@ class SigningIdentifiersTests(unittest.TestCase):
             check=True,capture_output=True,text=True,timeout=90)
         expected={'Zirmeto':'','ZirmetoQuickLook':'.quicklook','ZirmetoBrowserSetup':'.browser-setup',
             'ZirmetoModelDownloads':'.models','ZirmetoBrowserHost':'.browser-host','ZirmetoControlHost':'.control-host',
-            'ZirmetoWhistleWorker':'.whistle-worker','ZirmetoParakeetWorker':'.parakeet-worker','ZirmetoCohereWorker':'.cohere-worker','ZirmetoWindowScreenshots':'.screenshots'}
+            'ZirmetoParakeetWorker':'.parakeet-worker','ZirmetoCohereWorker':'.cohere-worker','ZirmetoWindowScreenshots':'.screenshots'}
         found=set()
         for entry in json.loads(result.stdout):
             name=entry['target'];settings=entry['buildSettings']
@@ -128,7 +135,7 @@ class SigningIdentifiersTests(unittest.TestCase):
             self.assertEqual(settings['ENABLE_HARDENED_RUNTIME'],'NO' if name=='ZirmetoWindowScreenshots' else 'YES',name)
             self.assertEqual(settings['CODE_SIGN_INJECT_BASE_ENTITLEMENTS'],'YES' if name=='ZirmetoWindowScreenshots' else 'NO',name)
             self.assertIn('--timestamp',settings['OTHER_CODE_SIGN_FLAGS'],name)
-            if name in ['ZirmetoBrowserHost','ZirmetoControlHost','ZirmetoWhistleWorker','ZirmetoParakeetWorker','ZirmetoCohereWorker']:
+            if name in ['ZirmetoBrowserHost','ZirmetoControlHost','ZirmetoParakeetWorker','ZirmetoCohereWorker']:
                 self.assertIn('-i '+settings['PRODUCT_BUNDLE_IDENTIFIER'],settings['OTHER_CODE_SIGN_FLAGS'],name)
             if name in ['ZirmetoBrowserHost','ZirmetoControlHost']:
                 self.assertEqual(plistlib.loads((ROOT/settings['CODE_SIGN_ENTITLEMENTS']).read_bytes()),{})

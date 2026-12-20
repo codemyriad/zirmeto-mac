@@ -372,7 +372,6 @@ private struct SettingsBrowserView: View {
 private struct SettingsTranscriptionView: View {
     @State private var voicePreferences = VoicePreferences.shared
     @State private var models = SpeechModelController.shared
-    @State private var weightSize = ""
     @State private var downloadBytes: Int64 = 0
     @State private var installedBytes: Int64 = 0
     @State private var cohereDownloadBytes: Int64 = 0
@@ -385,73 +384,13 @@ private struct SettingsTranscriptionView: View {
                     Text(UXText.text("models.keepTranscript"))
                         .font(.system(size:12)).foregroundStyle(ZirmetoTheme.ink2)
                         .fixedSize(horizontal:false,vertical:true)
+                    Text(UXText.mac("setup.noAutoRouting"))
+                        .font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink3)
+                        .fixedSize(horizontal:false,vertical:true)
                 }.padding(.horizontal,4).padding(.bottom,10)
-                ParakeetRecommendationView(afterFirst:false)
+                DefaultSpeechSetupView(inSettings:true)
                 ParakeetDefaultNotice()
                 VStack(spacing:0) {
-                    HStack(alignment:.top,spacing:12) {
-                        SpeechRadio(selected:models.usesWhistle,label:UXText.text("models.whistle.name")) { models.choose(.whistle) }
-                            .frame(width:15,height:15).padding(.top,1).accessibilityIdentifier("settings-whistle-radio")
-                        VStack(alignment:.leading,spacing:2) {
-                            HStack(alignment:.firstTextBaseline,spacing:6) {
-                                Text(UXText.text("models.whistle.name")).fontWeight(.semibold)
-                                Text(weightSize).font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink2)
-                            }
-                            Text(UXText.text("models.whistle.description.short"))
-                                .font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink2)
-                                .fixedSize(horizontal:false,vertical:true)
-                            if models.usesWhistle {
-                                Text(UXText.text("models.status.inUse"))
-                                    .font(.system(size:11.5,weight:.medium)).foregroundStyle(ZirmetoTheme.success)
-                            }
-                        }
-                        Spacer(minLength:4)
-                        Text(UXText.text("models.builtIn"))
-                            .font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink2).padding(.top,2)
-                    }.padding(.horizontal,12).padding(.vertical,10).frame(maxWidth:.infinity,alignment:.leading)
-                        .accessibilityElement(children:.contain).accessibilityIdentifier("settings-whistle-row")
-                    Divider().padding(.horizontal,10)
-                    HStack(alignment:.top,spacing:12) {
-                        SpeechRadio(selected:models.usesParakeet,label:UXText.text("models.parakeetUltra.name")) { models.choose(.parakeet) }
-                            .frame(width:15,height:15).padding(.top,1).disabled(!models.downloaded)
-                            .accessibilityIdentifier("settings-parakeet-radio")
-                        VStack(alignment:.leading,spacing:2) {
-                            HStack(alignment:.firstTextBaseline,spacing:6) {
-                                Text(UXText.text("models.parakeetUltra.name")).fontWeight(.semibold)
-                                if !models.downloaded {
-                                    Text(UXText.text("format.size.download",["size":LibraryFormat.size(bytes:downloadBytes)]))
-                                        .font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink2)
-                                }
-                            }
-                            Text(UXText.text("models.parakeetUltra.description.short"))
-                                .font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink2)
-                                .fixedSize(horizontal:false,vertical:true)
-                            if let progress = models.progress {
-                                ProgressView(value:progress).transferProgressBar().accessibilityLabel(UXText.text("models.downloading.a11y",["model":UXText.text("models.parakeetUltra.name")]))
-                                Text(UXText.text("models.status.downloading",["percent":String(Int(progress * 100))])).font(.system(size:11)).foregroundStyle(ZirmetoTheme.ink2)
-                            } else if models.downloaded {
-                                Text(UXText.text(models.usesParakeet ? "models.status.inUse" : "models.status.downloaded"))
-                                    .font(.system(size:11.5,weight:.medium)).foregroundStyle(models.usesParakeet ? ZirmetoTheme.success : ZirmetoTheme.ink2)
-                            }
-                        }
-                        Spacer(minLength:4)
-                        if models.progress != nil {
-                            Button(UXText.text("common.cancel")) { models.cancelDownload() }.accessibilityIdentifier("settings-cancel-model")
-                        } else if models.downloaded {
-                            Button(UXText.text("models.remove")) { models.requestRemoval() }
-                                .buttonStyle(.borderless)
-                                .font(.system(size:12))
-                                .foregroundStyle(ZirmetoTheme.ink2)
-                                .padding(.top,2)
-                                .disabled(!models.canRemove)
-                                .accessibilityIdentifier("settings-remove-parakeet")
-                        } else {
-                            Button(UXText.text(models.failedDownload ? "common.retry" : "models.download")) { models.download() }
-                                .disabled(models.busy).accessibilityIdentifier("settings-download-parakeet")
-                        }
-                    }.padding(.horizontal,12).padding(.vertical,10).frame(maxWidth:.infinity,alignment:.leading)
-                        .accessibilityElement(children:.contain).accessibilityIdentifier("settings-parakeet-row")
-                    Divider().padding(.horizontal,10)
                     HStack(alignment:.top,spacing:12) {
                         SpeechRadio(selected:models.usesCohereNano,label:UXText.text("models.cohereNano.name")) { models.choose(.cohereNano) }
                             .frame(width:15,height:15).padding(.top,1).disabled(!models.cohereDownloaded)
@@ -493,10 +432,51 @@ private struct SettingsTranscriptionView: View {
                                 .accessibilityIdentifier("settings-remove-cohere")
                         } else {
                             Button(UXText.text(models.cohereFailedDownload ? "common.retry" : "models.download")) { models.downloadCohereNano() }
-                                .disabled(models.cohereBusy).accessibilityIdentifier("settings-download-cohere")
+                                .disabled(models.cohereBusy || models.setupBusy).accessibilityIdentifier("settings-download-cohere")
                         }
                     }.padding(.horizontal,12).padding(.vertical,10).frame(maxWidth:.infinity,alignment:.leading)
                         .accessibilityElement(children:.contain).accessibilityIdentifier("settings-cohere-row")
+                    Divider().padding(.horizontal,10)
+                    HStack(alignment:.top,spacing:12) {
+                        SpeechRadio(selected:models.usesParakeet,label:UXText.text("models.parakeetUltra.name")) { models.choose(.parakeet) }
+                            .frame(width:15,height:15).padding(.top,1).disabled(!models.downloaded)
+                            .accessibilityIdentifier("settings-parakeet-radio")
+                        VStack(alignment:.leading,spacing:2) {
+                            HStack(alignment:.firstTextBaseline,spacing:6) {
+                                Text(UXText.text("models.parakeetUltra.name")).fontWeight(.semibold)
+                                if !models.downloaded {
+                                    Text(UXText.text("format.size.download",["size":LibraryFormat.size(bytes:downloadBytes)]))
+                                        .font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink2)
+                                }
+                            }
+                            Text(UXText.text("models.parakeetUltra.description.short"))
+                                .font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink2)
+                                .fixedSize(horizontal:false,vertical:true)
+                            if let progress = models.progress {
+                                ProgressView(value:progress).transferProgressBar().accessibilityLabel(UXText.text("models.downloading.a11y",["model":UXText.text("models.parakeetUltra.name")]))
+                                Text(UXText.text("models.status.downloading",["percent":String(Int(progress * 100))])).font(.system(size:11)).foregroundStyle(ZirmetoTheme.ink2)
+                            } else if models.downloaded {
+                                Text(UXText.text(models.usesParakeet ? "models.status.inUse" : "models.status.downloaded"))
+                                    .font(.system(size:11.5,weight:.medium)).foregroundStyle(models.usesParakeet ? ZirmetoTheme.success : ZirmetoTheme.ink2)
+                            }
+                        }
+                        Spacer(minLength:4)
+                        if models.progress != nil {
+                            Button(UXText.text("common.cancel")) { models.cancelDownload() }.accessibilityIdentifier("settings-cancel-model")
+                        } else if models.downloaded {
+                            Button(UXText.text("models.remove")) { models.requestRemoval() }
+                                .buttonStyle(.borderless)
+                                .font(.system(size:12))
+                                .foregroundStyle(ZirmetoTheme.ink2)
+                                .padding(.top,2)
+                                .disabled(!models.canRemove)
+                                .accessibilityIdentifier("settings-remove-parakeet")
+                        } else {
+                            Button(UXText.text(models.failedDownload ? "common.retry" : "models.download")) { models.download() }
+                                .disabled(models.busy || models.setupBusy).accessibilityIdentifier("settings-download-parakeet")
+                        }
+                    }.padding(.horizontal,12).padding(.vertical,10).frame(maxWidth:.infinity,alignment:.leading)
+                        .accessibilityElement(children:.contain).accessibilityIdentifier("settings-parakeet-row")
                 }.background(ZirmetoTheme.surface,in:RoundedRectangle(cornerRadius:10))
                     .clipShape(RoundedRectangle(cornerRadius:10))
                     .overlay(RoundedRectangle(cornerRadius:10).stroke(ZirmetoTheme.lineSoft,lineWidth:1))
@@ -525,11 +505,6 @@ private struct SettingsTranscriptionView: View {
                 SavedVoicesSettingsRow().padding(10).frame(minHeight:40)
             }
         }.task {
-            let url = Bundle.main.url(forResource:"whistle",withExtension:"cact",subdirectory:"Whistle")
-            let bytes = await Task.detached(priority:.utility) {
-                url.flatMap { try? $0.resourceValues(forKeys:[.fileSizeKey]).fileSize }
-            }.value
-            if let bytes { weightSize = LibraryFormat.size(bytes:Int64(bytes)) }
             (downloadBytes, installedBytes, cohereDownloadBytes, cohereInstalledBytes) = await Task.detached(priority:.utility) {
                 (
                     SpeechModelController.downloadBytes,

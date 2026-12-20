@@ -98,10 +98,11 @@ import ZirmetoWhistle
             do { _=try await client.install(appData:SpeechModelController.appData,voices:true) }
             catch is CancellationError {}
             catch {
-                message=UXText.text("errors.modelDownloadFailed.line",["model":UXText.text("models.recogniseVoices.name")])
+                message=UXText.mac("models.downloadFailed",["model":UXText.text("models.recogniseVoices.name")])
             }
             downloading=false; self.client=nil; downloadTask=nil
             await refresh()
+            await SpeechModelController.shared.refreshSetupPlanOnly()
         }
     }
     func cancelDownload() { downloadTask?.cancel(); client?.cancel() }
@@ -124,6 +125,7 @@ import ZirmetoWhistle
                 // The installer owns locking and removal of model revisions.
                 try await ModelDownloader(appData:SpeechModelController.appData,userAgent:ModelUserAgent.app()).remove(.savedVoices)
                 modelReady=false
+                await SpeechModelController.shared.refreshSetupPlanOnly()
             } catch { message=UXText.text("savedVoices.changeFailed") }
             busy=false
         }
@@ -356,8 +358,8 @@ import ZirmetoWhistle
                 _ = try await client.install(appData: SpeechModelController.appData, target: .nemotronDiarization)
             } catch is CancellationError {}
             catch {
-                message = UXText.text(
-                    "errors.modelDownloadFailed.line",
+                message = UXText.mac(
+                    "models.downloadFailed",
                     ["model": UXText.text("models.tellSpeakersApart.name")]
                 )
             }
@@ -365,6 +367,7 @@ import ZirmetoWhistle
             self.client = nil
             downloadTask = nil
             await refresh()
+            await SpeechModelController.shared.refreshSetupPlanOnly()
         }
     }
 
@@ -395,9 +398,10 @@ import ZirmetoWhistle
             do {
                 try await ModelDownloader(appData: SpeechModelController.appData, userAgent: ModelUserAgent.app()).remove(.nemotronDiarization)
                 modelReady = false
+                await SpeechModelController.shared.refreshSetupPlanOnly()
             } catch {
-                message = UXText.text(
-                    "errors.modelDownloadFailed.line",
+                message = UXText.mac(
+                    "models.downloadFailed",
                     ["model": UXText.text("models.tellSpeakersApart.name")]
                 )
             }

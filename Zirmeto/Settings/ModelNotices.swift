@@ -11,10 +11,11 @@ import ZirmetoModels
     }
     static var files: [URL] {
         let paths = [("Zstandard-LICENSE","txt","Licenses"),
-                     ("NOTICE",nil,"Whistle"),("LICENSE",nil,"Whistle"),("Silero-LICENSE",nil,"Whistle"),
+                     ("Silero-LICENSE",nil,"Whistle"),
                      ("ONNXRuntime-LICENSE",nil,"Whistle"),("ONNXRuntime-ThirdPartyNotices","txt","Whistle"),
                      ("Sherpa-LICENSE",nil,"Parakeet"),("ONNXRuntime-LICENSE",nil,"Parakeet"),
-                     ("ONNXRuntime-ThirdPartyNotices","txt","Parakeet")]
+                     ("ONNXRuntime-ThirdPartyNotices","txt","Parakeet"),
+                     ("Transcribe-LICENSE",nil,"Cohere"),("Transcribe-ThirdPartyNotices","md","Cohere")]
         return paths.compactMap { Bundle.main.url(forResource:$0.0,withExtension:$0.1,subdirectory:$0.2) }
 
     }
@@ -25,7 +26,7 @@ import ZirmetoModels
         // paths as credits in the standard About panel.
         let projects: [(String,String,String?,String?)] = [
             (UXText.text("app.name") + " · GPL-3.0-or-later","COPYING",nil,nil),
-            ("Whistle · Apache-2.0","NOTICE",nil,"Whistle"),
+            ("transcribe.cpp · MIT","Transcribe-LICENSE",nil,"Cohere"),
             ("Silero VAD · MIT","Silero-LICENSE",nil,"Whistle"),
             ("ONNX Runtime · MIT","ONNXRuntime-ThirdPartyNotices","txt","Whistle"),
             ("sherpa-onnx · Apache-2.0","Sherpa-LICENSE",nil,"Parakeet"),

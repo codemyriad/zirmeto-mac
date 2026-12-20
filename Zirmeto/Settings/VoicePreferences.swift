@@ -3,8 +3,10 @@ import Foundation
 import Observation
 import ZirmetoLibrary
 
-/// One optional value records both the answer and the future naming default.
-/// Missing means unanswered; false is an explicit Not now or Settings choice.
+/// D-1662 / D-1666: CAM++ saved-voice recognition is included in the default setup
+/// with no separate recognition opt-in prompt. Naming a speaker defaults to saving
+/// their voice unless the user explicitly opted out (`false`) in Settings or turned
+/// off the toggle for that recording.
 @MainActor @Observable final class VoicePreferences {
     static let key = "ZirmetoRememberNamedVoices"
     @ObservationIgnored private let defaults: UserDefaults
@@ -14,9 +16,10 @@ import ZirmetoLibrary
         answer = defaults.object(forKey:Self.key) as? Bool ?? fallback
     }
     var remember: Bool {
-        get { answer ?? false }
+        get { answer ?? true }
         set { defaults.set(newValue,forKey:Self.key); answer = newValue }
     }
     func choice(existing: Bool) -> SpeakerVoiceChoice { SpeakerVoiceChoice(existing:existing,enabled:remember) }
-    func shouldAsk(speakerCount: Int) -> Bool { answer == nil && speakerCount > 1 }
+    /// No second opt-in modal sheet (D-1662 / D-1666).
+    func shouldAsk(speakerCount: Int) -> Bool { false }
 }

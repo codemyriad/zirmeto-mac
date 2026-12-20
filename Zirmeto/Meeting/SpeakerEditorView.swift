@@ -208,6 +208,12 @@ struct SpeakerEditorView:View {
                         .accessibilityIdentifier("speaker-remember-explanation")
                         .font(.system(size:12)).foregroundStyle(ZirmetoTheme.ink2)
                         .fixedSize(horizontal:false,vertical:true)
+                    if canUseRemember {
+                        Text(UXText.mac("speakers.rememberVoice.thisRecordingOnly"))
+                            .accessibilityIdentifier("speaker-remember-this-recording-only")
+                            .font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink3)
+                            .fixedSize(horizontal:false,vertical:true)
+                    }
                 }
                 Spacer(minLength:0)
                 SpeakerRememberSwitch(

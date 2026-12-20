@@ -136,35 +136,33 @@ struct CohereTests {
         #expect(throws: CohereFailure.invalidAudio) { _ = try engine.transcribe(samples: [Float](repeating: 0, count: 480_001)) }
     }
 
-    @Test func cohereNanoNeverAutoPromotesAndFallsBackCleanly() {
+    @Test func cohereNanoIsRecommendedDefaultAndPreservesExplicitParakeetChoice() {
         var adoption = SpeechModelAdoption()
-        #expect(adoption.choice == .whistle)
-        // Cannot select Cohere before verification.
-        adoption.choose(.cohereNano)
-        #expect(adoption.choice == .whistle)
-
-        // Verification makes it selectable without auto-promoting.
-        adoption.cohereVerified(CoherePin.sourceSHA256)
-        #expect(adoption.choice == .whistle)
-
-        // Explicit choice works and survives Parakeet unavailability.
-        adoption.choose(.cohereNano)
         #expect(adoption.choice == .cohereNano)
+        #expect(!adoption.hasReadySpeechModel)
+
+        // Verification makes Cohere Nano ready and active.
+        adoption.cohereVerified(CoherePin.sourceSHA256)
+        #expect(adoption.choice == .cohereNano)
+        #expect(adoption.hasReadySpeechModel)
+
+        // Survives Parakeet unavailability.
         adoption.unavailable()
         #expect(adoption.choice == .cohereNano)
+        #expect(adoption.hasReadySpeechModel)
 
-        // Removing/invalidating Cohere falls back to Whistle.
+        // Removing/invalidating Cohere leaves choice on Cohere (unavailable, no silent switch).
         adoption.cohereUnavailable()
-        #expect(adoption.choice == .whistle)
-        adoption.choose(.cohereNano)
-        #expect(adoption.choice == .whistle)
+        #expect(adoption.choice == .cohereNano)
+        #expect(!adoption.hasReadySpeechModel)
 
-        // Parakeet stays the recommended default when installed alongside Cohere.
+        // Explicit Parakeet choice is preserved when installed alongside Cohere.
         adoption.cohereVerified(CoherePin.sourceSHA256)
-        adoption.verified("parakeet-rev")
+        adoption.verified("parakeet-rev", adoptAsChoice: true)
         #expect(adoption.choice == .parakeet)
         adoption.cohereUnavailable()
         #expect(adoption.choice == .parakeet)
+        #expect(adoption.hasReadySpeechModel)
     }
 
     @Test func recordingDetailsRendersCohereNanoParakeetAndWhistleFromSharedCatalog() {

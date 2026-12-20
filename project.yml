@@ -111,9 +111,6 @@ targets:
       - target: ZirmetoControlHost
         link: false
         embed: false
-      - target: ZirmetoWhistleWorker
-        link: false
-        embed: false
       - target: ZirmetoParakeetWorker
         link: false
         embed: false
@@ -148,7 +145,7 @@ targets:
         outputFiles:
           - "$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/zirmeto-browser-host"
           - "$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/zirmeto-control-host"
-      - name: Bundle pinned Whistle worker and engine
+      - name: Bundle pinned shared VAD runtime
         script: bash "$SRCROOT/scripts/bundle-whistle.sh"
         basedOnDependencyAnalysis: false
       - name: Bundle pinned Parakeet runtime and worker
@@ -340,25 +337,6 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         XPCService:
           ServiceType: Application
-  ZirmetoWhistleWorker:
-    type: tool
-    platform: macOS
-    sources:
-      - path: Sources/zirmeto-whistle-worker
-    dependencies:
-      - package: ZirmetoKit
-        product: ZirmetoWhistle
-      - package: ZirmetoKit
-        product: ZirmetoParakeet
-      - package: ZirmetoKit
-        product: ZirmetoTranscription
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.zirmeto.whistle-worker
-        OTHER_CODE_SIGN_FLAGS: "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)"
-        PRODUCT_NAME: zirmeto-whistle-worker
-        SKIP_INSTALL: true
-        ENABLE_HARDENED_RUNTIME: true
   ZirmetoParakeetWorker:
     type: tool
     platform: macOS
