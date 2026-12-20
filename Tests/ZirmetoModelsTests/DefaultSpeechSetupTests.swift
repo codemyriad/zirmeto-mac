@@ -627,4 +627,34 @@ struct DefaultSpeechSetupTests {
         #expect(controller.failedComponent == nil)
         #expect(controller.plan.isComplete)
     }
+
+    /// R3 Finding 1: Parakeet installed -> remove Cohere -> recording awaits -> select Parakeet
+    /// -> queue is immediately reconsidered (while still respecting the setup gate if setup is busy).
+    @Test @MainActor func selectingInstalledParakeetAfterRemovingCohereReconsidersWaitingRecordings() async throws {
+        let bundle = try SyntheticBundle.create()
+        defer { bundle.cleanup() }
+
+        let harness = AdoptionHarness()
+        let controller = bundle.makeController(harness: harness, installer: { _, _ in })
+
+        // Both Cohere and Parakeet verified; Cohere is currently active.
+        harness.adoption.cohereVerified(ModelPin.cohereNano.sourceSHA256)
+        harness.adoption.verified(ModelPin.parakeetUltra.sourceSHA256, adoptAsChoice: false)
+        #expect(harness.adoption.choice == .cohereNano)
+        #expect(controller.allowsAutomaticTranscription)
+
+        // Remove Cohere: never silently switches to Parakeet, so auto-transcription pauses.
+        harness.adoption.cohereUnavailable()
+        #expect(!controller.allowsAutomaticTranscription)
+
+        // A recording finishes while no active model is ready -> stays unqueued.
+        harness.tryAutoEnqueue(controller: controller, recordingID: "waiting-after-cohere-removal")
+        #expect(harness.enqueuedRecordings.isEmpty)
+
+        // User explicitly selects installed Parakeet -> queue is reconsidered immediately.
+        harness.adoption.choose(.parakeet)
+        controller.reconsiderQueueIfAllowed()
+        #expect(controller.allowsAutomaticTranscription)
+        #expect(harness.enqueuedRecordings == ["waiting-after-cohere-removal"])
+    }
 }

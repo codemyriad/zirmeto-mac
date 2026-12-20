@@ -404,6 +404,7 @@ import ZirmetoTranscription
         }
         persistChoice()
         TranscriptionQueue.shared.preemptFollowerForModelChange()
+        setupController.reconsiderQueueIfAllowed()
     }
 
     func chooseParakeet(_ value: Bool) {
@@ -449,9 +450,7 @@ import ZirmetoTranscription
                 refreshed = true
                 // Explicit user download of optional Parakeet Ultra: adopt if user has no Cohere or chose Parakeet.
                 await adoptVerifiedParakeetInstallation(adoptAsChoice: !cohereDownloaded || usesParakeet)
-                if hasReadySpeechModel {
-                    TranscriptionQueue.shared.consider(LibraryStore.shared.meetings, automatic: true)
-                }
+                setupController.reconsiderQueueIfAllowed()
             } catch is CancellationError { }
             catch {
                 guard generation == token else { return }
@@ -489,9 +488,7 @@ import ZirmetoTranscription
                 adoption.cohereVerified(CoherePin.sourceSHA256)
                 persistChoice()
                 await refreshSetupPlanOnly()
-                if hasReadySpeechModel {
-                    TranscriptionQueue.shared.consider(LibraryStore.shared.meetings, automatic: true)
-                }
+                setupController.reconsiderQueueIfAllowed()
             } catch is CancellationError { }
             catch {
                 guard cohereGeneration == token else { return }

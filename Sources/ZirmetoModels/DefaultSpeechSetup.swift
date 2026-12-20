@@ -306,6 +306,14 @@ public enum DefaultSpeechSetupCoordinator {
         plan = newPlan
     }
 
+    /// Reconsiders awaiting Library recordings whenever automatic transcription is allowed
+    /// (for example after explicitly selecting an installed speech model while not mid-setup).
+    public func reconsiderQueueIfAllowed() {
+        if allowsAutomaticTranscription {
+            onReconsiderQueue()
+        }
+    }
+
     /// Offline inventory refresh (zero network calls). Updates plan and Cohere verification
     /// state, and reconsiders queued recordings if automatic transcription just became allowed.
     public func refreshInventory(verifyCohereHashes: Bool = true, verifySpeakerHashes: Bool = true) async {
