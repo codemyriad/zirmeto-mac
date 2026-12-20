@@ -163,6 +163,10 @@ import ZirmetoTranscription
         setupController.dismissBanner()
     }
 
+    func presentSetupBanner() {
+        setupController.presentBanner()
+    }
+
     func transcriptionFinished(engine: String, succeeded: Bool) {
         // Retained as a hook for telemetry-free post-transcription state if needed.
         _ = (engine, succeeded)

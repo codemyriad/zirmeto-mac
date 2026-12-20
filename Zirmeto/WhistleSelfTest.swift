@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #if DEBUG
 import AppKit
+import CryptoKit
 import ZirmetoWhistle
 import Darwin
 
@@ -33,6 +34,7 @@ import Darwin
             }
             let required = [
                 "Contents/Resources/Whistle/silero_vad.onnx",
+                "Contents/Resources/Whistle/bundle-sha256.json",
                 "Contents/Frameworks/libonnxruntime.1.23.2.dylib",
                 "Contents/Resources/Cohere/model-manifest.json",
                 "Contents/MacOS/zirmeto-cohere-worker",
@@ -43,10 +45,28 @@ import Darwin
                     throw WhistleFailure.runtime("missing required bundled runtime asset: " + rel)
                 }
             }
+            let manifestURL = bundle.appendingPathComponent("Contents/Resources/Whistle/bundle-sha256.json")
+            let manifest = try JSONDecoder().decode(
+                [String: String].self,
+                from: WhistleIO.readRegular(manifestURL, maximum: 65_536)
+            )
+            let vadModelURL = bundle.appendingPathComponent("Contents/Resources/Whistle/silero_vad.onnx")
+            let vadLibraryURL = bundle.appendingPathComponent("Contents/Frameworks/libonnxruntime.1.23.2.dylib")
+            let sha256: (Data) -> String = { data in
+                SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            }
+            let vadModelSHA = sha256(try WhistleIO.readRegular(vadModelURL, maximum: 3_000_000))
+            let vadLibrarySHA = sha256(try WhistleIO.readRegular(vadLibraryURL, maximum: 128 << 20))
+            let pinnedSileroSHA = "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+            guard vadModelSHA == pinnedSileroSHA,
+                  manifest["silero_vad.onnx"] == pinnedSileroSHA,
+                  manifest["libonnxruntime.1.23.2.dylib"] == vadLibrarySHA else {
+                throw WhistleFailure.runtime("bundled VAD asset checksum mismatch against bundle-sha256.json")
+            }
             let report: [String: Any] = [
                 "whistleRetired": true,
                 "noBundledCohereWeights": true,
-                "bundledVADPipeline": true,
+                "bundledVADAssetsVerified": true,
                 "cohereAndParakeetWorkersPresent": true
             ]
             try WhistleIO.write(JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]) + Data([10]), to: STDOUT_FILENO)

@@ -302,6 +302,14 @@ public enum DefaultSpeechSetupCoordinator {
         defaults.set(true, forKey: Self.dismissedPreferenceKey)
     }
 
+    /// Surfaces the unified setup banner (for example when the user explicitly triggers
+    /// Write down or import-with-write-down before any speech model is installed),
+    /// clearing any prior "Not now" dismissal.
+    public func presentBanner() {
+        dismissal.reset()
+        defaults.set(false, forKey: Self.dismissedPreferenceKey)
+    }
+
     public func updatePlan(_ newPlan: DefaultSpeechSetupPlan) {
         plan = newPlan
     }
@@ -432,5 +440,66 @@ public enum DefaultSpeechSetupCoordinator {
 
     public func waitForOperation() async {
         await operation?.value
+    }
+}
+
+/// D-1662 / D-1666: Production queue-gating and no-model decision rules shared by
+/// `TranscriptionQueue` and `LibraryImportCoordinator` so recordings wait for setup
+/// instead of being marked `.failed` when no speech model is installed.
+public enum SpeechTranscriptionGate {
+    public enum TranscriptStatus: String, Sendable, Equatable, CaseIterable {
+        case none
+        case queued
+        case running
+        case done
+        case failed
+        case damaged
+    }
+
+    public enum AutomaticDecision: Sendable, Equatable {
+        case enqueue
+        case skipRecordOnly
+        case waitForSpeechModel
+    }
+
+    public enum ExplicitWriteDownDecision: Sendable, Equatable {
+        case enqueue
+        case promptSetup
+    }
+
+    public enum MissingModelDisposition: Sendable, Equatable {
+        case deferForSetup
+        case runFixtureWorker
+    }
+
+    /// Automatic scheduling rule for `TranscriptionQueue.consider(_:automatic:)`:
+    /// when `!speechReady`, skip all automatic candidates (`.none`, `.queued`, `.running`)
+    /// so pre-update or pause-for-resume recordings wait until a speech model is ready.
+    public static func automaticDecision(
+        status: TranscriptStatus,
+        recordOnly: Bool,
+        speechReady: Bool
+    ) -> AutomaticDecision {
+        if !speechReady {
+            return .waitForSpeechModel
+        }
+        if recordOnly, status == .none {
+            return .skipRecordOnly
+        }
+        return .enqueue
+    }
+
+    /// Explicit user action (`writeDown` / import with write-down):
+    /// when no speech model is ready, surface the unified setup prompt instead of
+    /// enqueueing a job that has no model to run.
+    public static func explicitWriteDownDecision(hasReadySpeechModel: Bool) -> ExplicitWriteDownDecision {
+        hasReadySpeechModel ? .enqueue : .promptSetup
+    }
+
+    /// Worker launch fallback if a queued job reaches execution without a ready model
+    /// (for example after a model was removed while queued): defer back to waiting
+    /// instead of marking the recording `.failed`.
+    public static func missingModelDisposition(fixtureOverridesWorker: Bool) -> MissingModelDisposition {
+        fixtureOverridesWorker ? .runFixtureWorker : .deferForSetup
     }
 }

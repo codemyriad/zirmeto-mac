@@ -542,6 +542,16 @@ private final class OffMainModelBox: @unchecked Sendable {
         known = Set(active.map { [$0.path] } ?? [])
         updateRefinementIdle()
     }
+    var fixtureOverridesSpeechReadiness: Bool {
+        #if DEBUG
+        return RecordingFixture.transcribes &&
+            (LibraryLaunchContext.argument("-ZirmetoSlowTranscription") == "YES" ||
+             LibraryLaunchContext.argument("-ZirmetoFailTranscriptionOnce") == "YES")
+        #else
+        return false
+        #endif
+    }
+
     func consider(_ meetings: [LibraryMeeting], automatic: Bool) {
         attemptTracker.reconcile(activePaths: Set(meetings.compactMap { TranscribingPresentation.isActive($0.state) ? $0.folder.path : nil }))
         guard !closing, !paused else { return }
@@ -573,19 +583,24 @@ private final class OffMainModelBox: @unchecked Sendable {
         }
         let candidates = meetings.filter(\.canQueueAutomatically)
             .sorted { ($0.timeSortKey ?? "") < ($1.timeSortKey ?? "") }
-        var speechReady = SpeechModelController.shared.allowsAutomaticTranscription
-        #if DEBUG
-        if RecordingFixture.transcribes,
-           (LibraryLaunchContext.argument("-ZirmetoSlowTranscription") == "YES" ||
-            LibraryLaunchContext.argument("-ZirmetoFailTranscriptionOnce") == "YES") {
-            speechReady = true
-        }
-        #endif
+        let speechReady = SpeechModelController.shared.allowsAutomaticTranscription || fixtureOverridesSpeechReadiness
         for meeting in candidates where !schedulingFailures.contains(meeting.folder.path) {
-            if mode == .recordOnly, meeting.state.transcript == .none { continue }
-            // D-1662 / D-1666: allow offline recording before setup without auto-failing
-            // untranscribed recordings until a speech model is installed.
-            if !speechReady, meeting.state.transcript == .none { continue }
+            let status: SpeechTranscriptionGate.TranscriptStatus
+            switch meeting.state.transcript {
+            case .none: status = .none
+            case .queued: status = .queued
+            case .running: status = .running
+            case .done: status = .done
+            case .failed: status = .failed
+            case .damaged: status = .damaged
+            }
+            // D-1662 / D-1666: while no speech model is ready, skip all automatic candidates
+            // (.none, .queued, .running) so recordings wait for setup instead of failing.
+            guard SpeechTranscriptionGate.automaticDecision(
+                status: status,
+                recordOnly: mode == .recordOnly,
+                speechReady: speechReady
+            ) == .enqueue else { continue }
             if let stopped = userStoppedRevisions[meeting.folder.path], (meeting.metadataRevision ?? -1) <= stopped { continue }
             enqueue(meeting, automatic: true)
         }
@@ -644,7 +659,17 @@ private final class OffMainModelBox: @unchecked Sendable {
     }
     func writeDown(_ detail: MeetingDetailModel) {
         guard !closing, !paused, detail.meeting.canWriteDown else { return }
-        guard let original = detail.fileURL else { enqueue(detail.meeting, retry: detail.meeting.state.transcript == .failed || detail.meeting.hasNoSpeech); return }
+        guard let original = detail.fileURL else {
+            switch SpeechTranscriptionGate.explicitWriteDownDecision(
+                hasReadySpeechModel: SpeechModelController.shared.hasReadySpeechModel || fixtureOverridesSpeechReadiness
+            ) {
+            case .enqueue:
+                enqueue(detail.meeting, retry: detail.meeting.state.transcript == .failed || detail.meeting.hasNoSpeech)
+            case .promptSetup:
+                SpeechModelController.shared.presentSetupBanner()
+            }
+            return
+        }
         LibraryImportCoordinator.shared.open(original,writingDown:true,retaining:detail)
     }
     private func preparePending() {
@@ -707,6 +732,7 @@ private final class OffMainModelBox: @unchecked Sendable {
             var completedSuccessfully = false
             var retryDeferred = false
             var alreadySettled = false
+            var awaitingSpeechModel = false
             #if DEBUG
             var debugOutcome: AttemptOutcome = .failed
             #endif
@@ -835,57 +861,65 @@ private final class OffMainModelBox: @unchecked Sendable {
                         let voiceLease = await SavedVoicesController.shared.leaseForJob()
                         defer { withExtendedLifetime((model, diarizationLease, voiceLease)) {} }
                         let input = try encodeTranscribeRequest(diarization: diarizationLease, voice: voiceLease)
-                        var worker: URL
-                        var arguments: [String]
+                        var worker: URL?
+                        var arguments: [String] = []
                         if let model {
                             worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + model.workerExecutableName)
                             arguments = ["--model", model.lease.directory.path]
                             activeModel = model.engineName
-                        } else if fixtureOverridesWorker {
+                        } else if SpeechTranscriptionGate.missingModelDisposition(fixtureOverridesWorker: fixtureOverridesWorker) == .runFixtureWorker {
                             worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/zirmeto-cohere-worker")
                             arguments = []
                             activeModel = "cohere-nano"
                         } else {
-                            throw TranscriptionFailure.runtime("speech model not installed")
+                            // D-1666: No speech model is installed (e.g. removed while queued).
+                            // Revert to waiting (`none`, unpaused) instead of marking `.failed`
+                            // so the recording is automatically picked up once setup completes.
+                            awaitingSpeechModel = true
+                            try? await Task.detached(priority: .userInitiated) {
+                                try MeetingTranscriber.revertToWaitingIfOwnedAndUnsettled(directory: meeting.folder, id: meeting.id)
+                            }.value
                         }
-                        #if DEBUG
-                        if SettingsFixture.id != nil, let acceptance = fixtureAcceptance {
-                            await acceptance(meeting.folder, activeModel ?? "")
-                        }
-                        if RecordingFixture.transcribes, LibraryLaunchContext.argument("-ZirmetoFailTranscriptionOnce") == "YES", !failedFixtureOnce {
-                            failedFixtureOnce = true; worker = URL(fileURLWithPath: "/usr/bin/false")
-                        }
-                        if RecordingFixture.transcribes, LibraryLaunchContext.argument("-ZirmetoSlowTranscription") == "YES" {
-                            worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/zirmeto-cohere-worker")
-                            arguments = ["--fixture-wait-for-cancellation"]
-                        }
-                        #endif
-                        let result = try await WhistleSubprocess.run(executable: worker, arguments: arguments, environment: WhistleEnvironment.worker(), input: input, timeout: 24 * 60 * 60, onEvent: onProgressEvent)
-                        // Startup model checks fail before the worker can read or edit the meeting.
-                        // Never silently fall back to Whistle or switch models; preserve recording for retry.
-                        if let model, result.status != 0,
-                           (try? JSONDecoder().decode(Response.self, from: result.stdout).code) == "invalid-model" {
-                            await SpeechModelController.shared.invalidModel(engine: model.engine, generation: model.generation)
-                            throw TranscriptionFailure.runtime("speech model invalid or unavailable")
-                        }
-                        guard result.status == 0, result.inputError == nil else { throw TranscriptionFailure.runtime("worker exited") }
-                        let response = try JSONDecoder().decode(Response.self, from: result.stdout)
-                        if let error = response.error {
-                            if error.contains("meeting is already being written down") {
-                                retryDeferred = true
-                                #if DEBUG
-                                debugOutcome = .lockContended
-                                #endif
-                            } else {
-                                throw TranscriptionFailure.runtime(error)
-                            }
-                        } else {
-                            completedSuccessfully = true
+                        if var worker {
                             #if DEBUG
-                            debugOutcome = .completed
+                            if SettingsFixture.id != nil, let acceptance = fixtureAcceptance {
+                                await acceptance(meeting.folder, activeModel ?? "")
+                            }
+                            if RecordingFixture.transcribes, LibraryLaunchContext.argument("-ZirmetoFailTranscriptionOnce") == "YES", !failedFixtureOnce {
+                                failedFixtureOnce = true; worker = URL(fileURLWithPath: "/usr/bin/false")
+                            }
+                            if RecordingFixture.transcribes, LibraryLaunchContext.argument("-ZirmetoSlowTranscription") == "YES" {
+                                worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/zirmeto-cohere-worker")
+                                arguments = ["--fixture-wait-for-cancellation"]
+                            }
                             #endif
+                            let result = try await WhistleSubprocess.run(executable: worker, arguments: arguments, environment: WhistleEnvironment.worker(), input: input, timeout: 24 * 60 * 60, onEvent: onProgressEvent)
+                            // Startup model checks fail before the worker can read or edit the meeting.
+                            // Never silently fall back to Whistle or switch models; preserve recording for retry.
+                            if let model, result.status != 0,
+                               (try? JSONDecoder().decode(Response.self, from: result.stdout).code) == "invalid-model" {
+                                await SpeechModelController.shared.invalidModel(engine: model.engine, generation: model.generation)
+                                throw TranscriptionFailure.runtime("speech model invalid or unavailable")
+                            }
+                            guard result.status == 0, result.inputError == nil else { throw TranscriptionFailure.runtime("worker exited") }
+                            let response = try JSONDecoder().decode(Response.self, from: result.stdout)
+                            if let error = response.error {
+                                if error.contains("meeting is already being written down") {
+                                    retryDeferred = true
+                                    #if DEBUG
+                                    debugOutcome = .lockContended
+                                    #endif
+                                } else {
+                                    throw TranscriptionFailure.runtime(error)
+                                }
+                            } else {
+                                completedSuccessfully = true
+                                #if DEBUG
+                                debugOutcome = .completed
+                                #endif
+                            }
+                            SpeechModelController.shared.transcriptionFinished(engine:activeModel ?? "",succeeded:completedSuccessfully)
                         }
-                        SpeechModelController.shared.transcriptionFinished(engine:activeModel ?? "",succeeded:completedSuccessfully)
                     }
                 }
             } catch is CancellationError {
@@ -933,7 +967,7 @@ private final class OffMainModelBox: @unchecked Sendable {
             if !retryDeferred {
                 LiveTranscriptFeed.shared.clear(folder: meeting.folder)
             }
-            if retryDeferred || alreadySettled { known.remove(meeting.folder.path) }
+            if retryDeferred || alreadySettled || awaitingSpeechModel { known.remove(meeting.folder.path) }
             if completedSuccessfully, !RecordingFixture.transcribes, !closing, !trashing.contains(meeting.folder.path) {
                 refinements.enqueue(folder: meeting.folder, id: meeting.id)
             }

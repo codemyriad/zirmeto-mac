@@ -162,4 +162,27 @@ struct D1666RecordingRecognitionTests {
         #expect(scanned3.state.transcript == .done)
         #expect(scanned3.speakers.allSatisfy { $0.provenance != .recognised && $0.name != "Alice" })
     }
+
+    @Test func revertToWaitingClearsQueuedStatusWithoutMarkingFailed() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ZirmetoD1666RevertWaiting-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let meetingDir = try makeTwoSpeakerMeeting(in: root, title: "Waiting for model")
+        let initial = try #require(LibraryScanner(root: root).scan().meetings.first { $0.folder.lastPathComponent == meetingDir.lastPathComponent })
+        #expect(initial.state.transcript == .none)
+
+        let queued = try MeetingTranscriber.queueIfEligible(directory: meetingDir, id: initial.id, automatic: true, explicitRetry: false)
+        #expect(queued)
+        let afterQueue = try #require(LibraryScanner(root: root).scan().meetings.first { $0.id == initial.id })
+        #expect(afterQueue.state.transcript == .queued)
+
+        // Model disappears before worker launch: revert to waiting (`none`, unpaused, no error).
+        try MeetingTranscriber.revertToWaitingIfOwnedAndUnsettled(directory: meetingDir, id: initial.id)
+        let afterRevert = try #require(LibraryScanner(root: root).scan().meetings.first { $0.id == initial.id })
+        #expect(afterRevert.state.transcript == .none)
+        #expect(!afterRevert.transcriptPaused)
+        #expect(afterRevert.canQueueAutomatically)
+    }
 }

@@ -179,6 +179,24 @@ public enum MeetingTranscriber {
             }
         }
     }
+    /// D-1666: Reverts an unsettled queued/running meeting back to waiting (`none`, unpaused,
+    /// no error) when no speech model is installed so it is never marked `.failed` and is
+    /// automatically picked up once setup completes.
+    public static func revertToWaitingIfOwnedAndUnsettled(directory: URL, id: UUID) throws {
+        _ = try withNonBlockingTranscriptionLock(directory: directory) { canonical in
+            try MeetingMetadataWriter(directory: canonical, id: id).transaction(skippingUnchanged: true) { metadata in
+                guard var transcript = metadata["transcript"] as? [String: Any],
+                      let status = transcript["status"] as? String,
+                      ["queued", "running"].contains(status),
+                      transcript["paused"] as? Bool != true else { return }
+                transcript.removeValue(forKey: "paused")
+                transcript["status"] = "none"
+                metadata["transcript"] = transcript
+                metadata["etaMinutes"] = NSNull()
+                metadata["error"] = NSNull()
+            }
+        }
+    }
     @discardableResult
     public static func stopForUser(directory: URL, id: UUID) throws -> Int64? {
         var stoppedRevision: Int64?

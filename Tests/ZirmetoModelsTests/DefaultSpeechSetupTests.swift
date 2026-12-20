@@ -657,4 +657,122 @@ struct DefaultSpeechSetupTests {
         #expect(controller.allowsAutomaticTranscription)
         #expect(harness.enqueuedRecordings == ["waiting-after-cohere-removal"])
     }
+
+    /// Claude R1 Major #1 (a & d): When `!speechReady`, `SpeechTranscriptionGate` skips ALL
+    /// automatic candidates (`.none`, `.queued`, `.running`) so pre-update or pauseForResume
+    /// recordings never launch without a model or become `.failed`. Once `refreshInventory()`
+    /// verifies Cohere, `onReconsiderQueue` fires and all waiting recordings are enqueued.
+    @Test @MainActor func automaticGateSkipsNoneQueuedAndRunningUntilInventoryReady() async throws {
+        let bundle = try SyntheticBundle.create()
+        defer { bundle.cleanup() }
+        _ = try bundle.installValid(.cohereNano)
+
+        let statuses: [SpeechTranscriptionGate.TranscriptStatus] = [.none, .queued, .running]
+        for status in statuses {
+            #expect(SpeechTranscriptionGate.automaticDecision(status: status, recordOnly: false, speechReady: false) == .waitForSpeechModel)
+            #expect(SpeechTranscriptionGate.automaticDecision(status: status, recordOnly: true, speechReady: false) == .waitForSpeechModel)
+        }
+
+        let harness = AdoptionHarness()
+        var waiting: [(id: String, status: SpeechTranscriptionGate.TranscriptStatus)] = [
+            ("rec-none", .none),
+            ("rec-queued", .queued),
+            ("rec-running", .running)
+        ]
+        var enqueued: [String] = []
+        let controller = DefaultSpeechSetupController(
+            appData: { bundle.appData },
+            cohereManifest: { bundle.cohereManifest },
+            voiceManifest: { bundle.voiceManifest },
+            defaults: bundle.defaults,
+            installer: { _, _ in },
+            onRefreshSpeakers: {},
+            onCohereVerified: { valid in
+                if valid {
+                    harness.adoption.cohereVerified(ModelPin.cohereNano.sourceSHA256)
+                } else {
+                    harness.adoption.cohereUnavailable()
+                }
+            },
+            isSpeechReady: { harness.adoption.hasReadySpeechModel },
+            onReconsiderQueue: {
+                for item in waiting {
+                    if SpeechTranscriptionGate.automaticDecision(
+                        status: item.status,
+                        recordOnly: false,
+                        speechReady: harness.adoption.hasReadySpeechModel
+                    ) == .enqueue {
+                        enqueued.append(item.id)
+                    }
+                }
+                waiting.removeAll { enqueued.contains($0.id) }
+            }
+        )
+
+        // Before inventory finishes, none of .none/.queued/.running may enqueue.
+        for item in waiting {
+            #expect(SpeechTranscriptionGate.automaticDecision(
+                status: item.status,
+                recordOnly: false,
+                speechReady: controller.allowsAutomaticTranscription
+            ) == .waitForSpeechModel)
+        }
+        #expect(enqueued.isEmpty)
+
+        // Inventory verifies Cohere -> reconsider fires -> all three waiting states enqueue.
+        await controller.refreshInventory()
+        #expect(controller.allowsAutomaticTranscription)
+        #expect(enqueued == ["rec-none", "rec-queued", "rec-running"])
+
+        // When ready + recordOnly, `.none` is skipped while `.queued`/`.running` proceed.
+        #expect(SpeechTranscriptionGate.automaticDecision(status: .none, recordOnly: true, speechReady: true) == .skipRecordOnly)
+        #expect(SpeechTranscriptionGate.automaticDecision(status: .queued, recordOnly: true, speechReady: true) == .enqueue)
+        #expect(SpeechTranscriptionGate.automaticDecision(status: .running, recordOnly: true, speechReady: true) == .enqueue)
+    }
+
+    /// Claude R1 Major #1 (b & c): Explicit Write down / import before setup surfaces the
+    /// unified setup prompt (clearing prior "Not now" dismissal) instead of queueing a failing
+    /// job, and missing-model worker launch defers for setup instead of marking `.failed`.
+    @Test @MainActor func explicitWriteDownWithoutModelPromptsSetupAndMissingModelDefers() async throws {
+        let bundle = try SyntheticBundle.create()
+        defer { bundle.cleanup() }
+
+        let downloads = LockedRecorder<DefaultSpeechSetupPlan.ComponentKind>()
+        let harness = AdoptionHarness()
+        let controller = bundle.makeController(harness: harness, installer: { kind, _ in
+            downloads.append(kind)
+        })
+
+        await controller.refreshInventory()
+        #expect(controller.showsBanner)
+
+        // User previously tapped "Not now".
+        controller.dismissBanner()
+        #expect(!controller.showsBanner)
+        #expect(bundle.defaults.bool(forKey: DefaultSpeechSetupController.dismissedPreferenceKey))
+
+        // User explicitly taps Write down (or imports with write-down) while no model is ready.
+        let decision = SpeechTranscriptionGate.explicitWriteDownDecision(
+            hasReadySpeechModel: harness.adoption.hasReadySpeechModel
+        )
+        #expect(decision == .promptSetup)
+        if decision == .promptSetup {
+            controller.presentBanner()
+        }
+
+        // Banner reappears, dismissal cleared, and zero unsolicited downloads started.
+        #expect(controller.showsBanner)
+        #expect(!bundle.defaults.bool(forKey: DefaultSpeechSetupController.dismissedPreferenceKey))
+        #expect(downloads.values.isEmpty)
+
+        // Missing-model worker disposition defers for setup (unless debug fixture overrides worker).
+        #expect(SpeechTranscriptionGate.missingModelDisposition(fixtureOverridesWorker: false) == .deferForSetup)
+        #expect(SpeechTranscriptionGate.missingModelDisposition(fixtureOverridesWorker: true) == .runFixtureWorker)
+
+        // Once a speech model is ready, explicit Write down proceeds to enqueue.
+        harness.adoption.cohereVerified(ModelPin.cohereNano.sourceSHA256)
+        #expect(SpeechTranscriptionGate.explicitWriteDownDecision(
+            hasReadySpeechModel: harness.adoption.hasReadySpeechModel
+        ) == .enqueue)
+    }
 }
