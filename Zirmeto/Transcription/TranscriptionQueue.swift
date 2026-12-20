@@ -873,8 +873,9 @@ private final class OffMainModelBox: @unchecked Sendable {
                             activeModel = "cohere-nano"
                         } else {
                             // D-1666: No speech model is installed (e.g. removed while queued).
-                            // Revert to waiting (`none`, unpaused) instead of marking `.failed`
-                            // so the recording is automatically picked up once setup completes.
+                            // Preserve unpaused `queued` status instead of marking `.failed` so
+                            // the readiness gate holds it until setup completes and received /
+                            // record-only explicitly queued recordings resume automatically.
                             awaitingSpeechModel = true
                             try? await Task.detached(priority: .userInitiated) {
                                 try MeetingTranscriber.revertToWaitingIfOwnedAndUnsettled(directory: meeting.folder, id: meeting.id)

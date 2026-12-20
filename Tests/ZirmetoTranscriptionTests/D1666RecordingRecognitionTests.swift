@@ -2,6 +2,7 @@
 import Foundation
 import Testing
 @testable import ZirmetoLibrary
+import ZirmetoModels
 @testable import ZirmetoRecording
 @testable import ZirmetoTranscription
 @testable import ZirmetoWhistle
@@ -163,26 +164,63 @@ struct D1666RecordingRecognitionTests {
         #expect(scanned3.speakers.allSatisfy { $0.provenance != .recognised && $0.name != "Alice" })
     }
 
-    @Test func revertToWaitingClearsQueuedStatusWithoutMarkingFailed() throws {
+    @Test func revertToWaitingPreservesQueuedStatusForReceivedAndRecordOnlyRecordings() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("ZirmetoD1666RevertWaiting-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let meetingDir = try makeTwoSpeakerMeeting(in: root, title: "Waiting for model")
-        let initial = try #require(LibraryScanner(root: root).scan().meetings.first { $0.folder.lastPathComponent == meetingDir.lastPathComponent })
-        #expect(initial.state.transcript == .none)
+        // 1. Explicitly queued own recording in record-only mode survives model loss and resumes after setup.
+        let ownDir = try makeTwoSpeakerMeeting(in: root, title: "Record-only explicit queue")
+        let ownInitial = try #require(LibraryScanner(root: root).scan().meetings.first { $0.folder.lastPathComponent == ownDir.lastPathComponent })
+        #expect(ownInitial.state.origin == .own)
+        #expect(ownInitial.state.transcript == .none)
 
-        let queued = try MeetingTranscriber.queueIfEligible(directory: meetingDir, id: initial.id, automatic: true, explicitRetry: false)
-        #expect(queued)
-        let afterQueue = try #require(LibraryScanner(root: root).scan().meetings.first { $0.id == initial.id })
-        #expect(afterQueue.state.transcript == .queued)
+        #expect(try MeetingTranscriber.queueIfEligible(directory: ownDir, id: ownInitial.id, automatic: false, explicitRetry: false))
+        // Simulate running -> model loss -> defer to waiting.
+        try MeetingTranscriber.setStatus(directory: ownDir, id: ownInitial.id, status: "running")
+        try MeetingTranscriber.revertToWaitingIfOwnedAndUnsettled(directory: ownDir, id: ownInitial.id)
 
-        // Model disappears before worker launch: revert to waiting (`none`, unpaused, no error).
-        try MeetingTranscriber.revertToWaitingIfOwnedAndUnsettled(directory: meetingDir, id: initial.id)
-        let afterRevert = try #require(LibraryScanner(root: root).scan().meetings.first { $0.id == initial.id })
-        #expect(afterRevert.state.transcript == .none)
-        #expect(!afterRevert.transcriptPaused)
-        #expect(afterRevert.canQueueAutomatically)
+        let ownAfterRevert = try #require(LibraryScanner(root: root).scan().meetings.first { $0.id == ownInitial.id })
+        #expect(ownAfterRevert.state.transcript == .queued)
+        #expect(!ownAfterRevert.transcriptPaused)
+        #expect(ownAfterRevert.canQueueAutomatically)
+        #expect(SpeechTranscriptionGate.automaticDecision(status: .queued, recordOnly: true, speechReady: false) == .waitForSpeechModel)
+        #expect(SpeechTranscriptionGate.automaticDecision(status: .queued, recordOnly: true, speechReady: true) == .enqueue)
+
+        // 2. Received recording explicitly queued survives model loss and remains auto-queueable after setup.
+        let receivedID = UUID()
+        let receivedDir = root.appendingPathComponent("Received-\(receivedID.uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: receivedDir, withIntermediateDirectories: true)
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let sampleOpus = repoRoot.appendingPathComponent("Tests/ZirmetoKitTests/Conformance/opus/002-plain-audio.opus")
+        try FileManager.default.copyItem(at: sampleOpus, to: receivedDir.appendingPathComponent("original.opus"))
+        try MeetingMetadataWriter(directory: receivedDir, id: receivedID).transaction { metadata in
+            metadata["received"] = [
+                "originalName": "original.opus",
+                "sha256": String(repeating: "a", count: 64),
+                "importedAtMs": Int64(1_700_000_000_000),
+            ] as [String: Any]
+            metadata["title"] = "Received explicit queue"
+        }
+
+        let receivedInitial = try #require(LibraryScanner(root: root).scan().meetings.first { $0.id == receivedID })
+        #expect(receivedInitial.state.origin == .received)
+        #expect(receivedInitial.state.transcript == .none)
+        #expect(!receivedInitial.canQueueAutomatically)
+
+        #expect(try MeetingTranscriber.queueIfEligible(directory: receivedDir, id: receivedInitial.id, automatic: false, explicitRetry: false))
+        try MeetingTranscriber.revertToWaitingIfOwnedAndUnsettled(directory: receivedDir, id: receivedInitial.id)
+
+        let receivedAfterRevert = try #require(LibraryScanner(root: root).scan().meetings.first { $0.id == receivedInitial.id })
+        #expect(receivedAfterRevert.state.origin == .received)
+        #expect(receivedAfterRevert.state.transcript == .queued)
+        #expect(!receivedAfterRevert.transcriptPaused)
+        #expect(receivedAfterRevert.canQueueAutomatically)
+        #expect(SpeechTranscriptionGate.automaticDecision(status: .queued, recordOnly: false, speechReady: false) == .waitForSpeechModel)
+        #expect(SpeechTranscriptionGate.automaticDecision(status: .queued, recordOnly: false, speechReady: true) == .enqueue)
     }
 }
