@@ -101,6 +101,7 @@ do {
                 recognize: { pcm in
                     let dur = max(0.5, Double(pcm.count) / 16000.0)
                     return WhistleTranscript(
+                        text: "Fixture transcript",
                         language: "en",
                         words: [
                             .init(word: "Fixture", start: 0.1, end: min(0.5, dur * 0.4), probability: 0.99),
