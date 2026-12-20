@@ -1106,10 +1106,11 @@ final class LibraryBoards: XCTestCase {
     @MainActor func testSettingsTranscriptionModelChoices() throws {
         let app = try launch("settings-transcription",fixture:"main",extra:["-ZirmetoSettingsID",UUID().uuidString]); defer { app.terminate() }
         let window = app.windows["zirmeto-settings-window"]
-        XCTAssertTrue(window.descendants(matching:.any).matching(identifier:"settings-whistle-row").firstMatch.waitForExistence(timeout:20),app.debugDescription)
+        XCTAssertTrue(window.descendants(matching:.any).matching(identifier:"settings-cohere-row").firstMatch.waitForExistence(timeout:20),app.debugDescription)
         XCTAssertTrue(window.descendants(matching:.any).matching(identifier:"settings-speech-models-ready").firstMatch.waitForExistence(timeout:20),app.debugDescription)
         XCTAssertTrue(text("Transcription",in:window))
         XCTAssertTrue(text("Transcribed on this computer. Your meetings never leave it.",in:window))
+        XCTAssertTrue(window.buttons["settings-download-cohere"].waitForExistence(timeout:5))
         XCTAssertTrue(window.buttons["settings-download-parakeet"].waitForExistence(timeout:5))
         XCTAssertTrue(window.descendants(matching:.any).matching(identifier:"settings-semantic-row").firstMatch.waitForExistence(timeout:5))
         XCTAssertTrue(window.buttons["settings-download-semantic"].exists)
@@ -1120,48 +1121,49 @@ final class LibraryBoards: XCTestCase {
         let parakeet = window.radioButtons["settings-parakeet-radio"]
         XCTAssertTrue(parakeet.waitForExistence(timeout:5),app.debugDescription)
         XCTAssertFalse(parakeet.isEnabled)
-        let whistle = window.radioButtons["settings-whistle-radio"]
-        XCTAssertTrue(whistle.exists && whistle.isEnabled)
-        XCTAssertEqual(String(describing:try XCTUnwrap(whistle.value)),"1")
+        let cohere = window.radioButtons["settings-cohere-radio"]
+        XCTAssertTrue(cohere.exists)
+        XCTAssertFalse(cohere.isEnabled)
+        XCTAssertEqual(String(describing:try XCTUnwrap(cohere.value)),"1")
         XCTAssertTrue(text("444 MB download",in:window))
         XCTAssertFalse(text("To check for updates. No meeting data is sent.",in:window))
         capture(window,name:"settings-transcription")
     }
     @MainActor func testParakeetRecommendationCapabilityAndPersistedDismissal() throws {
-        let low = try launch("settings-transcription",fixture:"main",extra:["-ZirmetoSettingsID",UUID().uuidString,
-            "-ZirmetoSpeechMemoryBytes",String((UInt64(8) << 30)-1)])
-        let lowWindow = low.windows["zirmeto-settings-window"]
-        XCTAssertTrue(lowWindow.descendants(matching:.any).matching(identifier:"settings-speech-models-ready").firstMatch.waitForExistence(timeout:20),low.debugDescription)
-        XCTAssertFalse(lowWindow.descendants(matching:.any).matching(identifier:"settings-parakeet-suggestion").firstMatch.exists)
-        low.terminate()
         for (language,locale) in [("en-GB","en_GB"),("fr-FR","fr_FR"),("pt-PT","pt_PT")] {
             let identity = UUID().uuidString
             let arguments = ["-ZirmetoSettingsID",identity,"-ZirmetoSpeechMemoryBytes",String(UInt64(8) << 30)]
             let app = try launch("settings-transcription",fixture:"main",extra:arguments,language:language,locale:locale)
             let window = app.windows["zirmeto-settings-window"]
             XCTAssertTrue(window.descendants(matching:.any).matching(identifier:"settings-speech-models-ready").firstMatch.waitForExistence(timeout:20),app.debugDescription)
-            let card = window.descendants(matching:.any).matching(identifier:"settings-parakeet-suggestion").firstMatch
+            let card = window.descendants(matching:.any).matching(identifier:"settings-default-setup").firstMatch
             XCTAssertTrue(card.waitForExistence(timeout:5),app.debugDescription)
-            XCTAssertTrue(card.descendants(matching:.staticText).allElementsBoundByIndex.contains { element in
-                String(describing:element.value ?? element.label).contains("444")
+            XCTAssertTrue(card.descendants(matching:.any).allElementsBoundByIndex.contains { element in
+                String(describing:element.value ?? element.label).contains("390")
             },card.debugDescription)
-            XCTAssertTrue(window.buttons["settings-parakeet-suggestion-download"].isHittable)
+            XCTAssertTrue(window.buttons["settings-setup-download"].isHittable)
             capture(window,name:"settings-parakeet-recommendation-"+language)
-            // SwiftUI's link button style exposes this action as an AX link.
-            // Match its identifier independently of the platform element role.
-            let notNow = window.descendants(matching:.any).matching(identifier:"settings-parakeet-not-now").firstMatch
-            XCTAssertTrue(notNow.waitForExistence(timeout:5),window.debugDescription)
-            XCTAssertTrue(notNow.isHittable)
-            notNow.click()
-            let hidden = NSPredicate { _,_ in !card.exists }
-            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:hidden,object:nil)],timeout:5),.completed)
             app.terminate()
-            let relaunched = try launch("settings-transcription",fixture:"main",extra:arguments,language:language,locale:locale)
-            let restored = relaunched.windows["zirmeto-settings-window"]
-            XCTAssertTrue(restored.descendants(matching:.any).matching(identifier:"settings-speech-models-ready").firstMatch.waitForExistence(timeout:20),relaunched.debugDescription)
-            XCTAssertFalse(restored.descendants(matching:.any).matching(identifier:"settings-parakeet-suggestion").firstMatch.exists)
-            relaunched.terminate()
         }
+        // Persisted "Not now" dismissal on the Library unified setup banner.
+        let dismissIdentity = UUID().uuidString
+        let dismissArgs = ["-ZirmetoSettingsID",dismissIdentity]
+        let library = try launch("library",fixture:"main",extra:dismissArgs)
+        let libraryWindow = library.windows["zirmeto-library-window"]
+        let banner = libraryWindow.descendants(matching:.any).matching(identifier:"library-default-setup").firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout:20),library.debugDescription)
+        let notNow = libraryWindow.descendants(matching:.any).matching(identifier:"library-setup-not-now").firstMatch
+        XCTAssertTrue(notNow.waitForExistence(timeout:5),libraryWindow.debugDescription)
+        XCTAssertTrue(notNow.isHittable)
+        notNow.click()
+        let hidden = NSPredicate { _,_ in !banner.exists }
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:hidden,object:nil)],timeout:5),.completed)
+        library.terminate()
+        let relaunched = try launch("library",fixture:"main",extra:dismissArgs)
+        let restored = relaunched.windows["zirmeto-library-window"]
+        XCTAssertTrue(restored.outlines.firstMatch.waitForExistence(timeout:20),relaunched.debugDescription)
+        XCTAssertFalse(restored.descendants(matching:.any).matching(identifier:"library-default-setup").firstMatch.exists)
+        relaunched.terminate()
     }
     @MainActor func testSettingsRecordingPreferenceAndTabs() throws {
         let app = try launch("settings-recording",fixture:"main",extra:["-ZirmetoSettingsID",UUID().uuidString]); defer { app.terminate() }
@@ -1705,7 +1707,7 @@ final class LibraryBoards: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 10), app.debugDescription)
         capture(window, name: "qa-saved-voices")
         back.click()
-        XCTAssertTrue(window.descendants(matching: .any)["settings-whistle-row"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(window.descendants(matching: .any)["settings-cohere-row"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
     /// D-1055: retain rendered evidence without navigating away to refresh a row.
