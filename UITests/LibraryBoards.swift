@@ -1162,6 +1162,19 @@ final class LibraryBoards: XCTestCase {
         let relaunched = try launch("library",fixture:"main",extra:dismissArgs)
         let restored = relaunched.windows["zirmeto-library-window"]
         XCTAssertTrue(restored.outlines.firstMatch.waitForExistence(timeout:20),relaunched.debugDescription)
+        // Open Settings -> Transcription and wait for `settings-default-setup` so we know
+        // asynchronous model inventory has completed before asserting the Library banner stays hidden.
+        relaunched.typeKey(",",modifierFlags:.command)
+        let settingsWindow = relaunched.windows["zirmeto-settings-window"]
+        let transcriptionTab = settingsWindow.toolbars.buttons["Transcription"]
+        XCTAssertTrue(transcriptionTab.waitForExistence(timeout:10),relaunched.debugDescription)
+        transcriptionTab.click()
+        XCTAssertTrue(
+            settingsWindow.descendants(matching:.any).matching(identifier:"settings-default-setup").firstMatch.waitForExistence(timeout:20),
+            relaunched.debugDescription
+        )
+        relaunched.typeKey("w",modifierFlags:.command)
+        XCTAssertTrue(restored.outlines.firstMatch.waitForExistence(timeout:5),relaunched.debugDescription)
         XCTAssertFalse(restored.descendants(matching:.any).matching(identifier:"library-default-setup").firstMatch.exists)
         relaunched.terminate()
     }
