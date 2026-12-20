@@ -206,6 +206,12 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
                 let window = app.windows["zirmeto-library-window"]
                 let meetingDate = inlineDateElement(in: window)
                 XCTAssertTrue(meetingDate.waitForExistence(timeout: 20), app.debugDescription)
+                let dismissSetup = window.buttons["library-setup-not-now"]
+                if dismissSetup.exists && dismissSetup.isHittable {
+                    dismissSetup.click()
+                    let gone = NSPredicate { _, _ in !window.descendants(matching: .any)["library-default-setup"].exists }
+                    _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 5)
+                }
                 let meetingDateFrame = meetingDate.frame
 
                 window.buttons["toolbar-record"].firstMatch.click()
