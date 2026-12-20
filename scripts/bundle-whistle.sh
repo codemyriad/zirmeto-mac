@@ -24,6 +24,10 @@ rm -f "$destination/libneedle3.dylib" "$destination/unsigned-sha256.json"
 rm -f "$frameworks/libneedle3.dylib"
 rm -f "$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/zirmeto-whistle-worker"
 rm -f "${destination%/Whistle}/zirmeto-whistle-worker" "${destination%/Whistle}/zirmeto-browser-host"
+if [ "${CONFIGURATION:-}" = Debug ]; then
+    cp "$SRCROOT/Tests/ZirmetoWhistleTests/Fixtures/jfk.wav" "$destination/jfk.wav"
+    cp "$SRCROOT/Tests/ZirmetoWhistleTests/Fixtures/jfk.txt" "$destination/jfk.txt"
+fi
 if [ "${CODE_SIGNING_ALLOWED:-NO}" = YES ]; then
     identity="${EXPANDED_CODE_SIGN_IDENTITY:--}"
     if [ -z "$identity" ]; then identity=-; fi

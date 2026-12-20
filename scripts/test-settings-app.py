@@ -35,7 +35,7 @@ preferences[preferences.index('--settings-self-test')] = '--voice-preferences-se
 proof = subprocess.run(preferences,env=dict(os.environ,ZIRMETO_HOSTED_SCREENSHOTS='1'),capture_output=True,text=True,timeout=60)
 assert proof.returncode == 0,(proof.returncode,proof.stdout,proof.stderr)
 preference_report = json.loads(proof.stdout)
-assert all(preference_report.get(key) is True for key in ('questionOnlyForMultipleSpeakers','notNowPersists','enablePersists','settingsChoicePersists','existingVoicesPreserved','missingPreparationPreserved')),preference_report
+assert all(preference_report.get(key) is True for key in ('noSecondOptIn','defaultEnabled','optOutPersists','enablePersists','existingVoicesPreserved','missingPreparationPreserved')),preference_report
 args.output.with_name('voice-preferences.json').write_text(json.dumps(preference_report,indent=2)+'\n')
 resume=[x for x in command]
 resume[resume.index('--settings-self-test')]='--settings-resume-moves-self-test'

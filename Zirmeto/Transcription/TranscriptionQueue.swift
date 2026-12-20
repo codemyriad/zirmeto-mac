@@ -573,7 +573,14 @@ private final class OffMainModelBox: @unchecked Sendable {
         }
         let candidates = meetings.filter(\.canQueueAutomatically)
             .sorted { ($0.timeSortKey ?? "") < ($1.timeSortKey ?? "") }
-        let speechReady = SpeechModelController.shared.hasReadySpeechModel
+        var speechReady = SpeechModelController.shared.hasReadySpeechModel
+        #if DEBUG
+        if RecordingFixture.transcribes,
+           (LibraryLaunchContext.argument("-ZirmetoSlowTranscription") == "YES" ||
+            LibraryLaunchContext.argument("-ZirmetoFailTranscriptionOnce") == "YES") {
+            speechReady = true
+        }
+        #endif
         for meeting in candidates where !schedulingFailures.contains(meeting.folder.path) {
             if mode == .recordOnly, meeting.state.transcript == .none { continue }
             // D-1662 / D-1666: allow offline recording before setup without auto-failing
@@ -823,16 +830,24 @@ private final class OffMainModelBox: @unchecked Sendable {
                         }
                         SpeechModelController.shared.transcriptionFinished(engine: activeModel ?? "", succeeded: completedSuccessfully)
                     } else {
-                        guard let model = try await SpeechModelController.shared.modelForNewJob() else {
-                            throw TranscriptionFailure.runtime("speech model not installed")
-                        }
+                        let model = try await SpeechModelController.shared.modelForNewJob()
                         let diarizationLease = await DiarizationModelController.shared.leaseForJob()
                         let voiceLease = await SavedVoicesController.shared.leaseForJob()
                         defer { withExtendedLifetime((model, diarizationLease, voiceLease)) {} }
                         let input = try encodeTranscribeRequest(diarization: diarizationLease, voice: voiceLease)
-                        var worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + model.workerExecutableName)
-                        var arguments: [String] = ["--model", model.lease.directory.path]
-                        activeModel = model.engineName
+                        var worker: URL
+                        var arguments: [String]
+                        if let model {
+                            worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/" + model.workerExecutableName)
+                            arguments = ["--model", model.lease.directory.path]
+                            activeModel = model.engineName
+                        } else if fixtureOverridesWorker {
+                            worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/zirmeto-cohere-worker")
+                            arguments = []
+                            activeModel = "cohere-nano"
+                        } else {
+                            throw TranscriptionFailure.runtime("speech model not installed")
+                        }
                         #if DEBUG
                         if SettingsFixture.id != nil, let acceptance = fixtureAcceptance {
                             await acceptance(meeting.folder, activeModel ?? "")
@@ -841,13 +856,14 @@ private final class OffMainModelBox: @unchecked Sendable {
                             failedFixtureOnce = true; worker = URL(fileURLWithPath: "/usr/bin/false")
                         }
                         if RecordingFixture.transcribes, LibraryLaunchContext.argument("-ZirmetoSlowTranscription") == "YES" {
+                            worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/zirmeto-cohere-worker")
                             arguments = ["--fixture-wait-for-cancellation"]
                         }
                         #endif
                         let result = try await WhistleSubprocess.run(executable: worker, arguments: arguments, environment: WhistleEnvironment.worker(), input: input, timeout: 24 * 60 * 60, onEvent: onProgressEvent)
                         // Startup model checks fail before the worker can read or edit the meeting.
                         // Never silently fall back to Whistle or switch models; preserve recording for retry.
-                        if result.status != 0,
+                        if let model, result.status != 0,
                            (try? JSONDecoder().decode(Response.self, from: result.stdout).code) == "invalid-model" {
                             await SpeechModelController.shared.invalidModel(engine: model.engine, generation: model.generation)
                             throw TranscriptionFailure.runtime("speech model invalid or unavailable")

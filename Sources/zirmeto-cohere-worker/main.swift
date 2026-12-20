@@ -68,6 +68,15 @@ do {
         #endif
     }
     watchdog.resume(); defer { watchdog.cancel() }
+    #if DEBUG
+    if Array(CommandLine.arguments.dropFirst()) == ["--fixture-wait-for-cancellation"] {
+        // The app's private queue fixtures need a real owned child that cannot
+        // complete because a host-time sleep elapsed. Keep the owner watchdog
+        // running, but load no model and open no audio device.
+        DispatchSemaphore(value: 0).wait()
+        exit(0)
+    }
+    #endif
     SegmentedAudio.removeAbandonedScratch()
     var arguments = Array(CommandLine.arguments.dropFirst())
     var standaloneVAD: URL?
