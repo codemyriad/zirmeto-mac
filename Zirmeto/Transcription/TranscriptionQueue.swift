@@ -573,7 +573,7 @@ private final class OffMainModelBox: @unchecked Sendable {
         }
         let candidates = meetings.filter(\.canQueueAutomatically)
             .sorted { ($0.timeSortKey ?? "") < ($1.timeSortKey ?? "") }
-        var speechReady = SpeechModelController.shared.hasReadySpeechModel
+        var speechReady = SpeechModelController.shared.allowsAutomaticTranscription
         #if DEBUG
         if RecordingFixture.transcribes,
            (LibraryLaunchContext.argument("-ZirmetoSlowTranscription") == "YES" ||

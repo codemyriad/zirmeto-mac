@@ -18,15 +18,16 @@ import ZirmetoTranscription
     private static let adoptedPreference = "ZirmetoParakeetAdoptedRevision"
     private static let announcedPreference = "ZirmetoParakeetAnnouncedRevision"
     private static let pendingAnnouncementPreference = "ZirmetoParakeetPendingAnnouncement"
-    private static let setupDismissedPreference = "ZirmetoDefaultSpeechSetupDismissed"
 
     private var adoption: SpeechModelAdoption
-    private var setupDismissal: SpeechSetupDismissal
 
     var choice: SpeechModelAdoption.Choice { adoption.choice }
     var usesParakeet: Bool { adoption.choice == .parakeet }
     var usesCohereNano: Bool { adoption.choice == .cohereNano }
     var hasReadySpeechModel: Bool { adoption.hasReadySpeechModel }
+    /// D-1666: False while unified default setup is downloading speaker models so recordings
+    /// stopped mid-setup wait until speaker controllers refresh before automatic transcription.
+    var allowsAutomaticTranscription: Bool { setupController.allowsAutomaticTranscription }
     var canAnnounceDefault: Bool { adoption.canAnnounce }
     var hasAnnouncedDefault: Bool { adoption.announcedRevision == ParakeetPin.sourceSHA256 }
 
@@ -59,28 +60,34 @@ import ZirmetoTranscription
     var canRemoveCohere: Bool { cohereDownloaded && !cohereBusy && !setupBusy && cohereProgress == nil }
 
     // Unified default setup (Cohere + Nemotron diarization + CAM++ saved voices)
-    private(set) var setupPlan: DefaultSpeechSetupPlan = DefaultSpeechSetupPlan(components: [])
-    private(set) var setupBusy = false
-    private(set) var setupProgress: Double?
-    private(set) var setupMessage: String?
-    private(set) var setupFailed = false
-
-    var showsSetupBanner: Bool {
-        setupDismissal.showBanner(missingAny: !setupPlan.isComplete && !setupPlan.components.isEmpty, busy: setupBusy)
+    private var setupController: DefaultSpeechSetupController!
+    var setupPlan: DefaultSpeechSetupPlan { setupController.plan }
+    var setupBusy: Bool { setupController.busy }
+    var setupProgress: Double? { setupController.progress }
+    var setupFailed: Bool { setupController.failedComponent != nil }
+    var setupMessage: String? {
+        guard let failed = setupController.failedComponent else { return nil }
+        let failedModelName: String
+        switch failed {
+        case .cohereNano: failedModelName = UXText.text("models.cohereNano.name")
+        case .nemotronDiarization: failedModelName = UXText.text("models.tellSpeakersApart.name")
+        case .savedVoices: failedModelName = UXText.text("models.recogniseVoices.name")
+        }
+        return UXText.mac("setup.partialFailure", ["model": failedModelName])
     }
+
+    var showsSetupBanner: Bool { setupController.showsBanner }
     var anyBusy: Bool { busy || cohereBusy || setupBusy }
 
     @ObservationIgnored private var recommendationSerial: UInt64 = 0
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var cohereGeneration = UUID()
-    @ObservationIgnored private var setupGeneration = UUID()
     @ObservationIgnored private var refreshed = false
     @ObservationIgnored private var client: ModelDownloadClient?
     @ObservationIgnored private var operation: Task<Void, Never>?
     @ObservationIgnored private var cohereClient: ModelDownloadClient?
     @ObservationIgnored private var cohereOperation: Task<Void, Never>?
     @ObservationIgnored private var setupClient: ModelDownloadClient?
-    @ObservationIgnored private var setupOperation: Task<Void, Never>?
     @ObservationIgnored private var inventory: Task<(parakeetValid: Bool, parakeetExists: Bool, cohereValid: Bool, cohereExists: Bool, setupPlan: DefaultSpeechSetupPlan), Never>?
 
     init() {
@@ -99,12 +106,61 @@ import ZirmetoTranscription
             announcedRevision: defaults.string(forKey: Self.announcedPreference),
             pendingAnnouncementRevision: defaults.string(forKey: Self.pendingAnnouncementPreference)
         )
-        setupDismissal = .init(dismissed: defaults.bool(forKey: Self.setupDismissedPreference))
+        let appDataURL = Self.appData
+        setupController = DefaultSpeechSetupController(
+            appData: { appDataURL },
+            cohereManifest: { Bundle.main.url(forResource: "model-manifest", withExtension: "json", subdirectory: "Cohere") },
+            voiceManifest: { Bundle.main.url(forResource: "voice-model-manifest", withExtension: "json", subdirectory: "UX") },
+            defaults: defaults,
+            installer: { [weak self] kind, progress in
+                let target: ModelDownloadClient.Target
+                switch kind {
+                case .cohereNano: target = .cohereNano
+                case .nemotronDiarization: target = .nemotronDiarization
+                case .savedVoices: target = .savedVoices
+                }
+                let client = ModelDownloadClient { fraction in
+                    progress(fraction)
+                }
+                await MainActor.run {
+                    self?.setupClient = client
+                }
+                defer {
+                    Task { @MainActor in
+                        if self?.setupClient === client { self?.setupClient = nil }
+                    }
+                }
+                _ = try await client.install(appData: appDataURL, target: target)
+            },
+            cancelActiveInstall: { [weak self] in
+                Task { @MainActor in self?.setupClient?.cancel() }
+            },
+            onRefreshSpeakers: {
+                await DiarizationModelController.shared.refresh()
+                await SavedVoicesController.shared.refresh()
+            },
+            onCohereVerified: { [weak self] valid in
+                guard let self else { return }
+                self.cohereDownloaded = valid
+                self.refreshed = true
+                if valid {
+                    self.adoption.cohereVerified(CoherePin.sourceSHA256)
+                } else {
+                    self.adoption.cohereUnavailable()
+                }
+                self.persistChoice()
+            },
+            isSpeechReady: { [weak self] in
+                self?.hasReadySpeechModel ?? false
+            },
+            onReconsiderQueue: {
+                TranscriptionQueue.shared.consider(LibraryStore.shared.meetings, automatic: true)
+            }
+        )
     }
 
     func dismissSetupBanner() {
-        setupDismissal.dismiss()
-        RecordingPreferences.defaults.set(true, forKey: Self.setupDismissedPreference)
+        setupController.dismissBanner()
     }
 
     func transcriptionFinished(engine: String, succeeded: Bool) {
@@ -283,12 +339,12 @@ import ZirmetoTranscription
         let cohereToken = cohereGeneration
         let status = await inventory!.value
         guard token == generation, cohereToken == cohereGeneration else { return }
-        let wasReady = hasReadySpeechModel
+        let wasAllowed = allowsAutomaticTranscription
         inventory = nil
         refreshed = true
         downloaded = status.parakeetValid
         cohereDownloaded = status.cohereValid
-        setupPlan = status.setupPlan
+        setupController.updatePlan(status.setupPlan)
 
         if status.parakeetValid {
             await adoptVerifiedParakeetInstallation(adoptAsChoice: false)
@@ -314,8 +370,8 @@ import ZirmetoTranscription
         }
 
         // D-1666: If Library scan completed before asynchronous inventory verification,
-        // reconsider awaiting recordings as soon as a verified speech model becomes ready.
-        if !wasReady && hasReadySpeechModel {
+        // reconsider awaiting recordings as soon as automatic transcription is allowed.
+        if !wasAllowed && allowsAutomaticTranscription {
             TranscriptionQueue.shared.consider(LibraryStore.shared.meetings, automatic: true)
         }
     }
@@ -334,7 +390,7 @@ import ZirmetoTranscription
                 verifyCohereHashes: verifyCohereHashes
             )
         }.value
-        setupPlan = computed.plan
+        setupController.updatePlan(computed.plan)
     }
 
     func choose(_ target: SpeechModelAdoption.Choice) {
@@ -358,110 +414,13 @@ import ZirmetoTranscription
     /// Cohere Transcribe 2 Nano + Nemotron diarization + CAM++ saved-voice recognition.
     func downloadDefaultSetup() {
         guard !setupBusy, !cohereBusy else { return }
-        setupDismissal.reset()
-        RecordingPreferences.defaults.set(false, forKey: Self.setupDismissedPreference)
         cohereRemovalConfirmation.cancel()
         invalidateInventory()
-        setupGeneration = UUID()
-        let token = setupGeneration
-        setupBusy = true
-        setupProgress = 0
-        setupMessage = nil
-        setupFailed = false
-
-        setupOperation = Task {
-            defer {
-                if setupGeneration == token {
-                    setupBusy = false
-                    setupProgress = nil
-                    setupClient = nil
-                    setupOperation = nil
-                }
-            }
-
-            // Recompute exact missing components right before transfer with full hash verification
-            // so verified installs are never re-fetched and same-size corruption is repaired.
-            let appData = Self.appData
-            let cohereManifest = Bundle.main.url(forResource: "model-manifest", withExtension: "json", subdirectory: "Cohere")
-            let voiceManifest = Bundle.main.url(forResource: "voice-model-manifest", withExtension: "json", subdirectory: "UX")
-            let initial = await Task.detached(priority: .utility) {
-                Self.computeSetupPlan(
-                    appData: appData,
-                    cohereManifest: cohereManifest,
-                    voiceManifest: voiceManifest,
-                    verifyCohereHashes: true,
-                    verifySpeakerHashes: true
-                )
-            }.value
-            guard setupGeneration == token else { return }
-            setupPlan = initial.plan
-
-            let outcome = await DefaultSpeechSetupCoordinator.run(
-                plan: initial.plan,
-                install: { [weak self] kind, progress in
-                    let target: ModelDownloadClient.Target
-                    switch kind {
-                    case .cohereNano: target = .cohereNano
-                    case .nemotronDiarization: target = .nemotronDiarization
-                    case .savedVoices: target = .savedVoices
-                    }
-                    let client = ModelDownloadClient { fraction in
-                        progress(fraction)
-                    }
-                    await MainActor.run {
-                        guard let self, self.setupGeneration == token else { return }
-                        self.setupClient = client
-                    }
-                    _ = try await client.install(appData: appData, target: target)
-                },
-                onProgress: { [weak self] overall in
-                    Task { @MainActor in
-                        guard let self, self.setupGeneration == token else { return }
-                        self.setupProgress = overall
-                    }
-                },
-                onComponentInstalled: { [weak self] kind in
-                    await MainActor.run {
-                        guard let self, self.setupGeneration == token else { return }
-                        if kind == .cohereNano {
-                            self.cohereDownloaded = true
-                            self.adoption.cohereVerified(CoherePin.sourceSHA256)
-                            self.persistChoice()
-                        }
-                    }
-                }
-            )
-
-            guard setupGeneration == token else { return }
-            self.setupClient = nil
-            if outcome == .alreadyComplete {
-                cohereDownloaded = true
-                adoption.cohereVerified(CoherePin.sourceSHA256)
-                persistChoice()
-            }
-            await DiarizationModelController.shared.refresh()
-            await SavedVoicesController.shared.refresh()
-            await refreshSetupPlanOnly()
-            refreshed = true
-            if case .partialFailure(let failedKind) = outcome {
-                let failedModelName: String
-                switch failedKind {
-                case .cohereNano: failedModelName = UXText.text("models.cohereNano.name")
-                case .nemotronDiarization: failedModelName = UXText.text("models.tellSpeakersApart.name")
-                case .savedVoices: failedModelName = UXText.text("models.recogniseVoices.name")
-                }
-                setupFailed = true
-                setupMessage = UXText.mac("setup.partialFailure", ["model": failedModelName])
-            }
-            if hasReadySpeechModel {
-                TranscriptionQueue.shared.consider(LibraryStore.shared.meetings, automatic: true)
-            }
-        }
+        setupController.downloadDefaultSetup()
     }
 
     func cancelDefaultSetup() {
-        setupOperation?.cancel()
-        setupClient?.cancel()
+        setupController.cancelDefaultSetup()
     }
 
     func download() {
@@ -795,7 +754,7 @@ import ZirmetoTranscription
     func waitForOperation() async {
         await operation?.value
         await cohereOperation?.value
-        await setupOperation?.value
+        await setupController.waitForOperation()
     }
     func reloadInventory() async {
         refreshed = false

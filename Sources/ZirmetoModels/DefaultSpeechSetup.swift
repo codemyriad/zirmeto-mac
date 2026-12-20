@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
+import Observation
 
 /// D-1662 / D-1666: Unified default setup plan covering Cohere Transcribe 2 Nano,
 /// Nemotron 3 Diarization ("Tell speakers apart"), and CAM++ saved-voice recognition
@@ -118,8 +119,6 @@ public struct DefaultSpeechSetupPlan: Sendable, Equatable {
         formatter.allowsNonnumericFormatting = false
         formatter.includesUnit = true
         formatter.zeroPadsFractionDigits = false
-        // ByteCountFormatter respects Locale.autoupdatingCurrent when formatting,
-        // and we apply MeasurementFormatter for explicit locale overrides in tests.
         if locale.identifier == Locale.autoupdatingCurrent.identifier {
             return formatter.string(fromByteCount: rounded)
         }
@@ -168,9 +167,7 @@ public struct DefaultSpeechSetupPlan: Sendable, Equatable {
     }
 }
 
-/// D-1662 / D-1666: Production sequential installer orchestration for unified default setup.
-/// Shared between `SpeechModelController.downloadDefaultSetup()` and `DefaultSpeechSetupTests`
-/// so consent, cancellation, partial-failure retry, and verified-install reuse are directly tested.
+/// D-1662 / D-1666: Sequential installer execution for unified default setup.
 public enum DefaultSpeechSetupCoordinator {
     public enum Outcome: Sendable, Equatable {
         case alreadyComplete
@@ -217,7 +214,6 @@ public enum DefaultSpeechSetupCoordinator {
                 if firstFailed == nil {
                     firstFailed = component.kind
                 }
-                // Continue remaining components so working parts stay installed.
             }
         }
 
@@ -231,31 +227,202 @@ public enum DefaultSpeechSetupCoordinator {
     }
 }
 
-/// D-1666: Coordinates asynchronous Library scan completion with asynchronous speech model
-/// inventory verification so recordings scanned before inventory finishes are never stranded.
-public final class SpeechReadinessQueueGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var speechReady = false
-    private var awaitingRecordings: [String] = []
+/// D-1662 / D-1666: Production unified default-setup state machine & controller with
+/// injectable installer, speaker-refresh, and queue-reconsideration dependencies.
+///
+/// Key invariants:
+/// - Zero transfers on init, offline inventory, or dismissal.
+/// - While `downloadDefaultSetup()` is running, `deferringAutomaticTranscription` stays
+///   true until setup finishes/cancels/fails AND speaker controllers have refreshed, so
+///   recordings stopped between Cohere and speaker downloads are never transcribed without
+///   speaker separation/recognition.
+/// - When offline inventory establishes readiness (including after an earlier Library scan),
+///   `onReconsiderQueue` is invoked immediately so awaiting recordings are never stranded.
+@MainActor @Observable public final class DefaultSpeechSetupController {
+    public static let dismissedPreferenceKey = "ZirmetoDefaultSpeechSetupDismissed"
 
-    public init() {}
+    public private(set) var plan: DefaultSpeechSetupPlan = DefaultSpeechSetupPlan(components: [])
+    public private(set) var busy = false
+    public private(set) var progress: Double?
+    public private(set) var failedComponent: DefaultSpeechSetupPlan.ComponentKind?
+    public private(set) var deferringAutomaticTranscription = false
+    public private(set) var dismissal: SpeechSetupDismissal
 
-    /// Called when Library scan delivers recordings with `transcript == .none`.
-    /// Returns recordings that can be enqueued immediately (empty if speech model is not yet ready).
-    public func libraryScanned(untranscribedIDs: [String]) -> [String] {
-        lock.lock()
-        defer { lock.unlock() }
-        awaitingRecordings = untranscribedIDs
-        return speechReady ? untranscribedIDs : []
+    public var showsBanner: Bool {
+        dismissal.showBanner(missingAny: !plan.isComplete && !plan.components.isEmpty, busy: busy)
     }
 
-    /// Called when offline inventory verification establishes speech model readiness.
-    /// Returns recordings to reconsider immediately on the false -> true transition.
-    public func inventoryUpdated(speechReady nowReady: Bool) -> [String] {
-        lock.lock()
-        defer { lock.unlock() }
-        let transitionedToReady = !speechReady && nowReady
-        speechReady = nowReady
-        return transitionedToReady ? awaitingRecordings : []
+    @ObservationIgnored private let appDataProvider: @Sendable () -> URL
+    @ObservationIgnored private let cohereManifestProvider: @Sendable () -> URL?
+    @ObservationIgnored private let voiceManifestProvider: @Sendable () -> URL?
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let installer: @Sendable (DefaultSpeechSetupPlan.ComponentKind, @escaping @Sendable (Double) -> Void) async throws -> Void
+    @ObservationIgnored private let cancelActiveInstall: @Sendable () -> Void
+    @ObservationIgnored private let inspectHook: (@Sendable () async -> Void)?
+    @ObservationIgnored private let onRefreshSpeakers: @MainActor () async -> Void
+    @ObservationIgnored private let onCohereVerified: @MainActor (Bool) -> Void
+    @ObservationIgnored private let isSpeechReady: @MainActor () -> Bool
+    @ObservationIgnored private let onReconsiderQueue: @MainActor () -> Void
+    @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var operation: Task<Void, Never>?
+
+    public var allowsAutomaticTranscription: Bool {
+        isSpeechReady() && !deferringAutomaticTranscription
+    }
+
+    public init(
+        appData: @escaping @Sendable () -> URL,
+        cohereManifest: @escaping @Sendable () -> URL?,
+        voiceManifest: @escaping @Sendable () -> URL?,
+        defaults: UserDefaults,
+        installer: @escaping @Sendable (DefaultSpeechSetupPlan.ComponentKind, @escaping @Sendable (Double) -> Void) async throws -> Void,
+        cancelActiveInstall: @escaping @Sendable () -> Void = {},
+        inspectHook: (@Sendable () async -> Void)? = nil,
+        onRefreshSpeakers: @escaping @MainActor () async -> Void,
+        onCohereVerified: @escaping @MainActor (Bool) -> Void,
+        isSpeechReady: @escaping @MainActor () -> Bool,
+        onReconsiderQueue: @escaping @MainActor () -> Void
+    ) {
+        self.appDataProvider = appData
+        self.cohereManifestProvider = cohereManifest
+        self.voiceManifestProvider = voiceManifest
+        self.defaults = defaults
+        self.installer = installer
+        self.cancelActiveInstall = cancelActiveInstall
+        self.inspectHook = inspectHook
+        self.onRefreshSpeakers = onRefreshSpeakers
+        self.onCohereVerified = onCohereVerified
+        self.isSpeechReady = isSpeechReady
+        self.onReconsiderQueue = onReconsiderQueue
+        self.dismissal = .init(dismissed: defaults.bool(forKey: Self.dismissedPreferenceKey))
+    }
+
+    public func dismissBanner() {
+        dismissal.dismiss()
+        defaults.set(true, forKey: Self.dismissedPreferenceKey)
+    }
+
+    public func updatePlan(_ newPlan: DefaultSpeechSetupPlan) {
+        plan = newPlan
+    }
+
+    /// Offline inventory refresh (zero network calls). Updates plan and Cohere verification
+    /// state, and reconsiders queued recordings if automatic transcription just became allowed.
+    public func refreshInventory(verifyCohereHashes: Bool = true, verifySpeakerHashes: Bool = true) async {
+        let wasAllowed = allowsAutomaticTranscription
+        let appData = appDataProvider()
+        let cohereManifest = cohereManifestProvider()
+        let voiceManifest = voiceManifestProvider()
+        let hook = inspectHook
+        let computed = await Task.detached(priority: .utility) {
+            if let hook { await hook() }
+            return DefaultSpeechSetupPlan.inspect(
+                appData: appData,
+                cohereManifest: cohereManifest,
+                voiceManifest: voiceManifest,
+                verifyCohereHashes: verifyCohereHashes,
+                verifySpeakerHashes: verifySpeakerHashes
+            )
+        }.value
+        plan = computed.plan
+        onCohereVerified(computed.cohereValid)
+        if !wasAllowed && allowsAutomaticTranscription {
+            onReconsiderQueue()
+        }
+    }
+
+    /// Single explicit user-initiated setup covering Cohere + Nemotron diarization + CAM++.
+    /// Defers automatic transcription until setup completes/cancels/fails AND speaker
+    /// controllers have refreshed, so recordings stopped mid-setup get full speaker features.
+    public func downloadDefaultSetup() {
+        guard !busy else { return }
+        dismissal.reset()
+        defaults.set(false, forKey: Self.dismissedPreferenceKey)
+        generation = UUID()
+        let token = generation
+        busy = true
+        deferringAutomaticTranscription = true
+        progress = 0
+        failedComponent = nil
+
+        let appData = appDataProvider()
+        let cohereManifest = cohereManifestProvider()
+        let voiceManifest = voiceManifestProvider()
+        let installer = self.installer
+
+        operation = Task { [weak self] in
+            defer {
+                if let self, self.generation == token {
+                    self.busy = false
+                    self.progress = nil
+                    self.deferringAutomaticTranscription = false
+                    self.operation = nil
+                }
+            }
+
+            let initial = await Task.detached(priority: .utility) {
+                DefaultSpeechSetupPlan.inspect(
+                    appData: appData,
+                    cohereManifest: cohereManifest,
+                    voiceManifest: voiceManifest,
+                    verifyCohereHashes: true,
+                    verifySpeakerHashes: true
+                )
+            }.value
+            guard let self, self.generation == token else { return }
+            self.plan = initial.plan
+
+            let outcome = await DefaultSpeechSetupCoordinator.run(
+                plan: initial.plan,
+                install: installer,
+                onProgress: { [weak self] overall in
+                    Task { @MainActor in
+                        guard let self, self.generation == token else { return }
+                        self.progress = overall
+                    }
+                },
+                onComponentInstalled: { _ in
+                    // Do not activate automatic transcription mid-setup while speaker
+                    // models are still downloading; activate once setup finishes and
+                    // speaker controllers have refreshed.
+                }
+            )
+            guard self.generation == token else { return }
+
+            // Refresh speaker controllers first so diarization + CAM++ leases are ready
+            // before any awaiting recordings are reconsidered.
+            await self.onRefreshSpeakers()
+            guard self.generation == token else { return }
+
+            let finalState = await Task.detached(priority: .utility) {
+                DefaultSpeechSetupPlan.inspect(
+                    appData: appData,
+                    cohereManifest: cohereManifest,
+                    voiceManifest: voiceManifest,
+                    verifyCohereHashes: true,
+                    verifySpeakerHashes: true
+                )
+            }.value
+            guard self.generation == token else { return }
+
+            self.plan = finalState.plan
+            self.onCohereVerified(finalState.cohereValid)
+            if case .partialFailure(let failed) = outcome {
+                self.failedComponent = failed
+            }
+            self.deferringAutomaticTranscription = false
+            if self.allowsAutomaticTranscription {
+                self.onReconsiderQueue()
+            }
+        }
+    }
+
+    public func cancelDefaultSetup() {
+        operation?.cancel()
+        cancelActiveInstall()
+    }
+
+    public func waitForOperation() async {
+        await operation?.value
     }
 }

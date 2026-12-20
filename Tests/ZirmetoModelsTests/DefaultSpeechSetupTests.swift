@@ -32,6 +32,34 @@ private final class CancelGate: @unchecked Sendable {
     }
 }
 
+private final class SignalGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var released = false
+
+    func wait() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if released {
+                lock.unlock()
+                cont.resume()
+            } else {
+                continuation = cont
+                lock.unlock()
+            }
+        }
+    }
+
+    func release() {
+        lock.lock()
+        released = true
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume()
+    }
+}
+
 private final class LockedRecorder<T>: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [T] = []
@@ -47,6 +75,40 @@ private final class LockedRecorder<T>: @unchecked Sendable {
     }
 }
 
+@MainActor
+private final class AdoptionHarness {
+    var adoption = SpeechModelAdoption()
+    var cohereDownloaded = false
+    var speakersRefreshed = false
+    var events: [String] = []
+    var awaitingRecordings: [String] = []
+    var enqueuedRecordings: [String] = []
+
+    func onCohereVerified(_ valid: Bool) {
+        cohereDownloaded = valid
+        if valid {
+            adoption.cohereVerified(ModelPin.cohereNano.sourceSHA256)
+        } else {
+            adoption.cohereUnavailable()
+        }
+    }
+
+    func tryAutoEnqueue(controller: DefaultSpeechSetupController, recordingID: String) {
+        awaitingRecordings.append(recordingID)
+        if controller.allowsAutomaticTranscription {
+            enqueuedRecordings.append(recordingID)
+        }
+    }
+
+    func reconsiderQueue(controller: DefaultSpeechSetupController) {
+        events.append("reconsiderQueue")
+        guard controller.allowsAutomaticTranscription else { return }
+        for id in awaitingRecordings where !enqueuedRecordings.contains(id) {
+            enqueuedRecordings.append(id)
+        }
+    }
+}
+
 struct DefaultSpeechSetupTests {
     private static let cohereCompressed: UInt64 = 297_453_684
     private static let cohereRaw: UInt64 = 334_728_224
@@ -55,7 +117,7 @@ struct DefaultSpeechSetupTests {
     private static let camppCompressed: UInt64 = 27_138_478
     private static let camppRaw: UInt64 = 29_596_978
 
-    private struct SyntheticBundle {
+    private struct SyntheticBundle: @unchecked Sendable {
         let root: URL
         let appData: URL
         let cohereManifest: URL
@@ -63,8 +125,12 @@ struct DefaultSpeechSetupTests {
         let cohereBytes: Data
         let diarizationBytes: Data
         let voicesBytes: Data
+        let suiteName: String
+        let defaults: UserDefaults
 
         static func create() throws -> SyntheticBundle {
+            let suiteName = "io.codemyriad.zirmeto.setup-test." + UUID().uuidString
+            let defaults = UserDefaults(suiteName: suiteName)!
             let root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("ZirmetoSetupTest-\(UUID().uuidString)", isDirectory: true)
             let appData = root.appendingPathComponent("appData", isDirectory: true)
@@ -128,7 +194,9 @@ struct DefaultSpeechSetupTests {
                 voiceManifest: voiceManifest,
                 cohereBytes: cohereBytes,
                 diarizationBytes: diarizationBytes,
-                voicesBytes: voicesBytes
+                voicesBytes: voicesBytes,
+                suiteName: suiteName,
+                defaults: defaults
             )
         }
 
@@ -165,7 +233,42 @@ struct DefaultSpeechSetupTests {
             return dir
         }
 
+        @MainActor
+        func makeController(
+            harness: AdoptionHarness,
+            installer: @escaping @Sendable (DefaultSpeechSetupPlan.ComponentKind, @escaping @Sendable (Double) -> Void) async throws -> Void,
+            inspectHook: (@Sendable () async -> Void)? = nil
+        ) -> DefaultSpeechSetupController {
+            weak var weakController: DefaultSpeechSetupController?
+            let controller = DefaultSpeechSetupController(
+                appData: { appData },
+                cohereManifest: { cohereManifest },
+                voiceManifest: { voiceManifest },
+                defaults: defaults,
+                installer: installer,
+                inspectHook: inspectHook,
+                onRefreshSpeakers: {
+                    harness.speakersRefreshed = true
+                    harness.events.append("refreshSpeakers")
+                },
+                onCohereVerified: { valid in
+                    harness.onCohereVerified(valid)
+                },
+                isSpeechReady: {
+                    harness.adoption.hasReadySpeechModel
+                },
+                onReconsiderQueue: {
+                    if let controller = weakController {
+                        harness.reconsiderQueue(controller: controller)
+                    }
+                }
+            )
+            weakController = controller
+            return controller
+        }
+
         func cleanup() {
+            defaults.removePersistentDomain(forName: suiteName)
             try? FileManager.default.removeItem(at: root)
         }
     }
@@ -241,9 +344,9 @@ struct DefaultSpeechSetupTests {
         #expect(values.isExcludedFromBackup == true)
     }
 
-    /// Finding 3 regression: Existing installations predating backup exclusion receive
+    /// R1 Finding 3: Existing installations predating backup exclusion receive
     /// `isExcludedFromBackup = true` on offline inventory with zero network requests.
-    @Test func existingInstallGetsBackupExclusionOnOfflineInventoryWithoutNetwork() throws {
+    @Test @MainActor func existingInstallGetsBackupExclusionOnOfflineInventoryWithoutNetwork() async throws {
         let bundle = try SyntheticBundle.create()
         defer { bundle.cleanup() }
 
@@ -254,7 +357,6 @@ struct DefaultSpeechSetupTests {
         let stagingRoot = bundle.appData.appendingPathComponent("model-downloads", isDirectory: true)
         try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
 
-        // Simulate a pre-update installation that does not have backup exclusion set yet.
         for var dir in [modelsRoot, stagingRoot, cohereDir, diarDir, voicesDir] {
             var values = URLResourceValues()
             values.isExcludedFromBackup = false
@@ -262,14 +364,16 @@ struct DefaultSpeechSetupTests {
             #expect(try dir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == false)
         }
 
-        // Offline inventory initialization (zero network requests).
-        let inspected = DefaultSpeechSetupPlan.inspect(
-            appData: bundle.appData,
-            cohereManifest: bundle.cohereManifest,
-            voiceManifest: bundle.voiceManifest
-        )
-        #expect(inspected.cohereValid)
-        #expect(inspected.plan.isComplete)
+        let installerCalls = LockedRecorder<DefaultSpeechSetupPlan.ComponentKind>()
+        let harness = AdoptionHarness()
+        let controller = bundle.makeController(harness: harness, installer: { kind, _ in
+            installerCalls.append(kind)
+        })
+
+        await controller.refreshInventory()
+        #expect(installerCalls.values.isEmpty)
+        #expect(controller.plan.isComplete)
+        #expect(harness.adoption.hasReadySpeechModel)
 
         for dir in [modelsRoot, stagingRoot, cohereDir, diarDir, voicesDir] {
             let freshURL = URL(fileURLWithPath: dir.path, isDirectory: true)
@@ -277,9 +381,9 @@ struct DefaultSpeechSetupTests {
         }
     }
 
-    /// Finding 2 regression: Same-size corruption in a speaker model (CAM++ or Nemotron)
-    /// is detected by unified setup inspection and only the damaged component is retried.
-    @Test func sameSizeCorruptSpeakerModelIsDetectedAndOnlyDamagedComponentIsRetried() async throws {
+    /// R1 Finding 2: Same-size corruption in CAM++ is detected by `refreshInventory()` and
+    /// `downloadDefaultSetup()` repairs ONLY the damaged component.
+    @Test @MainActor func sameSizeCorruptSpeakerModelIsDetectedAndOnlyDamagedComponentIsRetried() async throws {
         let bundle = try SyntheticBundle.create()
         defer { bundle.cleanup() }
 
@@ -287,239 +391,240 @@ struct DefaultSpeechSetupTests {
         _ = try bundle.installValid(.nemotronDiarization)
         let voicesDir = try bundle.installValid(.savedVoices)
 
-        let healthy = DefaultSpeechSetupPlan.inspect(
-            appData: bundle.appData,
-            cohereManifest: bundle.cohereManifest,
-            voiceManifest: bundle.voiceManifest
-        )
-        #expect(healthy.plan.isComplete)
-
-        // Overwrite CAM++ with exact same-size corrupt bytes (keeping receipt + NOTICE intact).
         let camppFile = voicesDir.appendingPathComponent("3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx")
-        let corruptBytes = Data(repeating: 0xAA, count: bundle.voicesBytes.count)
-        try corruptBytes.write(to: camppFile)
-
-        let damaged = DefaultSpeechSetupPlan.inspect(
-            appData: bundle.appData,
-            cohereManifest: bundle.cohereManifest,
-            voiceManifest: bundle.voiceManifest
-        )
-        #expect(!damaged.plan.isComplete)
-        #expect(damaged.plan.missingComponents.map(\.kind) == [.savedVoices])
+        try Data(repeating: 0xAA, count: bundle.voicesBytes.count).write(to: camppFile)
 
         let requested = LockedRecorder<DefaultSpeechSetupPlan.ComponentKind>()
-        let outcome = await DefaultSpeechSetupCoordinator.run(
-            plan: damaged.plan,
-            install: { kind, progress in
-                requested.append(kind)
-                progress(0.5)
-                _ = try bundle.installValid(kind)
-                progress(1.0)
-            },
-            onProgress: { _ in },
-            onComponentInstalled: { _ in }
-        )
-        #expect(outcome == .completed)
-        #expect(requested.values == [.savedVoices])
+        let harness = AdoptionHarness()
+        let controller = bundle.makeController(harness: harness, installer: { kind, progress in
+            requested.append(kind)
+            progress(0.5)
+            _ = try bundle.installValid(kind)
+            progress(1.0)
+        })
 
-        let repaired = DefaultSpeechSetupPlan.inspect(
-            appData: bundle.appData,
-            cohereManifest: bundle.cohereManifest,
-            voiceManifest: bundle.voiceManifest
-        )
-        #expect(repaired.plan.isComplete)
+        await controller.refreshInventory()
+        #expect(!controller.plan.isComplete)
+        #expect(controller.plan.missingComponents.map(\.kind) == [.savedVoices])
+
+        controller.downloadDefaultSetup()
+        await controller.waitForOperation()
+
+        #expect(requested.values == [.savedVoices])
+        #expect(controller.plan.isComplete)
+        #expect(controller.failedComponent == nil)
     }
 
-    /// Finding 4 regression: Consent, dismissal (0 transfers), and reuse of verified installs.
-    @Test func dismissalTriggersZeroTransfersAndVerifiedInstallsAreReusedWithoutRedownload() async throws {
+    /// R2 Finding 2: Exercises `DefaultSpeechSetupController` directly for consent,
+    /// persisted dismissal (zero transfers), full download, and reuse across restart.
+    @Test @MainActor func consentDismissalAndVerifiedReuseAcrossRestart() async throws {
         let bundle = try SyntheticBundle.create()
         defer { bundle.cleanup() }
 
-        let fresh = DefaultSpeechSetupPlan.inspect(
-            appData: bundle.appData,
-            cohereManifest: bundle.cohereManifest,
-            voiceManifest: bundle.voiceManifest
-        )
-        #expect(fresh.plan.missingComponents.map(\.kind) == [.cohereNano, .nemotronDiarization, .savedVoices])
-
-        // Dismissal suppresses banner without transferring anything.
-        var dismissal = SpeechSetupDismissal()
-        #expect(dismissal.showBanner(missingAny: !fresh.plan.isComplete, busy: false))
-        dismissal.dismiss()
-        #expect(!dismissal.showBanner(missingAny: !fresh.plan.isComplete, busy: false))
-
-        // Explicit consent downloads all 3 components and activates Cohere.
         let downloaded = LockedRecorder<DefaultSpeechSetupPlan.ComponentKind>()
-        let installedEvents = LockedRecorder<DefaultSpeechSetupPlan.ComponentKind>()
-        let progressEvents = LockedRecorder<Double>()
+        let harness = AdoptionHarness()
+        let controller = bundle.makeController(harness: harness, installer: { kind, progress in
+            downloaded.append(kind)
+            progress(0.5)
+            _ = try bundle.installValid(kind)
+            progress(1.0)
+        })
 
-        let firstOutcome = await DefaultSpeechSetupCoordinator.run(
-            plan: fresh.plan,
-            install: { kind, progress in
-                downloaded.append(kind)
-                progress(0.5)
-                _ = try bundle.installValid(kind)
+        await controller.refreshInventory()
+        #expect(downloaded.values.isEmpty)
+        #expect(controller.showsBanner)
+        #expect(!controller.allowsAutomaticTranscription)
+
+        // Dismissal suppresses banner with 0 transfers and persists across restart.
+        controller.dismissBanner()
+        #expect(!controller.showsBanner)
+        #expect(downloaded.values.isEmpty)
+
+        let relaunchedBeforeSetup = bundle.makeController(harness: AdoptionHarness(), installer: { kind, _ in
+            downloaded.append(kind)
+        })
+        await relaunchedBeforeSetup.refreshInventory()
+        #expect(!relaunchedBeforeSetup.showsBanner)
+        #expect(downloaded.values.isEmpty)
+
+        // Explicit user consent downloads all 3 components and activates Cohere.
+        controller.downloadDefaultSetup()
+        await controller.waitForOperation()
+        #expect(downloaded.values == [.cohereNano, .nemotronDiarization, .savedVoices])
+        #expect(controller.plan.isComplete)
+        #expect(controller.allowsAutomaticTranscription)
+        #expect(harness.adoption.choice == .cohereNano)
+
+        // Restart with verified models on disk: 0 transfers on refresh and downloadDefaultSetup.
+        let afterRestartCalls = LockedRecorder<DefaultSpeechSetupPlan.ComponentKind>()
+        let restartedHarness = AdoptionHarness()
+        let restarted = bundle.makeController(harness: restartedHarness, installer: { kind, _ in
+            afterRestartCalls.append(kind)
+        })
+        await restarted.refreshInventory()
+        #expect(restarted.plan.isComplete)
+        #expect(restarted.allowsAutomaticTranscription)
+        restarted.downloadDefaultSetup()
+        await restarted.waitForOperation()
+        #expect(afterRestartCalls.values.isEmpty)
+    }
+
+    /// R2 Finding 1: Recording stopped mid-setup (after Cohere finishes, while Nemotron/CAM++
+    /// are still downloading) must NOT be auto-enqueued without speaker leases. Automatic
+    /// transcription stays gated until setup finishes AND speaker controllers refresh.
+    @Test @MainActor func recordingStoppedMidSetupWaitsUntilSpeakersRefreshBeforeEnqueuing() async throws {
+        let bundle = try SyntheticBundle.create()
+        defer { bundle.cleanup() }
+
+        let enteredNemotron = SignalGate()
+        let releaseNemotron = SignalGate()
+        let harness = AdoptionHarness()
+        let controller = bundle.makeController(harness: harness, installer: { kind, progress in
+            if kind == .cohereNano {
+                _ = try bundle.installValid(.cohereNano)
                 progress(1.0)
-            },
-            onProgress: { progressEvents.append($0) },
-            onComponentInstalled: { kind in
-                installedEvents.append(kind)
+                return
+            }
+            if kind == .nemotronDiarization {
+                enteredNemotron.release()
+                await releaseNemotron.wait()
+                _ = try bundle.installValid(.nemotronDiarization)
+                progress(1.0)
+                return
+            }
+            _ = try bundle.installValid(.savedVoices)
+            progress(1.0)
+        })
+
+        controller.downloadDefaultSetup()
+        await enteredNemotron.wait()
+
+        // Cohere is already on disk, but Nemotron/CAM++ are still downloading.
+        // A recording stopping right now must NOT be auto-enqueued yet.
+        #expect(controller.busy)
+        #expect(!controller.allowsAutomaticTranscription)
+        harness.tryAutoEnqueue(controller: controller, recordingID: "mid-setup-recording")
+        #expect(harness.enqueuedRecordings.isEmpty)
+
+        // Let Nemotron + CAM++ complete.
+        releaseNemotron.release()
+        await controller.waitForOperation()
+
+        // Speakers refreshed BEFORE queue reconsideration, and recording is now enqueued.
+        #expect(controller.plan.isComplete)
+        #expect(controller.allowsAutomaticTranscription)
+        #expect(harness.events == ["refreshSpeakers", "reconsiderQueue"])
+        #expect(harness.enqueuedRecordings == ["mid-setup-recording"])
+    }
+
+    /// R1 Finding 1 + R2 Finding 2: Offline restart where Library scan finishes BEFORE
+    /// `DefaultSpeechSetupController.refreshInventory()` completes — awaiting recordings are
+    /// immediately reconsidered when inventory establishes readiness.
+    @Test @MainActor func offlineRestartScanBeforeInventoryReconsidersAwaitingRecordings() async throws {
+        let bundle = try SyntheticBundle.create()
+        defer { bundle.cleanup() }
+
+        _ = try bundle.installValid(.cohereNano)
+        _ = try bundle.installValid(.nemotronDiarization)
+        _ = try bundle.installValid(.savedVoices)
+
+        let enteredInventory = SignalGate()
+        let releaseInventory = SignalGate()
+        let harness = AdoptionHarness()
+        let controller = bundle.makeController(
+            harness: harness,
+            installer: { _, _ in },
+            inspectHook: {
+                enteredInventory.release()
+                await releaseInventory.wait()
             }
         )
-        #expect(firstOutcome == .completed)
-        #expect(downloaded.values == [.cohereNano, .nemotronDiarization, .savedVoices])
-        #expect(installedEvents.values == [.cohereNano, .nemotronDiarization, .savedVoices])
-        #expect(progressEvents.values.last == 1.0)
-        var adoption = SpeechModelAdoption()
-        if installedEvents.values.contains(.cohereNano) {
-            adoption.cohereVerified(ModelPin.cohereNano.sourceSHA256)
-        }
-        #expect(adoption.choice == .cohereNano)
-        #expect(adoption.hasReadySpeechModel)
 
-        // Simulate app restart / update with same models on disk: reuse with 0 transfers.
-        let afterRestart = DefaultSpeechSetupPlan.inspect(
-            appData: bundle.appData,
-            cohereManifest: bundle.cohereManifest,
-            voiceManifest: bundle.voiceManifest
-        )
-        #expect(afterRestart.plan.isComplete)
-        let secondCalls = LockedRecorder<DefaultSpeechSetupPlan.ComponentKind>()
-        let secondOutcome = await DefaultSpeechSetupCoordinator.run(
-            plan: afterRestart.plan,
-            install: { kind, _ in secondCalls.append(kind) },
-            onProgress: { _ in },
-            onComponentInstalled: { _ in }
-        )
-        #expect(secondOutcome == .alreadyComplete)
-        #expect(secondCalls.values.isEmpty)
+        let inventoryTask = Task { await controller.refreshInventory() }
+        await enteredInventory.wait()
+
+        // Library scan completes first while inventory is still running -> not enqueued yet.
+        #expect(!controller.allowsAutomaticTranscription)
+        harness.tryAutoEnqueue(controller: controller, recordingID: "offline-recording-1")
+        #expect(harness.enqueuedRecordings.isEmpty)
+
+        // Inventory finishes -> controller invokes `onReconsiderQueue` -> recording enqueued!
+        releaseInventory.release()
+        await inventoryTask.value
+        #expect(controller.allowsAutomaticTranscription)
+        #expect(harness.enqueuedRecordings == ["offline-recording-1"])
     }
 
-    /// Finding 4 regression: Event-gated cancellation classifies cancel separately from failure,
-    /// preserves already-verified components, and subsequent retry downloads only remaining ones.
-    @Test func eventGatedCancellationPreservesVerifiedComponentsAndClassifiesSeparately() async throws {
+    /// R2 Finding 2: Event-gated cancellation via `downloadDefaultSetup()` + `cancelDefaultSetup()`.
+    /// Classifies cancellation separately from failure, preserves Cohere, and unlocks queue.
+    @Test @MainActor func eventGatedCancellationClassifiesSeparatelyAndPreservesCohere() async throws {
         let bundle = try SyntheticBundle.create()
         defer { bundle.cleanup() }
 
-        let initial = DefaultSpeechSetupPlan.inspect(
-            appData: bundle.appData,
-            cohereManifest: bundle.cohereManifest,
-            voiceManifest: bundle.voiceManifest
-        )
-        let enteredSecond = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let requested = LockedRecorder<DefaultSpeechSetupPlan.ComponentKind>()
+        let enteredSecond = SignalGate()
+        let cancelGate = CancelGate()
+        let harness = AdoptionHarness()
+        let controller = bundle.makeController(harness: harness, installer: { kind, progress in
+            if kind == .cohereNano {
+                _ = try bundle.installValid(.cohereNano)
+                progress(1.0)
+                return
+            }
+            enteredSecond.release()
+            try await cancelGate.wait()
+        })
 
-        let task = Task {
-            await DefaultSpeechSetupCoordinator.run(
-                plan: initial.plan,
-                install: { kind, progress in
-                    requested.append(kind)
-                    if kind == .cohereNano {
-                        _ = try bundle.installValid(.cohereNano)
-                        progress(1.0)
-                        return
-                    }
-                    // Signal test when second download starts, then wait for cancellation.
-                    let cancelGate = CancelGate()
-                    enteredSecond.continuation.yield(())
-                    try await cancelGate.wait()
-                },
-                onProgress: { _ in },
-                onComponentInstalled: { _ in }
-            )
-        }
+        harness.tryAutoEnqueue(controller: controller, recordingID: "waiting-rec")
+        controller.downloadDefaultSetup()
+        await enteredSecond.wait()
+        #expect(!controller.allowsAutomaticTranscription)
 
-        var iter = enteredSecond.stream.makeAsyncIterator()
-        _ = await iter.next()
-        task.cancel()
-        let outcome = await task.value
-        #expect(outcome == .cancelled)
-        #expect(requested.values == [.cohereNano, .nemotronDiarization])
+        controller.cancelDefaultSetup()
+        await controller.waitForOperation()
 
-        // Re-inspect after cancel: Cohere is preserved; only diarization + CAM++ remain.
-        let afterCancel = DefaultSpeechSetupPlan.inspect(
-            appData: bundle.appData,
-            cohereManifest: bundle.cohereManifest,
-            voiceManifest: bundle.voiceManifest
-        )
-        #expect(afterCancel.cohereValid)
-        #expect(afterCancel.plan.missingComponents.map(\.kind) == [.nemotronDiarization, .savedVoices])
+        #expect(controller.failedComponent == nil)
+        #expect(harness.adoption.hasReadySpeechModel)
+        #expect(controller.allowsAutomaticTranscription)
+        #expect(harness.enqueuedRecordings == ["waiting-rec"])
+        #expect(controller.plan.missingComponents.map(\.kind) == [.nemotronDiarization, .savedVoices])
     }
 
-    /// Finding 4 regression: Partial failure keeps working components and retry fetches only missing.
-    @Test func partialFailureKeepsWorkingComponentsAndRetryDownloadsOnlyMissing() async throws {
+    /// R2 Finding 2: Partial failure via `downloadDefaultSetup()` keeps working components
+    /// and subsequent retry downloads ONLY the missing component.
+    @Test @MainActor func partialFailureKeepsWorkingComponentsAndRetryDownloadsOnlyMissing() async throws {
         let bundle = try SyntheticBundle.create()
         defer { bundle.cleanup() }
 
         struct SimulatedNetworkError: Error {}
-
-        let initial = DefaultSpeechSetupPlan.inspect(
-            appData: bundle.appData,
-            cohereManifest: bundle.cohereManifest,
-            voiceManifest: bundle.voiceManifest
-        )
-        let firstRun = await DefaultSpeechSetupCoordinator.run(
-            plan: initial.plan,
-            install: { kind, progress in
-                if kind == .nemotronDiarization { throw SimulatedNetworkError() }
-                _ = try bundle.installValid(kind)
-                progress(1.0)
-            },
-            onProgress: { _ in },
-            onComponentInstalled: { _ in }
-        )
-        #expect(firstRun == .partialFailure(firstFailed: .nemotronDiarization))
-
-        let afterPartial = DefaultSpeechSetupPlan.inspect(
-            appData: bundle.appData,
-            cohereManifest: bundle.cohereManifest,
-            voiceManifest: bundle.voiceManifest
-        )
-        #expect(afterPartial.cohereValid)
-        #expect(afterPartial.plan.missingComponents.map(\.kind) == [.nemotronDiarization])
-
+        let shouldFailNemotron = LockedRecorder<Bool>()
         let retryCalls = LockedRecorder<DefaultSpeechSetupPlan.ComponentKind>()
-        let retryOutcome = await DefaultSpeechSetupCoordinator.run(
-            plan: afterPartial.plan,
-            install: { kind, progress in
+        let harness = AdoptionHarness()
+
+        let controller = bundle.makeController(harness: harness, installer: { kind, progress in
+            if shouldFailNemotron.values.isEmpty && kind == .nemotronDiarization {
+                throw SimulatedNetworkError()
+            }
+            if !shouldFailNemotron.values.isEmpty {
                 retryCalls.append(kind)
-                _ = try bundle.installValid(kind)
-                progress(1.0)
-            },
-            onProgress: { _ in },
-            onComponentInstalled: { _ in }
-        )
-        #expect(retryOutcome == .completed)
+            }
+            _ = try bundle.installValid(kind)
+            progress(1.0)
+        })
+
+        controller.downloadDefaultSetup()
+        await controller.waitForOperation()
+
+        #expect(controller.failedComponent == .nemotronDiarization)
+        #expect(controller.plan.missingComponents.map(\.kind) == [.nemotronDiarization])
+        #expect(harness.adoption.hasReadySpeechModel)
+
+        // Retry repairs ONLY Nemotron diarization.
+        shouldFailNemotron.append(true)
+        controller.downloadDefaultSetup()
+        await controller.waitForOperation()
+
         #expect(retryCalls.values == [.nemotronDiarization])
-    }
-
-    /// Finding 1 regression: Event-gated offline restart where Library scan finishes BEFORE
-    /// asynchronous model inventory verification — awaiting recordings must be reconsidered
-    /// as soon as inventory establishes readiness.
-    @Test func offlineRestartReconsidersAwaitingRecordingsWhenInventoryFinishesAfterLibraryScan() async {
-        let gate = SpeechReadinessQueueGate()
-        let libraryScanned = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let allowInventoryFinish = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-
-        // 1. Library scan finishes first while speech model inventory is still in progress.
-        let immediate = gate.libraryScanned(untranscribedIDs: ["offline-meeting-1", "offline-meeting-2"])
-        #expect(immediate.isEmpty)
-        libraryScanned.continuation.yield(())
-
-        // 2. Inventory finishes asynchronously after Library scan.
-        let inventoryTask = Task<[String], Never> {
-            var scanIter = libraryScanned.stream.makeAsyncIterator()
-            _ = await scanIter.next()
-            var allowIter = allowInventoryFinish.stream.makeAsyncIterator()
-            _ = await allowIter.next()
-            return gate.inventoryUpdated(speechReady: true)
-        }
-
-        allowInventoryFinish.continuation.yield(())
-        let reconsidered = await inventoryTask.value
-        #expect(reconsidered == ["offline-meeting-1", "offline-meeting-2"])
-
-        // Subsequent refresh while already ready does not spuriously re-trigger.
-        #expect(gate.inventoryUpdated(speechReady: true).isEmpty)
+        #expect(controller.failedComponent == nil)
+        #expect(controller.plan.isComplete)
     }
 }
