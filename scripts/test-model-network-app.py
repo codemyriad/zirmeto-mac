@@ -26,7 +26,7 @@ a.output.parent.mkdir(parents=True,exist_ok=True);a.output.with_suffix('.stderr.
 assert result.returncode==0,(result.returncode,result.stdout,result.stderr)
 report=json.loads(result.stdout)
 assert report['downloadServiceConnected'] is True and report['scopedModelDirectory'] is True
-assert report['workersNetworkDenied']=={'zirmeto-cohere-worker':True,'zirmeto-parakeet-worker':True,'zirmeto-whistle-worker':True}
+assert report['workersNetworkDenied']=={'zirmeto-cohere-worker':True,'zirmeto-parakeet-worker':True}
 assert report['audioDevicesOpened'] is False
 a.output.write_text(json.dumps(report,indent=2)+'\n')
 print('PASS signed app: download XPC network and scoped model-directory grants; both inference workers denied network')

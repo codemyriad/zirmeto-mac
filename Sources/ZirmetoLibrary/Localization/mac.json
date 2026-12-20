@@ -715,6 +715,204 @@
           "text": "A pesquisar…"
         }
       }
+    },
+    {
+      "id": "mac.setup.title",
+      "en": "Set up offline transcription",
+      "l10n": {
+        "it": { "text": "Configura la trascrizione offline" },
+        "fr": { "text": "Configurer la transcription hors ligne" },
+        "es": { "text": "Configurar la transcripción sin conexión" },
+        "pt-BR": { "text": "Configurar transcrição offline" },
+        "pt-PT": { "text": "Configurar transcrição offline" }
+      }
+    },
+    {
+      "id": "mac.setup.body",
+      "en": "Download speech recognition, speaker separation, and saved-voice recognition together. Everything runs on this Mac, even offline.",
+      "l10n": {
+        "it": { "text": "Scarica insieme riconoscimento vocale, separazione dei parlanti e riconoscimento delle voci salvate. Tutto funziona su questo Mac, anche offline." },
+        "fr": { "text": "Téléchargez ensemble la reconnaissance vocale, la séparation des locuteurs et la reconnaissance des voix enregistrées. Tout fonctionne sur ce Mac, même hors ligne." },
+        "es": { "text": "Descarga juntos el reconocimiento de voz, la separación de hablantes y el reconocimiento de voces guardadas. Todo funciona en este Mac, incluso sin conexión." },
+        "pt-BR": { "text": "Baixe juntos o reconhecimento de fala, a separação de participantes e o reconhecimento de vozes salvas. Tudo funciona neste Mac, mesmo offline." },
+        "pt-PT": { "text": "Transfira em conjunto o reconhecimento de fala, a separação de oradores e o reconhecimento de vozes guardadas. Tudo funciona neste Mac, mesmo offline." }
+      }
+    },
+    {
+      "id": "mac.setup.downloadButton",
+      "en": "Download {size}",
+      "l10n": {
+        "it": { "text": "Scarica {size}" },
+        "fr": { "text": "Télécharger {size}" },
+        "es": { "text": "Descargar {size}" },
+        "pt-BR": { "text": "Baixar {size}" },
+        "pt-PT": { "text": "Transferir {size}" }
+      }
+    },
+    {
+      "id": "mac.setup.retryButton",
+      "en": "Retry missing ({size})",
+      "l10n": {
+        "it": { "text": "Riprova i file mancanti ({size})" },
+        "fr": { "text": "Réessayer les éléments manquants ({size})" },
+        "es": { "text": "Reintentar los faltantes ({size})" },
+        "pt-BR": { "text": "Tentar novamente o que falta ({size})" },
+        "pt-PT": { "text": "Tentar novamente o que falta ({size})" }
+      }
+    },
+    {
+      "id": "mac.setup.notNow",
+      "en": "Not now",
+      "l10n": {
+        "it": { "text": "Non ora" },
+        "fr": { "text": "Pas maintenant" },
+        "es": { "text": "Ahora no" },
+        "pt-BR": { "text": "Agora não" },
+        "pt-PT": { "text": "Agora não" }
+      }
+    },
+    {
+      "id": "mac.setup.breakdown.toggle",
+      "en": "What’s included",
+      "l10n": {
+        "it": { "text": "Cosa include" },
+        "fr": { "text": "Contenu du téléchargement" },
+        "es": { "text": "Qué incluye" },
+        "pt-BR": { "text": "O que está incluído" },
+        "pt-PT": { "text": "O que está incluído" }
+      }
+    },
+    {
+      "id": "mac.setup.spaceNeeded",
+      "en": "Needs about {size} free to install. Each file is checked before it’s used.",
+      "l10n": {
+        "it": { "text": "Richiede circa {size} liberi per l’installazione. Ogni file viene verificato prima dell’uso." },
+        "fr": { "text": "Nécessite environ {size} d’espace libre pour l’installation. Chaque fichier est vérifié avant utilisation." },
+        "es": { "text": "Necesita unos {size} libres para instalarse. Cada archivo se verifica antes de usarlo." },
+        "pt-BR": { "text": "Precisa de cerca de {size} livres para instalar. Cada arquivo é verificado antes de ser usado." },
+        "pt-PT": { "text": "Precisa de cerca de {size} livres para instalar. Cada ficheiro é verificado antes de ser usado." }
+      }
+    },
+    {
+      "id": "mac.setup.recordingKept",
+      "en": "You can record, save, and play audio without setup, and transcribe it later.",
+      "l10n": {
+        "it": { "text": "Puoi registrare, salvare e riprodurre l’audio senza configurazione e trascriverlo più tardi." },
+        "fr": { "text": "Vous pouvez enregistrer, sauvegarder et lire l’audio sans configuration, puis le transcrire plus tard." },
+        "es": { "text": "Puedes grabar, guardar y reproducir audio sin configurar nada y transcribirlo más tarde." },
+        "pt-BR": { "text": "Você pode gravar, salvar e reproduzir áudio sem configurar e transcrever depois." },
+        "pt-PT": { "text": "Pode gravar, guardar e reproduzir áudio sem configuração e transcrever mais tarde." }
+      }
+    },
+    {
+      "id": "mac.setup.partialFailure",
+      "en": "Could not finish downloading {model}. Already downloaded components are kept.",
+      "l10n": {
+        "it": { "text": "Impossibile completare il download di {model}. I componenti già scaricati vengono conservati." },
+        "fr": { "text": "Impossible de terminer le téléchargement de {model}. Les composants déjà téléchargés sont conservés." },
+        "es": { "text": "No se pudo completar la descarga de {model}. Los componentes ya descargados se conservan." },
+        "pt-BR": { "text": "Não foi possível concluir o download de {model}. Os componentes já baixados foram mantidos." },
+        "pt-PT": { "text": "Não foi possível concluir a transferência de {model}. Os componentes já transferidos são mantidos." }
+      }
+    },
+    {
+      "id": "mac.setup.noAutoRouting",
+      "en": "Zirmeto doesn’t switch speech models automatically by language.",
+      "l10n": {
+        "it": { "text": "Zirmeto non cambia automaticamente il modello vocale in base alla lingua." },
+        "fr": { "text": "Zirmeto ne change pas automatiquement de modèle vocal selon la langue." },
+        "es": { "text": "Zirmeto no cambia automáticamente de modelo de voz según el idioma." },
+        "pt-BR": { "text": "O Zirmeto não troca o modelo de fala automaticamente por idioma." },
+        "pt-PT": { "text": "O Zirmeto não muda automaticamente o modelo de fala conforme o idioma." }
+      }
+    },
+    {
+      "id": "mac.models.cohereNano.removedFallback",
+      "en": "Cohere Transcribe 2 Nano was removed. Download a speech model to transcribe new meetings.",
+      "l10n": {
+        "it": { "text": "Cohere Transcribe 2 Nano è stato rimosso. Scarica un modello vocale per trascrivere le nuove riunioni." },
+        "fr": { "text": "Cohere Transcribe 2 Nano a été supprimé. Téléchargez un modèle vocal pour transcrire les nouvelles réunions." },
+        "es": { "text": "Se eliminó Cohere Transcribe 2 Nano. Descarga un modelo de voz para transcribir nuevas reuniones." },
+        "pt-BR": { "text": "O Cohere Transcribe 2 Nano foi removido. Baixe um modelo de fala para transcrever novas reuniões." },
+        "pt-PT": { "text": "O Cohere Transcribe 2 Nano foi removido. Transfira um modelo de fala para transcrever novas reuniões." }
+      }
+    },
+    {
+      "id": "mac.models.cohereNano.invalidFallback",
+      "en": "Cohere Transcribe 2 Nano needs to be downloaded again. Your recordings are kept.",
+      "l10n": {
+        "it": { "text": "Cohere Transcribe 2 Nano deve essere scaricato di nuovo. Le tue registrazioni vengono conservate." },
+        "fr": { "text": "Cohere Transcribe 2 Nano doit être téléchargé à nouveau. Vos enregistrements sont conservés." },
+        "es": { "text": "Cohere Transcribe 2 Nano debe descargarse de nuevo. Tus grabaciones se conservan." },
+        "pt-BR": { "text": "O Cohere Transcribe 2 Nano precisa ser baixado novamente. Suas gravações são mantidas." },
+        "pt-PT": { "text": "O Cohere Transcribe 2 Nano precisa de ser transferido novamente. As suas gravações são mantidas." }
+      }
+    },
+    {
+      "id": "mac.models.parakeetUltra.removedFallback.cohere",
+      "en": "Parakeet Ultra was removed. New meetings use Cohere Transcribe 2 Nano.",
+      "l10n": {
+        "it": { "text": "Parakeet Ultra è stato rimosso. Le nuove riunioni usano Cohere Transcribe 2 Nano." },
+        "fr": { "text": "Parakeet Ultra a été supprimé. Les nouvelles réunions utilisent Cohere Transcribe 2 Nano." },
+        "es": { "text": "Se eliminó Parakeet Ultra. Las nuevas reuniones usan Cohere Transcribe 2 Nano." },
+        "pt-BR": { "text": "O Parakeet Ultra foi removido. Novas reuniões usam o Cohere Transcribe 2 Nano." },
+        "pt-PT": { "text": "O Parakeet Ultra foi removido. As novas reuniões usam o Cohere Transcribe 2 Nano." }
+      }
+    },
+    {
+      "id": "mac.models.parakeetUltra.removedFallback.none",
+      "en": "Parakeet Ultra was removed. Download a speech model to transcribe new meetings.",
+      "l10n": {
+        "it": { "text": "Parakeet Ultra è stato rimosso. Scarica un modello vocale per trascrivere le nuove riunioni." },
+        "fr": { "text": "Parakeet Ultra a été supprimé. Téléchargez un modèle vocal pour transcrire les nouvelles réunions." },
+        "es": { "text": "Se eliminó Parakeet Ultra. Descarga un modelo de voz para transcribir nuevas reuniones." },
+        "pt-BR": { "text": "O Parakeet Ultra foi removido. Baixe um modelo de fala para transcrever novas reuniões." },
+        "pt-PT": { "text": "O Parakeet Ultra foi removido. Transfira um modelo de fala para transcrever novas reuniões." }
+      }
+    },
+    {
+      "id": "mac.models.parakeetUltra.invalidFallback.cohere",
+      "en": "Parakeet Ultra needs to be downloaded again. New meetings use Cohere Transcribe 2 Nano until then.",
+      "l10n": {
+        "it": { "text": "Parakeet Ultra deve essere scaricato di nuovo. Fino ad allora le nuove riunioni usano Cohere Transcribe 2 Nano." },
+        "fr": { "text": "Parakeet Ultra doit être téléchargé à nouveau. Les nouvelles réunions utilisent Cohere Transcribe 2 Nano en attendant." },
+        "es": { "text": "Parakeet Ultra debe descargarse de nuevo. Hasta entonces, las nuevas reuniones usan Cohere Transcribe 2 Nano." },
+        "pt-BR": { "text": "O Parakeet Ultra precisa ser baixado novamente. Até lá, novas reuniões usam o Cohere Transcribe 2 Nano." },
+        "pt-PT": { "text": "O Parakeet Ultra precisa de ser transferido novamente. Até lá, as novas reuniões usam o Cohere Transcribe 2 Nano." }
+      }
+    },
+    {
+      "id": "mac.models.parakeetUltra.invalidFallback.none",
+      "en": "Parakeet Ultra needs to be downloaded again. Your recordings are kept.",
+      "l10n": {
+        "it": { "text": "Parakeet Ultra deve essere scaricato di nuovo. Le tue registrazioni vengono conservate." },
+        "fr": { "text": "Parakeet Ultra doit être téléchargé à nouveau. Vos enregistrements sont conservés." },
+        "es": { "text": "Parakeet Ultra debe descargarse de nuevo. Tus grabaciones se conservan." },
+        "pt-BR": { "text": "O Parakeet Ultra precisa ser baixado novamente. Suas gravações são mantidas." },
+        "pt-PT": { "text": "O Parakeet Ultra precisa de ser transferido novamente. As suas gravações são mantidas." }
+      }
+    },
+    {
+      "id": "mac.models.downloadFailed",
+      "en": "Could not download {model}. Your recordings are kept.",
+      "l10n": {
+        "it": { "text": "Impossibile scaricare {model}. Le tue registrazioni vengono conservate." },
+        "fr": { "text": "Impossible de télécharger {model}. Vos enregistrements sont conservés." },
+        "es": { "text": "No se pudo descargar {model}. Tus grabaciones se conservan." },
+        "pt-BR": { "text": "Não foi possível baixar {model}. Suas gravações são mantidas." },
+        "pt-PT": { "text": "Não foi possível transferir {model}. As suas gravações são mantidas." }
+      }
+    },
+    {
+      "id": "mac.speakers.rememberVoice.thisRecordingOnly",
+      "en": "Turn off to name this person for this recording only.",
+      "l10n": {
+        "it": { "text": "Disattiva per nominare questa persona solo per questa registrazione." },
+        "fr": { "text": "Désactivez pour nommer cette personne uniquement pour cet enregistrement." },
+        "es": { "text": "Desactívalo para nombrar a esta persona solo en esta grabación." },
+        "pt-BR": { "text": "Desative para nomear esta pessoa apenas nesta gravação." },
+        "pt-PT": { "text": "Desative para nomear esta pessoa apenas nesta gravação." }
+      }
     }
   ]
 }

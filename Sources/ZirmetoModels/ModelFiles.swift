@@ -20,6 +20,13 @@ enum ModelFiles {
         guard mkdir(root.path,0o700) == 0 || errno == EEXIST else { throw POSIXError(.EACCES) }
         try directory(root)
     }
+    /// D-1662: Exclude re-downloadable model weights and staging caches from Time Machine / iCloud backups.
+    static func excludeFromBackup(_ url: URL) {
+        var target = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? target.setResourceValues(values)
+    }
     static func size(_ url: URL, allowingInferenceLinks: Bool = false) throws -> UInt64? {
         var info = stat()
         if lstat(url.path,&info) != 0 { if errno == ENOENT { return nil }; throw POSIXError(.EACCES) }

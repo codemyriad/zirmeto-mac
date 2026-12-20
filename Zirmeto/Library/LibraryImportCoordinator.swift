@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import ZirmetoLibrary
+import ZirmetoModels
 import Observation
 
 /// Serial imports keep the selected files' security scope through off-main copy,
@@ -339,7 +340,14 @@ import Observation
                     let displayed = LibraryStore.shared.selectImported(meeting)
                     if requestedTranscription.remove(request.key) != nil {
                         if meeting.canWriteDown {
-                            TranscriptionQueue.shared.enqueue(displayed, retry: displayed.state.transcript == .failed)
+                            switch SpeechTranscriptionGate.explicitWriteDownDecision(
+                                hasReadySpeechModel: SpeechModelController.shared.hasReadySpeechModel || TranscriptionQueue.shared.fixtureOverridesSpeechReadiness
+                            ) {
+                            case .enqueue:
+                                TranscriptionQueue.shared.enqueue(displayed, retry: displayed.state.transcript == .failed)
+                            case .promptSetup:
+                                SpeechModelController.shared.presentSetupBanner()
+                            }
                         }
                         MeetingNavigation.shared.open(displayed)
                     }

@@ -208,6 +208,7 @@ public actor ModelDownloader {
         try ModelFiles.directory(root)
         let modelsRoot = root.appendingPathComponent("models",isDirectory:true)
         try ModelFiles.directory(modelsRoot)
+        ModelFiles.excludeFromBackup(modelsRoot)
         let globalLock = try lock(modelsRoot.appendingPathComponent(".download.lock")); defer { Self.releaseLock(globalLock) }
         let modelRoot = modelsRoot.appendingPathComponent(pin.id,isDirectory:true)
         try ModelFiles.directory(modelRoot)
@@ -233,6 +234,9 @@ public actor ModelDownloader {
             }
         }
         try budget(root).check(required:plan.spaceRequired)
+        let partialsRoot = root.appendingPathComponent("model-downloads",isDirectory:true)
+        try ModelFiles.directory(partialsRoot)
+        ModelFiles.excludeFromBackup(partialsRoot)
         let partials = cache(root:root,pin:pin); try ModelFiles.directory(partials)
         let staging = modelRoot.appendingPathComponent(".install-" + UUID().uuidString,isDirectory:true)
         try ModelFiles.directory(staging)
@@ -271,6 +275,7 @@ public actor ModelDownloader {
         guard fsync(folder) == 0, renamex_np(staging.path,destination.path,UInt32(RENAME_EXCL)) == 0 else { throw ModelDownloadError.installation }
         let parent = open(modelRoot.path,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         if parent >= 0 { _ = fsync(parent); close(parent) }
+        ModelFiles.excludeFromBackup(destination)
         try? FileManager.default.removeItem(at:partials)
         progress(.init(receivedBytes:plan.compressedBytes,totalBytes:plan.compressedBytes,isInstalled:true))
         return destination

@@ -18,7 +18,7 @@ prefix = 'io.codemyriad.zirmeto'
 root = Path(__file__).resolve().parent.parent
 profiles = {'':'Zirmeto/Zirmeto.entitlements','.quicklook':'QuickLook/ZirmetoQuickLook.entitlements',
     '.browser-setup':'BrowserSetup/BrowserSetup.entitlements','.models':'ModelDownloads/ModelDownloads.entitlements',
-    '.whistle-worker':'Whistle/worker.entitlements','.parakeet-worker':'Whistle/worker.entitlements',
+    '.parakeet-worker':'Whistle/worker.entitlements',
     '.cohere-worker':'Whistle/worker.entitlements'}
 bundles = {
     '.': '',
@@ -29,7 +29,6 @@ bundles = {
 tools = {
     'zirmeto-browser-host': '.browser-host',
     'zirmeto-control-host': '.control-host',
-    'zirmeto-whistle-worker': '.whistle-worker',
     'zirmeto-parakeet-worker': '.parakeet-worker',
     'zirmeto-cohere-worker': '.cohere-worker',
 }
@@ -79,9 +78,7 @@ for name, suffix in tools.items():
 # Worker signing is part of the build, before the manifest is written. Signing
 # after restoration or packaging would invalidate these exact shipped hashes.
 for engine, paths in {
-    'Whistle': {'zirmeto-whistle-worker': 'MacOS', 'libneedle3.dylib': 'Frameworks',
-                'libonnxruntime.1.23.2.dylib': 'Frameworks', 'silero_vad.onnx': 'Resources/Whistle',
-                'whistle.cact': 'Resources/Whistle'},
+    'Whistle': {'libonnxruntime.1.23.2.dylib': 'Frameworks', 'silero_vad.onnx': 'Resources/Whistle'},
     'Parakeet': {'zirmeto-parakeet-worker': 'MacOS', 'libsherpa-onnx-c-api.dylib': 'Frameworks',
                  'libonnxruntime.dylib': 'Frameworks'},
     'Cohere': {'zirmeto-cohere-worker': 'MacOS', 'libtranscribe.dylib': 'Frameworks'},
@@ -93,4 +90,12 @@ for engine, paths in {
             for chunk in iter(lambda: stream.read(1024 * 1024), b''):
                 digest.update(chunk)
         assert digest.hexdigest() == manifest[name], (engine, name, 'signed bytes changed')
-print('PASS nine io.codemyriad signing identifiers, exact product profiles, bundle IDs and final worker hashes')
+# D-1662 / D-1666: retired Whistle artifacts and speech model weights must never be bundled.
+for forbidden in [
+    app / 'Contents/MacOS/zirmeto-whistle-worker',
+    app / 'Contents/Frameworks/libneedle3.dylib',
+    app / 'Contents/Resources/Whistle/whistle.cact',
+]:
+    assert not forbidden.exists(), (forbidden, 'retired Whistle artifact must not be bundled')
+assert not list(app.rglob('*.gguf')), 'Cohere GGUF weights must not be bundled in Zirmeto.app'
+print('PASS eight io.codemyriad signing identifiers, exact product profiles, bundle IDs, worker hashes, and no bundled weights')

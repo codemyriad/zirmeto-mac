@@ -5,62 +5,15 @@ import ZirmetoLibrary
 
 extension VoicePreferences {
     static let shared: VoicePreferences = {
-        var fallback: Bool?
-        #if DEBUG
-        // Existing screenshot/probe fixtures represent an already answered app.
-        // Dedicated question tests opt into the real unanswered state.
-        if ProcessInfo.processInfo.environment["ZIRMETO_HOSTED_SCREENSHOTS"] == "1",
-           LibraryLaunchContext.argument("-ZirmetoAskVoices") != "YES" { fallback = false }
-        #endif
-        return VoicePreferences(defaults:RecordingPreferences.defaults,fallback:fallback)
+        VoicePreferences(defaults: RecordingPreferences.defaults)
     }()
 }
 
-/// Defer to an existing modal and re-evaluate when its observable owner closes.
-/// No scan, model download or voice-store access is needed to ask this question.
+/// D-1662 / D-1666: No separate recognition opt-in sheet. Kept as a pass-through
+/// modifier so call sites remain clean.
 struct VoicesQuestionPresentation: ViewModifier {
-    @State private var preferences = VoicePreferences.shared
-    @State private var presented = false
-    private var candidate: String? {
-        guard let detail = MeetingNavigation.shared.savedDetail,
-              preferences.shouldAsk(speakerCount:detail.meeting.speakers.count),
-              !MeetingNavigation.shared.loading, !LibrarySearchModel.shared.visible,
-              MeetingRenameCoordinator.shared.presentation == nil,
-              !MeetingDateTimeCoordinator.shared.showing,
-              !MeetingExportCoordinator.shared.showing, !RecordingDetailsCoordinator.shared.showing,
-              !RecordCoordinator.shared.showingFirst, CompanionSetup.shared.presenter == nil,
-              !BulkZipExportCoordinator.shared.busy,
-              !LibraryMoveCoordinator.shared.busy, !MeetingTrashCoordinator.shared.busy else { return nil }
-        return detail.meeting.libraryKey
-    }
     func body(content: Content) -> some View {
         content
-            .onChange(of:candidate,initial:true) { _, meeting in presented = meeting != nil }
-            .onDisappear { presented = false }
-            .sheet(isPresented:$presented) {
-                VoicesQuestionView { value in preferences.remember = value; presented = false }
-                    .interactiveDismissDisabled()
-            }
-    }
-}
-struct VoicesQuestionView: View {
-    var answer: (Bool) -> Void
-    var body: some View {
-        VStack(alignment:.leading,spacing:12) {
-            Image(systemName:"person.2").font(.system(size:30)).foregroundStyle(ZirmetoTheme.accent).accessibilityHidden(true)
-            Text(UXText.text("voices.setup.title")).font(.system(size:17,weight:.bold))
-            Text(UXText.text("voices.setup.body.desktop")).font(.system(size:13)).foregroundStyle(ZirmetoTheme.ink2)
-                .fixedSize(horizontal:false,vertical:true)
-            Text(UXText.text("voices.setup.kindness") + " " + UXText.text("voices.setup.changeLater.desktop"))
-                .font(.system(size:12)).foregroundStyle(ZirmetoTheme.ink3).fixedSize(horizontal:false,vertical:true)
-            HStack {
-                Spacer()
-                Button(UXText.text("common.notNow")) { answer(false) }.keyboardShortcut(.cancelAction)
-                    .accessibilityIdentifier("voices-question-not-now")
-                Button(UXText.text("voices.setup.enable")) { answer(true) }.inkProminentButton().keyboardShortcut(.defaultAction)
-                    .accessibilityIdentifier("voices-question-enable")
-            }.padding(.top,6)
-        }.padding(24).frame(width:440).fixedSize(horizontal:false,vertical:true)
     }
 }
 
@@ -74,23 +27,26 @@ struct VoicesQuestionView: View {
         defer { defaults.removePersistentDomain(forName:suite) }
         func check(_ value: Bool) { if !value { FileHandle.standardError.write(Data("Voice preference proof failed\n".utf8)); exit(1) } }
         let first = VoicePreferences(defaults:defaults)
-        check(first.answer == nil && !first.remember)
-        check(!first.shouldAsk(speakerCount:0) && !first.shouldAsk(speakerCount:1) && first.shouldAsk(speakerCount:2))
+        // Default is enabled without a second opt-in prompt.
+        check(first.answer == nil && first.remember)
+        check(!first.shouldAsk(speakerCount:0) && !first.shouldAsk(speakerCount:1) && !first.shouldAsk(speakerCount:2))
+        // Explicit opt-out persists and disables default enrollment.
         first.remember = false
         let declined = VoicePreferences(defaults:defaults)
-        check(declined.answer == false && !declined.shouldAsk(speakerCount:3) && !declined.choice(existing:false).remember)
+        check(declined.answer == false && !declined.remember && !declined.shouldAsk(speakerCount:3) && !declined.choice(existing:false).remember)
+        // Explicit re-enable persists.
         declined.remember = true
         let enabled = VoicePreferences(defaults:defaults)
-        check(enabled.answer == true && !enabled.shouldAsk(speakerCount:3) && enabled.choice(existing:false).remember)
+        check(enabled.answer == true && enabled.remember && !enabled.shouldAsk(speakerCount:3) && enabled.choice(existing:false).remember)
         check(enabled.choice(existing:false).update(prepared:false) == .preserve)
         check(enabled.choice(existing:false).update(prepared:true) == .enroll)
         enabled.remember = false
         let disabled = VoicePreferences(defaults:defaults)
-        check(disabled.answer == false && !disabled.shouldAsk(speakerCount:3))
+        check(disabled.answer == false && !disabled.remember && !disabled.shouldAsk(speakerCount:3))
         check(disabled.choice(existing:true).remember && disabled.choice(existing:true).update(prepared:false) == .preserve)
         check(disabled.choice(existing:false).update(prepared:true) == .preserve)
         defaults.removePersistentDomain(forName:suite)
-        FileHandle.standardOutput.write(Data("{\"questionOnlyForMultipleSpeakers\":true,\"notNowPersists\":true,\"enablePersists\":true,\"settingsChoicePersists\":true,\"existingVoicesPreserved\":true,\"missingPreparationPreserved\":true}\n".utf8))
+        FileHandle.standardOutput.write(Data("{\"noSecondOptIn\":true,\"defaultEnabled\":true,\"optOutPersists\":true,\"enablePersists\":true,\"existingVoicesPreserved\":true,\"missingPreparationPreserved\":true}\n".utf8))
         exit(0)
     }
 }
