@@ -59,7 +59,9 @@ struct DefaultSpeechSetupView: View {
                                 .accessibilityIdentifier(inSettings ? "settings-setup-download" : "library-setup-download")
                                 if !inSettings {
                                     Button(UXText.mac("setup.notNow")) { models.dismissSetupBanner() }
-                                        .buttonStyle(.link)
+                                        .buttonStyle(.plain)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(ZirmetoTheme.ink2)
                                         .accessibilityIdentifier("library-setup-not-now")
                                 }
                             }

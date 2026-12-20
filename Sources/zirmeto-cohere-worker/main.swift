@@ -76,6 +76,44 @@ do {
         DispatchSemaphore(value: 0).wait()
         exit(0)
     }
+    if Array(CommandLine.arguments.dropFirst()) == ["--fixture-transcribe"] {
+        // DEBUG-only UI test fixture for retry/quit-resume flows when no downloaded
+        // Cohere weights are installed in the sandboxed test environment.
+        final class FixtureVAD: SpeechProbabilityProvider {
+            func reset() {}
+            func probability(_ frame: [Float]) throws -> Float { 0.99 }
+        }
+        let lines = WhistleLineReader(fd: STDIN_FILENO)
+        while let line = try lines.next() {
+            let request = try JSONDecoder().decode(Request.self, from: line)
+            requestID = request.id
+            guard let meeting = request.meeting else { throw TranscriptionFailure.invalidMeeting }
+            let language = ZirmetoLanguage(rawValue: request.uiLanguage ?? "") ?? .system
+            try MeetingTranscriber.run(
+                directory: URL(fileURLWithPath: meeting),
+                detector: FixtureVAD(),
+                model: "cohere-nano",
+                initialETA: 0.15,
+                initialLanguage: "en",
+                me: request.me ?? request.you ?? "Me",
+                others: request.others ?? "The others",
+                uiLanguage: language,
+                recognize: { pcm in
+                    let dur = max(0.5, Double(pcm.count) / 16000.0)
+                    return WhistleTranscript(
+                        language: "en",
+                        words: [
+                            .init(word: "Fixture", start: 0.1, end: min(0.5, dur * 0.4), probability: 0.99),
+                            .init(word: "transcript", start: min(0.55, dur * 0.5), end: min(1.0, dur - 0.05), probability: 0.99),
+                        ]
+                    )
+                }
+            )
+            try emit(Response(id: request.id, error: nil, code: nil))
+            break
+        }
+        exit(0)
+    }
     #endif
     SegmentedAudio.removeAbandonedScratch()
     var arguments = Array(CommandLine.arguments.dropFirst())

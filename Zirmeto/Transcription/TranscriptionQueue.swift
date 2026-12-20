@@ -544,9 +544,7 @@ private final class OffMainModelBox: @unchecked Sendable {
     }
     var fixtureOverridesSpeechReadiness: Bool {
         #if DEBUG
-        return RecordingFixture.transcribes &&
-            (LibraryLaunchContext.argument("-ZirmetoSlowTranscription") == "YES" ||
-             LibraryLaunchContext.argument("-ZirmetoFailTranscriptionOnce") == "YES")
+        return RecordingFixture.transcribes
         #else
         return false
         #endif
@@ -800,9 +798,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                     }
                     var fixtureOverridesWorker = false
                     #if DEBUG
-                    if RecordingFixture.transcribes,
-                       (LibraryLaunchContext.argument("-ZirmetoFailTranscriptionOnce") == "YES" && !failedFixtureOnce) ||
-                       LibraryLaunchContext.argument("-ZirmetoSlowTranscription") == "YES" {
+                    if RecordingFixture.transcribes {
                         fixtureOverridesWorker = true
                     }
                     #endif
@@ -869,7 +865,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                             activeModel = model.engineName
                         } else if SpeechTranscriptionGate.missingModelDisposition(fixtureOverridesWorker: fixtureOverridesWorker) == .runFixtureWorker {
                             worker = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/zirmeto-cohere-worker")
-                            arguments = []
+                            arguments = ["--fixture-transcribe"]
                             activeModel = "cohere-nano"
                         } else {
                             // D-1666: No speech model is installed (e.g. removed while queued).

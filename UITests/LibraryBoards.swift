@@ -5,53 +5,46 @@ import XCTest
 
 final class LibraryBoards: XCTestCase {
     @MainActor func testPhase2VoicesQuestionAndRememberPreference() throws {
-        for enabled in [false,true] {
-            let identity = UUID().uuidString
-            let args = ["-ZirmetoSettingsID",identity,"-ZirmetoAskVoices","YES"]
-            let empty = try launch("first-run",fixture:"empty",extra:args); defer { empty.terminate() }
-            XCTAssertTrue(empty.windows["zirmeto-library-window"].buttons["first-run-record"].waitForExistence(timeout:20))
-            XCTAssertFalse(empty.buttons["voices-question-enable"].exists,"Never ask on first launch")
-            empty.terminate()
-            let app = try launch("voices-question",fixture:"main",extra:args); defer { app.terminate() }
-            let window = app.windows["zirmeto-library-window"]
-            let answer = window.sheets.buttons[enabled ? "voices-question-enable":"voices-question-not-now"]
-            XCTAssertTrue(answer.waitForExistence(timeout:20),app.debugDescription)
-            XCTAssertTrue(window.sheets.staticTexts["Recognise people you name?"].exists)
-            if enabled { capture(window,name:"voices-question") }
-            answer.click()
-            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:answer)],timeout:10),.completed)
-            app.terminate()
-            // Reopen an eligible meeting, not Settings: false and unanswered
-            // render the same Settings switch but only unanswered asks again.
-            let meetingAgain = try launch("voices-question",fixture:"main",extra:args); defer { meetingAgain.terminate() }
-            let meetingWindow = meetingAgain.windows["zirmeto-library-window"]
-            let readable = NSPredicate { _,_ in
-                meetingWindow.buttons["meeting-find-button"].firstMatch.exists &&
-                meetingWindow.buttons["meeting-find-button"].firstMatch.isEnabled &&
-                meetingWindow.buttons["meeting-find-button"].firstMatch.isHittable
-            }
-            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:readable,object:nil)],timeout:20),.completed,meetingAgain.debugDescription)
-            XCTAssertFalse(meetingAgain.buttons["voices-question-enable"].exists,"Either answer survives reopening an eligible meeting")
-            XCTAssertFalse(meetingAgain.buttons["voices-question-not-now"].exists)
-            meetingAgain.terminate()
-            let reopened = try launch("settings-transcription",fixture:"main",extra:args); defer { reopened.terminate() }
-            let settings = reopened.windows["zirmeto-settings-window"]
-            let toggle = settings.descendants(matching:.any).matching(identifier:"settings-remember-voices").matching(NSPredicate(format:"value != nil")).firstMatch
-            XCTAssertTrue(toggle.waitForExistence(timeout:20),reopened.debugDescription)
-            XCTAssertEqual(String(describing:try XCTUnwrap(toggle.value)),enabled ? "1":"0")
-            if !toggle.isHittable { settings.scrollViews.firstMatch.scroll(byDeltaX:0,deltaY:-400) }
-            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"hittable == true"),object:toggle)],timeout:5),.completed)
-            if enabled { capture(settings,name:"qa-remember-voices") }
-            toggle.click()
-            let changed = NSPredicate { _,_ in String(describing:toggle.value ?? "") == (enabled ? "0":"1") }
-            XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:changed,object:nil)],timeout:5),.completed)
-            reopened.terminate()
-            let persisted = try launch("settings-transcription",fixture:"main",extra:args); defer { persisted.terminate() }
-            let saved = persisted.windows["zirmeto-settings-window"].descendants(matching:.any).matching(identifier:"settings-remember-voices").matching(NSPredicate(format:"value != nil")).firstMatch
-            XCTAssertTrue(saved.waitForExistence(timeout:20),persisted.debugDescription)
-            XCTAssertEqual(String(describing:try XCTUnwrap(saved.value)),enabled ? "0":"1")
-            persisted.terminate()
+        // D-1662 / D-1666: saved-voice recognition is default-on with no separate
+        // opt-in modal sheet; opting out in Settings persists across relaunch.
+        let identity = UUID().uuidString
+        let args = ["-ZirmetoSettingsID",identity,"-ZirmetoAskVoices","YES"]
+        let empty = try launch("first-run",fixture:"empty",extra:args); defer { empty.terminate() }
+        XCTAssertTrue(empty.windows["zirmeto-library-window"].buttons["first-run-record"].waitForExistence(timeout:20))
+        XCTAssertFalse(empty.buttons["voices-question-enable"].exists,"Never ask on first launch")
+        empty.terminate()
+
+        let app = try launch("voices-question",fixture:"main",extra:args); defer { app.terminate() }
+        let window = app.windows["zirmeto-library-window"]
+        let readable = NSPredicate { _,_ in
+            window.buttons["meeting-find-button"].firstMatch.exists &&
+            window.buttons["meeting-find-button"].firstMatch.isEnabled &&
+            window.buttons["meeting-find-button"].firstMatch.isHittable
         }
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:readable,object:nil)],timeout:20),.completed,app.debugDescription)
+        XCTAssertFalse(window.sheets.buttons["voices-question-enable"].exists,"D-1666 retires the second opt-in modal sheet")
+        XCTAssertFalse(window.sheets.buttons["voices-question-not-now"].exists)
+        capture(window,name:"voices-question")
+        app.terminate()
+
+        let reopened = try launch("settings-transcription",fixture:"main",extra:args); defer { reopened.terminate() }
+        let settings = reopened.windows["zirmeto-settings-window"]
+        let toggle = settings.descendants(matching:.any).matching(identifier:"settings-remember-voices").matching(NSPredicate(format:"value != nil")).firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout:20),reopened.debugDescription)
+        XCTAssertEqual(String(describing:try XCTUnwrap(toggle.value)),"1","Saved-voice recognition defaults to on")
+        if !toggle.isHittable { settings.scrollViews.firstMatch.scroll(byDeltaX:0,deltaY:-400) }
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"hittable == true"),object:toggle)],timeout:5),.completed)
+        capture(settings,name:"qa-remember-voices")
+        toggle.click()
+        let disabled = NSPredicate { _,_ in String(describing:toggle.value ?? "") == "0" }
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:disabled,object:nil)],timeout:5),.completed)
+        reopened.terminate()
+
+        let persisted = try launch("settings-transcription",fixture:"main",extra:args); defer { persisted.terminate() }
+        let saved = persisted.windows["zirmeto-settings-window"].descendants(matching:.any).matching(identifier:"settings-remember-voices").matching(NSPredicate(format:"value != nil")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout:20),persisted.debugDescription)
+        XCTAssertEqual(String(describing:try XCTUnwrap(saved.value)),"0","Opt-out persists across relaunch")
+        persisted.terminate()
     }
     @MainActor func testPhase2SavedVoicesRowsAndMenuActions() throws {
         let app = try launch("settings-voices",fixture:"main",extra:["-ZirmetoSettingsID",UUID().uuidString,"-ZirmetoSavedVoicesFixture","YES"])
@@ -1138,10 +1131,10 @@ final class LibraryBoards: XCTestCase {
             XCTAssertTrue(window.descendants(matching:.any).matching(identifier:"settings-speech-models-ready").firstMatch.waitForExistence(timeout:20),app.debugDescription)
             let card = window.descendants(matching:.any).matching(identifier:"settings-default-setup").firstMatch
             XCTAssertTrue(card.waitForExistence(timeout:5),app.debugDescription)
-            XCTAssertTrue(card.descendants(matching:.any).allElementsBoundByIndex.contains { element in
-                String(describing:element.value ?? element.label).contains("390")
-            },card.debugDescription)
-            XCTAssertTrue(window.buttons["settings-setup-download"].isHittable)
+            let downloadButton = window.buttons["settings-setup-download"]
+            XCTAssertTrue(downloadButton.waitForExistence(timeout:5),card.debugDescription)
+            XCTAssertTrue(downloadButton.label.contains("390"),downloadButton.debugDescription)
+            XCTAssertTrue(downloadButton.isHittable)
             capture(window,name:"settings-parakeet-recommendation-"+language)
             app.terminate()
         }
