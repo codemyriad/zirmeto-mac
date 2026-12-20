@@ -1040,7 +1040,8 @@ final class LibraryBoards: XCTestCase {
         XCTAssertTrue(window.outlines.firstMatch.exists)
         XCTAssertFalse(window.buttons["preview-read-transcript"].exists)
         XCTAssertFalse(window.buttons["Summary"].exists)
-        if window.buttons["Not now"].exists { window.buttons["Not now"].click() }
+        if window.buttons["library-setup-not-now"].exists { window.buttons["library-setup-not-now"].click() }
+        if window.buttons["meeting-suggestion-not-now"].exists { window.buttons["meeting-suggestion-not-now"].click() }
         XCTAssertGreaterThanOrEqual(window.buttons["meeting-export"].firstMatch.frame.minX,window.frame.minX + 340,"Meeting actions belong to the detail toolbar")
         capture(window,name:"meeting-open")
         let before = visibleText(window.staticTexts["meeting-elapsed"])
@@ -1080,7 +1081,8 @@ final class LibraryBoards: XCTestCase {
         let app = try launch("library",fixture:"main",extra:["-ZirmetoLongMeetingFixture","YES"]); defer { app.terminate() }
         let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["meeting-find-button"].firstMatch.waitForExistence(timeout:20),app.debugDescription)
-        if window.buttons["Not now"].exists { window.buttons["Not now"].click() }
+        if window.buttons["library-setup-not-now"].exists { window.buttons["library-setup-not-now"].click() }
+        if window.buttons["meeting-suggestion-not-now"].exists { window.buttons["meeting-suggestion-not-now"].click() }
         let scroll = window.scrollViews["meeting-transcript"]
         XCTAssertTrue(scroll.exists)
         scroll.scroll(byDeltaX:0,deltaY:-1200)
@@ -2209,8 +2211,9 @@ final class LibraryBoards: XCTestCase {
         let app = try launch("library", fixture: "main"); defer { app.terminate() }
         let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["meeting-find-button"].firstMatch.waitForExistence(timeout:20))
-        XCTAssertTrue(window.buttons["Not now"].waitForExistence(timeout:10))
-        window.buttons["Not now"].click()
+        let suggestionNotNow = window.buttons["meeting-suggestion-not-now"]
+        XCTAssertTrue(suggestionNotNow.waitForExistence(timeout:10))
+        suggestionNotNow.click()
         window.outlines.staticTexts.matching(identifier:"meeting-Recording-a0000000-0000-4000-8000-000000000002").firstMatch.click()
         let client = NSPredicate { _,_ in
             self.hasWindowTitle("Client call, Rossi & Partners", in: window)
@@ -2223,7 +2226,7 @@ final class LibraryBoards: XCTestCase {
                 && self.hasWindowSubtitle("Today, 09:00 · 52 min", in: window)
         }
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:budget,object:nil)],timeout:10),.completed,app.debugDescription)
-        XCTAssertFalse(window.buttons["Not now"].exists)
+        XCTAssertFalse(suggestionNotNow.exists)
     }
     @MainActor func testCloseAndQuitConfirmationKeyboardRoles() throws {
         let app = try launch("first-run", fixture: "empty", extra: ["--fixture-recording-active"])
