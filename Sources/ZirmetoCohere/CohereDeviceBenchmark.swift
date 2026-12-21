@@ -290,6 +290,10 @@ public enum CohereBenchmarkError: Error, Equatable, Sendable {
     case invalidThreadCount(Int)
     case invalidClip(String)
     case invalidWAV(String)
+    case fixtureDigestMismatch(clip: String, expected: String, actual: String)
+    case missingRuntimeMetadata(String)
+    case runtimePinMismatch(String)
+    case runtimeDigestMismatch(expected: String, actual: String)
     case unexpectedBackend(requested: CohereBenchmarkBackendRequest, actual: String)
     case unknownLoadedSlice
     case emptyTranscript(clip: String)
@@ -358,13 +362,32 @@ public enum CohereMachOSlice {
 }
 
 public enum CohereBenchmarkWAV {
+    /// Pinned SHA-256 digests for the public `transcribe.cpp` `fcdf11ce` WAV fixtures.
+    public static let pinnedPublicFixtures: [String: String] = [
+        "fleurs-en.wav": "7835bd6ffb54ce38a2a9bcde3905ba424faed94d50a474f21a9cbe9209b869df",
+        "jfk.wav": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+    ]
+
     /// Load a mono 16 kHz 16-bit signed PCM WAV (up to 30 seconds), matching `tools/benchmark_mac.py`.
-    public static func loadClip(at url: URL, name: String? = nil) throws -> CohereBenchmarkClipInput {
+    /// When `expectedSHA256` is provided, the file digest is verified before WAV decoding.
+    public static func loadClip(
+        at url: URL,
+        name: String? = nil,
+        expectedSHA256: String? = nil
+    ) throws -> CohereBenchmarkClipInput {
+        let clipName = name ?? url.lastPathComponent
         let data = try Data(contentsOf: url)
         let sha256 = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        if let expected = expectedSHA256, sha256 != expected {
+            throw CohereBenchmarkError.fixtureDigestMismatch(
+                clip: clipName,
+                expected: expected,
+                actual: sha256
+            )
+        }
         let samples = try decodePCM16Mono16k(data)
         return CohereBenchmarkClipInput(
-            name: name ?? url.lastPathComponent,
+            name: clipName,
             fixtureSha256: sha256,
             sampleRateHz: 16_000,
             samples: samples
@@ -438,20 +461,133 @@ public enum CohereBenchmarkWAV {
 public enum CohereDeviceBenchmark {
     public static let minimumMeasuredPasses = 3
 
+    public struct VerifiedRuntimePins: Equatable, Sendable {
+        public let engineVersion: String
+        public let engineRevision: String
+        public let patches: [CohereBenchmarkPatch]
+
+        public init(engineVersion: String, engineRevision: String, patches: [CohereBenchmarkPatch]) {
+            self.engineVersion = engineVersion
+            self.engineRevision = engineRevision
+            self.patches = patches
+        }
+    }
+
     public struct LoadedSession: Sendable {
         public let backend: any CohereRuntimeBackend
         public let actualThreads: Int
-        public let loadedSlice: String
+        private let sliceResolver: @Sendable () throws -> String
 
         public init(backend: any CohereRuntimeBackend, actualThreads: Int, loadedSlice: String) {
             self.backend = backend
             self.actualThreads = actualThreads
-            self.loadedSlice = loadedSlice
+            self.sliceResolver = { loadedSlice }
+        }
+
+        public init(
+            backend: any CohereRuntimeBackend,
+            actualThreads: Int,
+            resolveLoadedSlice: @escaping @Sendable () throws -> String
+        ) {
+            self.backend = backend
+            self.actualThreads = actualThreads
+            self.sliceResolver = resolveLoadedSlice
+        }
+
+        public func resolveLoadedSlice() throws -> String {
+            try sliceResolver()
         }
     }
 
-    /// Open the production `NativeCohereBackend` through the unmodified app bridge and record
-    /// the capped thread count and loaded Mach-O slice in memory.
+    /// Verify that a runtime directory's `pins.json` and `unsigned-sha256.json` match the
+    /// expected checkout pins and the loaded `libtranscribe.dylib` digest.
+    public static func verifyRuntime(
+        at runtimeDirectory: URL,
+        librarySHA256: String,
+        expectedPinsData: Data
+    ) throws -> VerifiedRuntimePins {
+        let expectedJSON: Any
+        do {
+            expectedJSON = try JSONSerialization.jsonObject(with: expectedPinsData)
+        } catch {
+            throw CohereBenchmarkError.missingRuntimeMetadata("Invalid expected Cohere/pins.json")
+        }
+        guard let expectedDict = expectedJSON as? [String: Any] else {
+            throw CohereBenchmarkError.missingRuntimeMetadata("Expected Cohere/pins.json must be a JSON object")
+        }
+
+        let runtimePinsURL = runtimeDirectory.appendingPathComponent("pins.json")
+        guard FileManager.default.fileExists(atPath: runtimePinsURL.path) else {
+            throw CohereBenchmarkError.missingRuntimeMetadata("Missing pins.json in \(runtimeDirectory.path)")
+        }
+        let runtimePinsData: Data
+        let runtimePinsJSON: Any
+        do {
+            runtimePinsData = try Data(contentsOf: runtimePinsURL)
+            runtimePinsJSON = try JSONSerialization.jsonObject(with: runtimePinsData)
+        } catch {
+            throw CohereBenchmarkError.missingRuntimeMetadata("Unreadable pins.json in \(runtimeDirectory.path)")
+        }
+        guard let runtimePinsDict = runtimePinsJSON as? [String: Any] else {
+            throw CohereBenchmarkError.missingRuntimeMetadata("Runtime pins.json must be a JSON object")
+        }
+        guard NSDictionary(dictionary: runtimePinsDict).isEqual(to: expectedDict) else {
+            throw CohereBenchmarkError.runtimePinMismatch(
+                "Runtime pins.json in \(runtimeDirectory.path) does not match checkout Cohere/pins.json"
+            )
+        }
+
+        let hashesURL = runtimeDirectory.appendingPathComponent("unsigned-sha256.json")
+        guard FileManager.default.fileExists(atPath: hashesURL.path) else {
+            throw CohereBenchmarkError.missingRuntimeMetadata(
+                "Missing unsigned-sha256.json in \(runtimeDirectory.path)"
+            )
+        }
+        let hashesJSON: Any
+        do {
+            let hashesData = try Data(contentsOf: hashesURL)
+            hashesJSON = try JSONSerialization.jsonObject(with: hashesData)
+        } catch {
+            throw CohereBenchmarkError.missingRuntimeMetadata(
+                "Unreadable unsigned-sha256.json in \(runtimeDirectory.path)"
+            )
+        }
+        guard let hashesDict = hashesJSON as? [String: String],
+              let expectedLibrarySHA = hashesDict["libtranscribe.dylib"],
+              !expectedLibrarySHA.isEmpty else {
+            throw CohereBenchmarkError.missingRuntimeMetadata(
+                "Missing libtranscribe.dylib entry in unsigned-sha256.json"
+            )
+        }
+        guard expectedLibrarySHA == librarySHA256 else {
+            throw CohereBenchmarkError.runtimeDigestMismatch(
+                expected: expectedLibrarySHA,
+                actual: librarySHA256
+            )
+        }
+
+        guard let engineVersion = expectedDict["version"] as? String,
+              let source = expectedDict["source"] as? [String: Any],
+              let engineRevision = source["commit"] as? String,
+              let rawPatches = expectedDict["patches"] as? [[String: Any]] else {
+            throw CohereBenchmarkError.missingRuntimeMetadata("Incomplete Cohere/pins.json metadata")
+        }
+        let patches: [CohereBenchmarkPatch] = try rawPatches.map { entry in
+            guard let name = entry["name"] as? String,
+                  let sha256 = entry["sha256"] as? String else {
+                throw CohereBenchmarkError.missingRuntimeMetadata("Invalid patch entry in Cohere/pins.json")
+            }
+            return CohereBenchmarkPatch(name: name, sha256: sha256)
+        }
+        return VerifiedRuntimePins(
+            engineVersion: engineVersion,
+            engineRevision: engineRevision,
+            patches: patches
+        )
+    }
+
+    /// Open the production `NativeCohereBackend` through the unmodified app bridge and defer
+    /// loaded Mach-O slice inspection until outside the timed load interval.
     public static func openNative(
         assets: CohereAssets,
         threads: Int,
@@ -459,10 +595,13 @@ public enum CohereDeviceBenchmark {
     ) throws -> LoadedSession {
         let actualThreads = max(1, min(4, threads))
         let native = try NativeCohereBackend(assets: assets, threads: actualThreads, useMetal: useMetal)
-        guard let slice = CohereMachOSlice.loadedSlice(forLibraryAt: assets.library) else {
-            throw CohereBenchmarkError.unknownLoadedSlice
+        let libraryURL = assets.library
+        return LoadedSession(backend: native, actualThreads: actualThreads) {
+            guard let slice = CohereMachOSlice.loadedSlice(forLibraryAt: libraryURL) else {
+                throw CohereBenchmarkError.unknownLoadedSlice
+            }
+            return slice
         }
-        return LoadedSession(backend: native, actualThreads: actualThreads, loadedSlice: slice)
     }
 
     public static func median(_ values: [Double]) throws -> Double {
@@ -541,13 +680,14 @@ public enum CohereDeviceBenchmark {
         let session = try load(requestedBackend.useMetal, requestedThreads)
         let loadEnd = clock()
         guard loadEnd >= loadStart else { throw CohereBenchmarkError.nonPositiveDuration("load") }
+        let loadMs = Double(loadEnd &- loadStart) / 1_000_000.0
         guard session.actualThreads >= 1 else {
             throw CohereBenchmarkError.invalidThreadCount(session.actualThreads)
         }
-        guard !session.loadedSlice.isEmpty else {
+        let loadedSlice = try session.resolveLoadedSlice()
+        guard !loadedSlice.isEmpty else {
             throw CohereBenchmarkError.unknownLoadedSlice
         }
-        let loadMs = Double(loadEnd &- loadStart) / 1_000_000.0
 
         let actualBackend = session.backend.selectedBackend.lowercased()
         let backendMatched = requestedBackend.matches(actualBackend: actualBackend)
@@ -627,7 +767,7 @@ public enum CohereDeviceBenchmark {
             requestedBackend: requestedBackend,
             actualBackend: actualBackend,
             backendMatchedRequest: backendMatched,
-            loadedSlice: session.loadedSlice,
+            loadedSlice: loadedSlice,
             requestedThreads: requestedThreads,
             actualThreads: session.actualThreads,
             loadMs: loadMs,

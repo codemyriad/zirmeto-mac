@@ -26,7 +26,11 @@ import sys
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
-REQUIRED_CLIPS = ("fleurs-en.wav", "jfk.wav")
+PINNED_FIXTURES: dict[str, str] = {
+    "fleurs-en.wav": "7835bd6ffb54ce38a2a9bcde3905ba424faed94d50a474f21a9cbe9209b869df",
+    "jfk.wav": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+}
+REQUIRED_CLIPS = tuple(PINNED_FIXTURES.keys())
 FORBIDDEN_REPORT_KEYS = frozenset({"text", "transcript", "words"})
 
 
@@ -60,7 +64,24 @@ def parse_backends(raw: str) -> list[str]:
     return seen
 
 
-def extract_public_fixtures(archive: Path, dest: Path) -> Path:
+def verify_fixtures(fixtures_dir: Path, expected_digests: dict[str, str] = PINNED_FIXTURES) -> None:
+    for name, expected_sha in expected_digests.items():
+        path = fixtures_dir / name
+        if not path.is_file():
+            raise ValueError(f"Missing public fixture {name} in {fixtures_dir}")
+        actual_sha = sha256_file(path)
+        if actual_sha != expected_sha:
+            raise ValueError(
+                f"Public fixture digest mismatch for {name} in {fixtures_dir}: "
+                f"expected {expected_sha}, got {actual_sha}"
+            )
+
+
+def extract_public_fixtures(
+    archive: Path,
+    dest: Path,
+    expected_digests: dict[str, str] = PINNED_FIXTURES,
+) -> Path:
     dest.mkdir(parents=True, exist_ok=True)
     found: set[str] = set()
     with tarfile.open(archive) as tar:
@@ -68,35 +89,85 @@ def extract_public_fixtures(archive: Path, dest: Path) -> Path:
             if not member.isfile() or member.issym() or member.islnk():
                 continue
             parts = Path(member.name).parts
-            if len(parts) >= 3 and parts[-2] == "samples" and parts[-1] in REQUIRED_CLIPS:
+            if len(parts) >= 3 and parts[-2] == "samples" and parts[-1] in expected_digests:
                 clip_name = parts[-1]
                 extracted = tar.extractfile(member)
                 if extracted is None:
                     raise RuntimeError(f"Unable to read {member.name} from {archive}")
+                payload = extracted.read()
+                actual_sha = hashlib.sha256(payload).hexdigest()
+                expected_sha = expected_digests[clip_name]
+                if actual_sha != expected_sha:
+                    raise ValueError(
+                        f"Public fixture digest mismatch for {clip_name} in {archive}: "
+                        f"expected {expected_sha}, got {actual_sha}"
+                    )
                 target = dest / clip_name
                 tmp = dest / f".{clip_name}.tmp"
-                tmp.write_bytes(extracted.read())
+                tmp.write_bytes(payload)
                 tmp.replace(target)
                 found.add(clip_name)
-    missing = [name for name in REQUIRED_CLIPS if name not in found]
+    missing = [name for name in expected_digests if name not in found]
     if missing:
         raise RuntimeError(f"Pinned source archive missing public fixtures: {', '.join(missing)}")
     return dest
 
 
-def ensure_runtime(runtime_arg: Path | None, cache: Path, allow_fetch: bool) -> Path:
+def verify_runtime(runtime_dir: Path, expected_pins: dict) -> None:
+    dylib = runtime_dir / "libtranscribe.dylib"
+    if not dylib.is_file():
+        raise ValueError(f"Missing libtranscribe.dylib in {runtime_dir}")
+    pins_path = runtime_dir / "pins.json"
+    if not pins_path.is_file():
+        raise ValueError(f"Missing pins.json in {runtime_dir}")
+    try:
+        runtime_pins = json.loads(pins_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Unreadable pins.json in {runtime_dir}: {exc}") from exc
+    if runtime_pins != expected_pins:
+        raise ValueError(
+            f"Runtime pins.json in {runtime_dir} does not match checkout Cohere/pins.json"
+        )
+    hashes_path = runtime_dir / "unsigned-sha256.json"
+    if not hashes_path.is_file():
+        raise ValueError(f"Missing unsigned-sha256.json in {runtime_dir}")
+    try:
+        hashes = json.loads(hashes_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Unreadable unsigned-sha256.json in {runtime_dir}: {exc}") from exc
+    if not isinstance(hashes, dict) or not isinstance(hashes.get("libtranscribe.dylib"), str):
+        raise ValueError(f"Missing libtranscribe.dylib entry in {hashes_path}")
+    for name, expected_sha in hashes.items():
+        if Path(name).name != name or not isinstance(expected_sha, str):
+            raise ValueError(f"Invalid entry {name!r} in {hashes_path}")
+        target = runtime_dir / name
+        if not target.is_file():
+            raise ValueError(f"Missing runtime file {name} referenced by {hashes_path}")
+        actual_sha = sha256_file(target)
+        if actual_sha != expected_sha:
+            raise ValueError(
+                f"Runtime digest mismatch for {name} in {runtime_dir}: "
+                f"expected {expected_sha}, got {actual_sha}"
+            )
+
+
+def ensure_runtime(runtime_arg: Path | None, cache: Path, allow_fetch: bool, pins: dict) -> Path:
     if runtime_arg is not None:
         resolved = runtime_arg.resolve()
-        if not (resolved / "libtranscribe.dylib").is_file():
-            raise SystemExit(f"Missing libtranscribe.dylib in {resolved}")
+        try:
+            verify_runtime(resolved, pins)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
         return resolved
     cached = (cache / "runtime").resolve()
-    if (cached / "libtranscribe.dylib").is_file():
+    try:
+        verify_runtime(cached, pins)
         return cached
-    if not allow_fetch:
-        raise SystemExit(
-            f"Missing libtranscribe.dylib; pass --runtime <DIR> or --fetch to build it into {cached}"
-        )
+    except ValueError as exc:
+        if not allow_fetch:
+            raise SystemExit(
+                f"{exc}; pass --runtime <DIR> or --fetch to build it into {cached}"
+            ) from exc
     subprocess.run(
         [
             sys.executable,
@@ -109,28 +180,34 @@ def ensure_runtime(runtime_arg: Path | None, cache: Path, allow_fetch: bool) -> 
         cwd=ROOT,
         check=True,
     )
+    try:
+        verify_runtime(cached, pins)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     return cached
 
 
 def ensure_fixtures(fixtures_arg: Path | None, cache: Path, allow_fetch: bool, pins: dict) -> Path:
     if fixtures_arg is not None:
         resolved = fixtures_arg.resolve()
-        missing = [name for name in REQUIRED_CLIPS if not (resolved / name).is_file()]
-        if missing:
-            raise SystemExit(f"Missing public fixtures in {resolved}: {', '.join(missing)}")
+        try:
+            verify_fixtures(resolved)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
         return resolved
     cached = (cache / "fixtures").resolve()
-    if all((cached / name).is_file() for name in REQUIRED_CLIPS):
+    try:
+        verify_fixtures(cached)
         return cached
+    except ValueError as exc:
+        cached_error = exc
     downloads = (cache / "downloads").resolve()
     source_spec = pins["source"]
     archive = downloads / source_spec["name"]
     if archive.is_file() and sha256_file(archive) == source_spec["sha256"]:
         return extract_public_fixtures(archive, cached)
     if not allow_fetch:
-        raise SystemExit(
-            f"Missing public fixtures ({', '.join(REQUIRED_CLIPS)}); pass --fixtures <DIR> or --fetch"
-        )
+        raise SystemExit(f"{cached_error}; pass --fixtures <DIR> or --fetch")
     downloads.mkdir(parents=True, exist_ok=True)
     spec = importlib.util.spec_from_file_location("fetch_whistle", ROOT / "scripts/fetch-whistle.py")
     fetch = importlib.util.module_from_spec(spec)
@@ -230,6 +307,13 @@ def validate_report(report: dict, expected_backends: list[str], expected_clips: 
                 raise ValueError(f"Clip {clip.get('name')} has fewer than 3 measured passes")
             if not clip.get("outputSha256"):
                 raise ValueError(f"Clip {clip.get('name')} missing outputSha256")
+            if expected_clips == REQUIRED_CLIPS:
+                expected_fixture_sha = PINNED_FIXTURES[clip["name"]]
+                if clip.get("fixtureSha256") != expected_fixture_sha:
+                    raise ValueError(
+                        f"Clip {clip.get('name')} fixtureSha256 mismatch: "
+                        f"expected {expected_fixture_sha}, got {clip.get('fixtureSha256')}"
+                    )
 
 
 def format_summary(report: dict) -> str:
@@ -291,7 +375,7 @@ def main(argv: list[str] | None = None) -> int:
 
     pins = load_pins()
     cache = args.cache.resolve()
-    runtime_dir = ensure_runtime(args.runtime, cache, args.fetch)
+    runtime_dir = ensure_runtime(args.runtime, cache, args.fetch, pins)
     fixtures_dir = ensure_fixtures(args.fixtures, cache, args.fetch, pins)
     model_dir = ensure_model(args.model, cache, args.fetch, pins)
 

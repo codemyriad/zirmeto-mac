@@ -358,6 +358,143 @@ struct CohereDeviceBenchmarkTests {
         #expect(CohereDeviceBenchmark.outputDigest(base) != CohereDeviceBenchmark.outputDigest(truncated))
     }
 
+    @Test func sliceInspectionRunsAfterLoadTimerStops() throws {
+        final class EventLog: @unchecked Sendable {
+            var events: [String] = []
+        }
+        let log = EventLog()
+        let clip = CohereBenchmarkClipInput(name: "clip.wav", samples: [Float](repeating: 0.01, count: 16_000))
+        let stub = StubDeviceBenchmarkBackend(selectedBackend: "cpu") { _, _, _ in
+            CohereRawOutput(text: "ok", words: [.init(text: "ok", t0Ms: 0, t1Ms: 100)])
+        }
+        let clock = SequenceClock(milliseconds: [10, 35, 100, 120, 200, 220, 300, 320])
+        let result = try CohereDeviceBenchmark.measureBackend(
+            requestedBackend: .cpu,
+            requestedThreads: 4,
+            clips: [clip],
+            clock: {
+                log.events.append("clock")
+                return clock.next()
+            }
+        ) { _, threads in
+            log.events.append("load")
+            return .init(backend: stub, actualThreads: threads) {
+                log.events.append("slice")
+                return "arm64"
+            }
+        }
+        #expect(result.loadedSlice == "arm64")
+        #expect(abs(result.loadMs - 25.0) < 1e-6)
+        #expect(Array(log.events.prefix(4)) == ["clock", "load", "clock", "slice"])
+    }
+
+    @Test func runtimeVerificationRejectsPreviousSinglePatchSetAndDigestMismatches() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let currentPinsData = try Data(contentsOf: root.appendingPathComponent("Cohere/pins.json"))
+        let currentPins = try #require(JSONSerialization.jsonObject(with: currentPinsData) as? [String: Any])
+        let currentPatches = try #require(currentPins["patches"] as? [[String: String]])
+        #expect(currentPatches.count == 4)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cohere-bench-runtime-verify-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let libSHA = String(repeating: "a", count: 64)
+        let pinsURL = tempDir.appendingPathComponent("pins.json")
+        let hashesURL = tempDir.appendingPathComponent("unsigned-sha256.json")
+
+        // Missing metadata is rejected.
+        #expect(throws: CohereBenchmarkError.self) {
+            _ = try CohereDeviceBenchmark.verifyRuntime(
+                at: tempDir,
+                librarySHA256: libSHA,
+                expectedPinsData: currentPinsData
+            )
+        }
+
+        // Matching pins.json and unsigned-sha256.json succeed.
+        try currentPinsData.write(to: pinsURL)
+        let validHashes = try JSONSerialization.data(withJSONObject: ["libtranscribe.dylib": libSHA])
+        try validHashes.write(to: hashesURL)
+        let verified = try CohereDeviceBenchmark.verifyRuntime(
+            at: tempDir,
+            librarySHA256: libSHA,
+            expectedPinsData: currentPinsData
+        )
+        #expect(verified.engineVersion == "0.6.0")
+        #expect(verified.patches.count == 4)
+
+        // Mismatched library SHA-256 against unsigned-sha256.json is rejected.
+        let wrongSHA = String(repeating: "b", count: 64)
+        #expect(throws: CohereBenchmarkError.runtimeDigestMismatch(expected: libSHA, actual: wrongSHA)) {
+            _ = try CohereDeviceBenchmark.verifyRuntime(
+                at: tempDir,
+                librarySHA256: wrongSHA,
+                expectedPinsData: currentPinsData
+            )
+        }
+
+        // Regression: previous 0.6.0 runtime with only 1 of the 4 current patches is rejected.
+        var previousPins = currentPins
+        previousPins["patches"] = [currentPatches[0]]
+        let previousPinsData = try JSONSerialization.data(withJSONObject: previousPins)
+        try previousPinsData.write(to: pinsURL)
+        #expect(throws: CohereBenchmarkError.self) {
+            _ = try CohereDeviceBenchmark.verifyRuntime(
+                at: tempDir,
+                librarySHA256: libSHA,
+                expectedPinsData: currentPinsData
+            )
+        }
+    }
+
+    @Test func loadClipRejectsSubstitutedValidWAVBeforeDecoding() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cohere-bench-fixture-verify-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let validSubstituted = Self.makeWAV(samples: [0, 1000, -1000, 0])
+        let expectedSHA = try #require(CohereBenchmarkWAV.pinnedPublicFixtures["fleurs-en.wav"])
+        let actualSHA = SHA256.hash(data: validSubstituted).map { String(format: "%02x", $0) }.joined()
+        let fleursURL = tempDir.appendingPathComponent("fleurs-en.wav")
+        try validSubstituted.write(to: fleursURL)
+
+        #expect(throws: CohereBenchmarkError.fixtureDigestMismatch(
+            clip: "fleurs-en.wav",
+            expected: expectedSHA,
+            actual: actualSHA
+        )) {
+            _ = try CohereBenchmarkWAV.loadClip(
+                at: fleursURL,
+                name: "fleurs-en.wav",
+                expectedSHA256: expectedSHA
+            )
+        }
+
+        // Digest check runs before WAV decoding (invalid WAV bytes still report fixtureDigestMismatch).
+        let garbage = Data("not-a-wav".utf8)
+        let garbageSHA = SHA256.hash(data: garbage).map { String(format: "%02x", $0) }.joined()
+        let jfkURL = tempDir.appendingPathComponent("jfk.wav")
+        try garbage.write(to: jfkURL)
+        let jfkExpected = try #require(CohereBenchmarkWAV.pinnedPublicFixtures["jfk.wav"])
+        #expect(throws: CohereBenchmarkError.fixtureDigestMismatch(
+            clip: "jfk.wav",
+            expected: jfkExpected,
+            actual: garbageSHA
+        )) {
+            _ = try CohereBenchmarkWAV.loadClip(
+                at: jfkURL,
+                name: "jfk.wav",
+                expectedSHA256: jfkExpected
+            )
+        }
+    }
+
     /// Opt-in real device benchmark invoked by `scripts/benchmark-cohere-device.py`.
     /// Never runs or downloads models during routine CI.
     @Test func nativeCohereDeviceBenchmark() throws {
@@ -367,15 +504,32 @@ struct CohereDeviceBenchmarkTests {
         }
         let runtimePath = try #require(env["ZIRMETO_COHERE_DEVICE_BENCH_RUNTIME"])
         let modelPath = try #require(env["ZIRMETO_COHERE_DEVICE_BENCH_MODEL"])
+        let runtimeURL = URL(fileURLWithPath: runtimePath, isDirectory: true)
         let assets = try CohereAssets.standalone(
-            runtime: URL(fileURLWithPath: runtimePath),
+            runtime: runtimeURL,
             model: URL(fileURLWithPath: modelPath)
+        )
+
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let pinsData = try Data(contentsOf: root.appendingPathComponent("Cohere/pins.json"))
+        let verifiedPins = try CohereDeviceBenchmark.verifyRuntime(
+            at: runtimeURL,
+            librarySHA256: assets.librarySHA256,
+            expectedPinsData: pinsData
         )
 
         let fixturesDir = URL(fileURLWithPath: fixturesPath, isDirectory: true)
         let clipNames = ["fleurs-en.wav", "jfk.wav"]
         let clips = try clipNames.map { name in
-            try CohereBenchmarkWAV.loadClip(at: fixturesDir.appendingPathComponent(name), name: name)
+            let expectedSHA = try #require(CohereBenchmarkWAV.pinnedPublicFixtures[name])
+            return try CohereBenchmarkWAV.loadClip(
+                at: fixturesDir.appendingPathComponent(name),
+                name: name,
+                expectedSHA256: expectedSHA
+            )
         }
 
         let defaultBackends = CohereEngine.defaultUseMetal ? "metal,cpu" : "cpu"
@@ -392,24 +546,7 @@ struct CohereDeviceBenchmarkTests {
         let requestedThreads = try #require(Int(env["ZIRMETO_COHERE_DEVICE_BENCH_THREADS"] ?? "4"))
         let requireRequestedBackend = env["ZIRMETO_COHERE_DEVICE_BENCH_REQUIRE_BACKEND"] == "1"
 
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let pinsData = try Data(contentsOf: root.appendingPathComponent("Cohere/pins.json"))
-        let pins = try #require(JSONSerialization.jsonObject(with: pinsData) as? [String: Any])
-        let engineVersion = try #require(pins["version"] as? String)
-        let source = try #require(pins["source"] as? [String: Any])
-        let engineRevision = try #require(source["commit"] as? String)
-        let rawPatches = try #require(pins["patches"] as? [[String: String]])
-        let patches = try rawPatches.map { entry in
-            CohereBenchmarkPatch(
-                name: try #require(entry["name"]),
-                sha256: try #require(entry["sha256"])
-            )
-        }
-
-        var runtimeIdentity = "\(engineVersion)@\(assets.librarySHA256)"
+        var runtimeIdentity = "\(verifiedPins.engineVersion)@\(assets.librarySHA256)"
         var backendResults: [CohereBenchmarkBackendResult] = []
         backendResults.reserveCapacity(requestedBackends.count)
 
@@ -440,9 +577,9 @@ struct CohereDeviceBenchmarkTests {
             recordedAtUtc: formatter.string(from: Date()),
             hardware: CohereBenchmarkHardware.current(),
             runtime: CohereBenchmarkRuntimeInfo(
-                engineVersion: engineVersion,
-                engineRevision: engineRevision,
-                patches: patches,
+                engineVersion: verifiedPins.engineVersion,
+                engineRevision: verifiedPins.engineRevision,
+                patches: verifiedPins.patches,
                 librarySha256: assets.librarySHA256,
                 runtimeIdentity: runtimeIdentity
             ),
