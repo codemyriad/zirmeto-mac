@@ -675,7 +675,10 @@ struct MeetingView: View {
                         CompanionSetup.shared.presenter = .library
                     }.buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(ZirmetoTheme.ink)
                         .padding(.horizontal, 14).frame(height: 32).background(ZirmetoTheme.neutralPillFill, in: RoundedRectangle(cornerRadius: 6))
-                    Button(UXText.text("common.notNow")) { suggestionDismissed = true }.buttonStyle(.plain).foregroundStyle(ZirmetoTheme.accentInk)
+                    Button(UXText.text("common.notNow")) { suggestionDismissed = true }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(ZirmetoTheme.accentInk)
+                        .accessibilityIdentifier("meeting-suggestion-not-now")
                 }.padding(.top, 6)
             }
             Spacer(minLength: 0)

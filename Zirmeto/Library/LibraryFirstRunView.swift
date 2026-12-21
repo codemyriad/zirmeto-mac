@@ -35,6 +35,9 @@ struct LibraryFirstRunView: View {
                         FirstRunShortcut()
                     }
                     FirstRunPrivacy(root: root, screenshot: screenshot)
+                    if compact {
+                        ParakeetRecommendationView(afterFirst: true, horizontalPadding: 0, background: ZirmetoTheme.meetingPageBackground)
+                    }
                 }.padding(.horizontal, FirstRunHeroMetrics.horizontalPadding)
                     .padding(.vertical, compact ? FirstRunHeroMetrics.compactPadding : FirstRunHeroMetrics.padding)
                     .frame(maxWidth: FirstRunHeroMetrics.maxWidth + 2 * FirstRunHeroMetrics.horizontalPadding, alignment: .leading)
@@ -42,7 +45,9 @@ struct LibraryFirstRunView: View {
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .center)
             }.safeAreaInset(edge: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ParakeetRecommendationView(afterFirst: true, horizontalPadding: FirstRunHeroMetrics.horizontalPadding, background: ZirmetoTheme.meetingPageBackground)
+                    if !compact {
+                        ParakeetRecommendationView(afterFirst: true, horizontalPadding: FirstRunHeroMetrics.horizontalPadding, background: ZirmetoTheme.meetingPageBackground)
+                    }
                     ParakeetDefaultNotice(horizontalPadding: FirstRunHeroMetrics.horizontalPadding, background: ZirmetoTheme.meetingPageBackground)
                 }
             }.accessibilityElement(children: .contain).accessibilityLabel(UXText.text("library.title"))

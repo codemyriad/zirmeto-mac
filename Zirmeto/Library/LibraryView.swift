@@ -565,7 +565,9 @@ struct LibraryView: View {
                     detailColumn
                         .safeAreaInset(edge: .top, spacing: 0) {
                             VStack(alignment: .leading, spacing: 0) {
-                                ParakeetRecommendationView(afterFirst: true, horizontalPadding: 44, background: detailNoticeBackground)
+                                if !recordingSelected && navigation.savedDetail?.meeting.state.transcript != .running {
+                                    ParakeetRecommendationView(afterFirst: true, horizontalPadding: 44, background: detailNoticeBackground)
+                                }
                                 ParakeetDefaultNotice(horizontalPadding: 44, background: detailNoticeBackground)
                             }
                         }
