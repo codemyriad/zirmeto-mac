@@ -4,12 +4,15 @@ import Darwin
 import ZirmetoTranscription
 
 /// Private hard link keeps an accepted job's exact GGUF file available after Remove.
-/// The worker still verifies the pinned SHA-256 before loading it.
+/// The signed worker checks the lease and pinned file size before loading it.
 public final class CohereModelLease: @unchecked Sendable {
     private let scratch: SpeechScratch
     public var directory: URL { scratch.directory }
 
     public init(model: URL, temporaryRoot: URL = FileManager.default.temporaryDirectory) throws {
+        var source = stat()
+        guard lstat(model.path, &source) == 0, source.st_mode & S_IFMT == S_IFDIR,
+              source.st_uid == getuid() else { throw CohereFailure.invalidModel }
         scratch = try SpeechScratch(root: temporaryRoot)
         for (name, pin) in CoherePin.files {
             let input = model.appendingPathComponent(name)

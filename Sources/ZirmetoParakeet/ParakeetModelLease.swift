@@ -4,12 +4,15 @@ import Darwin
 import ZirmetoTranscription
 
 /// Private hard links keep an accepted job's exact files available after Remove.
-/// The worker still verifies every D16 source hash before loading them. Kernel
+/// The signed worker checks the weight sizes and the token table digest. Kernel
 /// scratch leases protect live jobs and allow cleanup after a killed parent.
 public final class ParakeetModelLease: @unchecked Sendable {
     private let scratch: SpeechScratch
     public var directory: URL { scratch.directory }
     public init(model: URL, temporaryRoot: URL = FileManager.default.temporaryDirectory) throws {
+        var source = stat()
+        guard lstat(model.path, &source) == 0, source.st_mode & S_IFMT == S_IFDIR,
+              source.st_uid == getuid() else { throw ParakeetFailure.invalidModel }
         scratch = try SpeechScratch(root:temporaryRoot)
         for (name,pin) in ParakeetPin.files {
             let input = model.appendingPathComponent(name), output = directory.appendingPathComponent(name)

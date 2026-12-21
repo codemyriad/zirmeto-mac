@@ -844,14 +844,15 @@ public enum MeetingTranscriber {
                 let began = ProcessInfo.processInfo.systemUptime, samples = try audio.samples(segment)
                 let start = track.ms(segment.startSample), length = Int64(samples.count) * 1000 / 16000
                 let out: [RecognitionFallback.Word]
-                if let hit = recognitionCache.lookup(samples: samples) {
-                    if cohereProfile == nil, ["auto","und",""].contains(language) { language = hit.entry.language }
-                    out = Self.clamped(hit.entry.relativeWords, startMs: start, lengthMs: length)
+                let cached = recognitionCache.probe(samples: samples)
+                if let entry = cached?.entry {
+                    if cohereProfile == nil, ["auto","und",""].contains(language) { language = entry.language }
+                    out = Self.clamped(entry.relativeWords, startMs: start, lengthMs: length)
                 } else {
                     let result = try recognize(samples)
                     if cohereProfile == nil, ["auto","und",""].contains(language) { language = result.language }
                     out = try Self.clamped(result.words ?? [], startMs: start, lengthMs: length)
-                    if let key = SegmentRecognitionCache.deriveKey(modelIdentity: cacheModelIdentity, samples: samples),
+                    if let key = cached?.key,
                        let entry = SegmentRecognitionCache.entry(from: result, sampleCount: samples.count) {
                         recognitionCache.insert(key: key, entry: entry)
                         try? recognitionCache.saveAtomically(to: directory)

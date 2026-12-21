@@ -3,6 +3,7 @@ import Foundation
 import CryptoKit
 import ZirmetoWhistle
 import ZirmetoModels
+import ZirmetoTranscription
 import MachO
 import Darwin
 
@@ -115,25 +116,27 @@ public struct CohereAssets {
         let root = runtime.resolvingSymlinksInPath()
         let library = try contained("libtranscribe.dylib", in: root)
         guard FileManager.default.isReadableFile(atPath: library.path) else { throw CohereFailure.invalidRuntime }
-        return try validated(library: library, model: model)
+        return try validated(library: library, librarySHA256: digestLibrary(library), model: model)
     }
 
     private static func bundled(app: URL, executable: URL, model: URL) throws -> Self {
         let seal = try SignedSpeechBundle.currentWorker()
         guard seal.app.path == app.path, seal.executable.path == executable.path else { throw CohereFailure.invalidRuntime }
-        let library = try seal.framework("libtranscribe.dylib", manifest: "Cohere")
-        return try validated(library: library, model: model, signedBundle: seal)
+        let framework = try seal.checkedFramework("libtranscribe.dylib", manifest: "Cohere")
+        try Task.checkCancellation()
+        return try validated(library: framework.url, librarySHA256: framework.sha256, model: model, signedBundle: seal)
     }
 
-    private static func validated(library: URL, model: URL, signedBundle: SignedSpeechBundle? = nil) throws -> Self {
-        let librarySHA256 = try digestLibrary(library)
+    private static func validated(library: URL, librarySHA256: String, model: URL, signedBundle: SignedSpeechBundle? = nil) throws -> Self {
         let root = model.resolvingSymlinksInPath()
         let file: URL
         do {
             file = try contained(CoherePin.modelFilename, in: root)
-            guard try digest(file, size: CoherePin.modelBytes) == CoherePin.sourceSHA256 else {
-                throw CohereFailure.invalidModel
-            }
+            let appData = ModelStorage.appData
+            let leased = signedBundle != nil &&
+                SpeechScratch.isJobLease(model, in: appData.appendingPathComponent("speech-jobs")) &&
+                ModelStorage.isInstalledLink(file, to: .cohereNano, in: appData)
+            try verifyModel(file, leased: leased)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -185,18 +188,13 @@ public struct CohereAssets {
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func digest(_ url: URL, size: UInt64) throws -> String {
+    static func verifyModel(_ url: URL, leased: Bool) throws {
+        try Task.checkCancellation()
+        let size = CoherePin.modelBytes
         let file = try opened(url, maximum: size, exact: size)
         defer { try? file.close() }
-        var hash = SHA256()
-        var total: UInt64 = 0
-        while let bytes = try file.read(upToCount: 1 << 20), !bytes.isEmpty {
-            try Task.checkCancellation()
-            total += UInt64(bytes.count)
-            guard total <= size else { throw CohereFailure.invalidModel }
-            hash.update(data: bytes)
+        if !leased, try ModelDigest.sha256(file, size: size) != CoherePin.sourceSHA256 {
+            throw CohereFailure.invalidModel
         }
-        guard total == size else { throw CohereFailure.invalidModel }
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }

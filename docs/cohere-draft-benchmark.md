@@ -16,6 +16,57 @@ python3 scripts/benchmark-cohere-drafts.py --runtime "$RUNTIME" --model "$MODEL"
 
 The first Python command uses the checked-in pipeline golden once alone and once offset against itself. The second uses the seven public WAVs listed with paths and SHA-256 digests in [the script](../scripts/benchmark-cohere-drafts.py). Point `REPOS` to the parent of the three local checkouts. Add `--cpu` for the CPU backend or `--slowdown 16` to stretch each measured call by 16 on the simulated clock. Normal CI uses injected durations and requires no engine assets.
 
+## Checking CPU and cache changes
+
+The CPU patches pinned in [Cohere/pins.json](../Cohere/pins.json) come from Zirmeto Inference.
+The CPU decoder reuses ggml workers across tokens in a single decode. It releases them before returning,
+including on cancellation. The arm64 CPU path shares the first convolution and Q4_K/Q5_K kernels with
+Android. It checks for Arm dot-product support before entering the specialized object. Intel retains its
+original CPU kernels. Native Apple Silicon builds still prefer Metal. Compare the CPU runs separately
+from Metal and check transcript hashes before comparing times.
+
+The embedded Metal runtime initially compiles 14 libraries with the matrix variants used by Nano.
+The first request for a missing function loads the remaining libraries and matrix variants under
+the pipeline lock. All shaders remain embedded. Measure model opening separately from warm inference.
+Metal caches compiled shaders across processes, so restarting a worker alone does not force a new compile.
+
+To refresh the CPU and Metal patches and their pins from a sibling checkout run
+`python3 ../zirmeto-inference/tools/export_apple.py .` here. Add `--check` to compare without writing.
+
+The draft benchmark bypasses the app's segment cache. To isolate the cost of deriving a key twice on
+a cache miss, run the following from the repository root.
+
+```sh
+ZIRMETO_BENCHMARK_SEGMENT_CACHE=1 swift test -c release -Xswiftc -DDEBUG --filter testSegmentCacheMissCPU
+```
+
+The release build enables optimizations. The `DEBUG` flag exposes helpers needed to compile other test targets.
+The output reports median thread CPU nanoseconds per miss for 1 and 15 seconds of synthetic audio.
+Both paths hash the same bytes. This check covers key reuse in the worker, independently of model loading,
+native inference and saving the cache to disk.
+
+The installer verifies every model before publication. Inventory checks the receipt and exact
+sizes. For installed speech weights in a live job lease, the signed worker checks its parent's
+private directory, lease lock, hard link to the installed revision and regular-file sizes.
+This can miss a same-size edit after installation. Unleased and standalone files still
+require the pinned digest, as does a surviving job file after Remove. The cache identity
+uses the runtime digest already checked against the signed manifest.
+
+On an M4, checking the lease, hard link and size of the 334,728,224-byte GGUF took 0.157 ms
+versus 112.47 ms for the full standalone check. An optimized Swift test used a temporary
+installation, an active lease and two hard links to the same file. These are medians of ten
+pairs with a warm filesystem cache and alternating order after one warm-up. They exclude
+worker launch and model loading.
+
+For installation and standalone validation, the model digest now feeds CryptoKit from one reusable
+1 MiB buffer per file. It checks the size, cancellation and the complete SHA-256 through EOF.
+
+On an M4, checking the same 334,728,224-byte Nano GGUF with a warm filesystem cache took
+134.82 ms with `FileHandle.read(upToCount:)` and 113.19 ms with `ModelDigest.sha256`.
+These are medians of 20 paired passes after one warm-up, alternating order for every pair.
+Timing included opening the file, checking its size and hashing all bytes. Every digest matched
+the pin. These numbers cover file verification only.
+
 ## What was measured
 
 One Apple M4, four threads, one resident recognizer, a single warm-up and Verbatim as used by the baseline Mac worker. Transcribe.cpp build `fcdf11ce`, arm64 library SHA-256 `8e59bb9aeedd2c8f61440f6c93aacecce0ed9c7e9d36c9f4e3d504961cd2595b`. Native inference calls are real. Visibility, input arrival and scheduling use a replay clock. Already readable, permission-masked mono tracks enter the real Silero detector and SpeechGate at 16 kHz in 512-sample frames. Each track ends with 1.2 seconds of padding. There is no capture, clock correction, UI rendering or disk queue in these times.

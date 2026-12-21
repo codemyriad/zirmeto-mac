@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
-import CryptoKit
 import Darwin
 import ZirmetoZstd
 
@@ -36,11 +35,13 @@ enum ModelFiles {
     }
     static func digest(_ url: URL, allowingInferenceLinks: Bool = false) throws -> String {
         let fd = open(url.path,O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        guard fd >= 0, try size(url,allowingInferenceLinks:allowingInferenceLinks) != nil else { if fd >= 0 { close(fd) }; throw ModelDownloadError.unsafePath }
-        let input = FileHandle(fileDescriptor:fd,closeOnDealloc:true); defer { try? input.close() }
-        var hash = SHA256()
-        while let data = try input.read(upToCount:1 << 20), !data.isEmpty { try Task.checkCancellation(); hash.update(data:data) }
-        return hash.finalize().map { String(format:"%02x",$0) }.joined()
+        guard fd >= 0 else { throw ModelDownloadError.unsafePath }
+        let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? input.close() }
+        guard let size = try size(url, allowingInferenceLinks: allowingInferenceLinks) else {
+            throw ModelDownloadError.unsafePath
+        }
+        return try ModelDigest.sha256(input, size: size)
     }
     static func decode(_ asset: ModelAsset, compressed: URL, output: URL) throws {
         guard let context = zirmeto_zstd_create() else { throw ModelDownloadError.zstd }; defer { zirmeto_zstd_free(context) }

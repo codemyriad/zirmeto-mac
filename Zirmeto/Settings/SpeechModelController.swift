@@ -318,17 +318,18 @@ import ZirmetoTranscription
             let parakeetManifest = Bundle.main.url(forResource: "model-manifest", withExtension: "json", subdirectory: "Parakeet")!
             let cohereManifest = Bundle.main.url(forResource: "model-manifest", withExtension: "json", subdirectory: "Cohere")
             let voiceManifest = Bundle.main.url(forResource: "voice-model-manifest", withExtension: "json", subdirectory: "UX")
-            let verifyParakeetHashes = adoption.adoptedRevision != ParakeetPin.sourceSHA256
-            let verifyCohereHashes = adoption.cohereVerifiedRevision != CoherePin.sourceSHA256
+            let verifyTokens = adoption.adoptedRevision != ParakeetPin.sourceSHA256
             inventory = Task.detached(priority: .utility) {
                 SpeechScratch.removeAbandoned(in: jobs)
                 let parakeetPlan = try? ModelManifest.plan(Data(contentsOf: parakeetManifest), pin: .parakeetUltra)
-                let parakeetValid = parakeetPlan.map { ModelStorage.isInstalled($0, in: appData, verifyHashes: verifyParakeetHashes) } ?? false
+                let parakeetValid = parakeetPlan.map {
+                    ModelStorage.isInstalled($0, in: appData, verifyHashes: false) && (!verifyTokens || ParakeetAssets.hasPinnedTokens(in: model))
+                } ?? false
                 let computed = Self.computeSetupPlan(
                     appData: appData,
                     cohereManifest: cohereManifest,
                     voiceManifest: voiceManifest,
-                    verifyCohereHashes: verifyCohereHashes
+                    verifyCohereHashes: false
                 )
                 return (
                     parakeetValid,

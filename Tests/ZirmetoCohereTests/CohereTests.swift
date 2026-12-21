@@ -37,6 +37,24 @@ private final class StubCohereBackend: CohereRuntimeBackend, @unchecked Sendable
 }
 
 struct CohereTests {
+    @Test func leasedModelUsesExactSizeWhileStandaloneRequiresPinnedContent() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent(CoherePin.modelFilename)
+        try Data().write(to: file)
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: CoherePin.modelBytes)
+        try CohereAssets.verifyModel(file, leased: true)
+        #expect(throws: CohereFailure.invalidModel) { try CohereAssets.verifyModel(file, leased: false) }
+        let link = root.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        #expect(throws: CohereFailure.invalidModel) { try CohereAssets.verifyModel(link, leased: true) }
+        try handle.truncate(atOffset: CoherePin.modelBytes - 1)
+        #expect(throws: CohereFailure.invalidModel) { try CohereAssets.verifyModel(file, leased: true) }
+    }
+
     @Test func pinnedManifestMatchesLiveDistArtifact() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -216,7 +234,7 @@ struct CohereTests {
         #expect(engine.cacheModelIdentity == arm64CPU)
     }
 
-    @Test func pinnedAutoCJKPatchDigestMatchesPinsJson() throws {
+    @Test func pinnedCoherePatchDigestsMatchPinsJson() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -224,11 +242,18 @@ struct CohereTests {
         let pinsData = try Data(contentsOf: root.appendingPathComponent("Cohere/pins.json"))
         let pins = try #require(JSONSerialization.jsonObject(with: pinsData) as? [String: Any])
         let patches = try #require(pins["patches"] as? [[String: String]])
-        let autoCJK = try #require(patches.first { $0["name"] == "transcribe-auto-cjk.patch" })
-        let patchURL = root.appendingPathComponent("Cohere/transcribe-auto-cjk.patch")
-        let patchData = try Data(contentsOf: patchURL)
-        let actualSHA = SHA256.hash(data: patchData).map { String(format: "%02x", $0) }.joined()
-        #expect(actualSHA == autoCJK["sha256"])
+        #expect(patches.compactMap { $0["name"] } == [
+            "transcribe-auto-cjk.patch",
+            "transcribe-metal.patch",
+            "transcribe-cpu-pool.patch",
+            "transcribe-arm64.patch",
+        ])
+        for patch in patches {
+            let name = try #require(patch["name"])
+            let patchData = try Data(contentsOf: root.appendingPathComponent("Cohere").appendingPathComponent(name))
+            let actualSHA = SHA256.hash(data: patchData).map { String(format: "%02x", $0) }.joined()
+            #expect(actualSHA == patch["sha256"])
+        }
     }
 
     @Test func mixedEnglishMandarinWordsPreserveOrderAndPrecision() throws {
