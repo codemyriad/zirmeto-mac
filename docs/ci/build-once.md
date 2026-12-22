@@ -58,11 +58,17 @@ This change does not create a tag or publish a release.
 
 ## Sharing a Mac with iOS
 
-The kit job takes the shared Mac lock once for product restoration and once
-for the test batch. The Swift suites, export checks and browser tests stay
-in one shell so quick commands do not each have to wait behind a simulator
-run. The test step has 76 minutes including its wait for the host. The job
-allows a separate 45 minutes for the restore queue.
+The kit job checks the downloaded product metadata and hashes before
+waiting for the shared Mac lock. An incomplete transfer still gets one
+retry. The job then takes the lock once for both product restores and all
+kit tests. Each restore rechecks identity, contents and archive safety.
+Any extraction or local Swift rebuild stays under the lock.
+
+The test step allows 105 minutes for the host queue, caps work on
+the shared Mac at 30 minutes after admission and reserves a minute for
+cleanup. The job allows nine more minutes for setup,
+downloads and reports. The longer queue budget applies only to the kit
+batch on a shared host.
 
 The native log, browser capture and Library checks still have individual
 limits of three, eight and five minutes once they start. Their output is

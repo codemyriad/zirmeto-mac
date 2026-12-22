@@ -95,15 +95,17 @@ jobs:
               && fromJSON('["self-hosted","macOS","ARM64","cm-mac-m4","macos-26"]')
               || vars.CM_MAC_RUNNER)
           || 'macos-15' }}
-    # Up to two 45-minute waits on shared Macs, for product restore and the test batch.
-    # Preserve the test batch's own time limit independently of the restore queue.
-    timeout-minutes: 121
+    # One shared-host wait, including a long iOS simulator run ahead of this
+    # job. Leave time for checkout, downloads and reports outside the lock.
+    timeout-minutes: 145
     defaults:
       run:
         shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" /bin/bash --noprofile --norc -eo pipefail {0}
     steps:
     - uses: actions/checkout@v5
     - uses: ./.github/actions/ci-products
+      env:
+        ZIRMETO_DEFER_KIT_RESTORE: '1'
       with:
         swiftpm: 'true'
         assets: 'true'
@@ -123,11 +125,16 @@ jobs:
     # One admission for all kit tests. Rejoining the iOS simulator queue between
     # commands can exhaust the job timeout even when each suite takes seconds.
     - name: Test
-      timeout-minutes: 76
+      timeout-minutes: 136
       env:
+        # Up to 105 minutes in the host queue, 30 for restore and tests, 1 for cleanup.
+        ZIRMETO_CI_LOCK_SECONDS: '6300'
+        ZIRMETO_CI_RUN_SECONDS: '1800'
         ZIRMETO_OPUS_ASSETS: ${{ github.workspace }}/build/Opus
         ZIRMETO_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases
       run: |
+        python3 scripts/ci-products.py restore swiftpm build/ci-products
+        python3 scripts/ci-products.py restore assets build/ci-products
         swift --version
         echo "::group::Model and unit tests"
         python3 scripts/test-swift-test-runner.py
@@ -184,13 +191,12 @@ jobs:
         echo "::endgroup::"
 
         echo "::group::Conformance suite"
-        (
-          cd Tests/ZirmetoKitTests/Conformance || exit 1
-          python3 run-conformance.py --adapter "$GITHUB_WORKSPACE/.build/debug/zirmeto-inspect" --profile full | tee full.txt
-          grep -q " 0 fail" full.txt
-          python3 run-conformance.py --adapter "$GITHUB_WORKSPACE/.build/debug/zirmeto-inspect --metadata" --profile metadata | tee metadata.txt
-          grep -q " 0 fail" metadata.txt
-        )
+        cd Tests/ZirmetoKitTests/Conformance || exit 1
+        python3 run-conformance.py --adapter "$GITHUB_WORKSPACE/.build/debug/zirmeto-inspect" --profile full | tee full.txt
+        grep -q " 0 fail" full.txt
+        python3 run-conformance.py --adapter "$GITHUB_WORKSPACE/.build/debug/zirmeto-inspect --metadata" --profile metadata | tee metadata.txt
+        grep -q " 0 fail" metadata.txt
+        cd "$GITHUB_WORKSPACE" || exit 1
         echo "::endgroup::"
 
         echo "::group::Library and Search"

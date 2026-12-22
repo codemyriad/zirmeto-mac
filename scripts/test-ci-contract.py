@@ -97,9 +97,9 @@ class RunnerHygiene(unittest.TestCase):
                         self.assertRegex(job, r'(?m)^    timeout-minutes: \d+$', workflow.name)
 
     def test_locked_short_steps_allow_queue_and_cleanup_budgets(self):
-        # Original command budgets plus 2700s (45m) acquisition and 60s cleanup.
+        # Command budgets plus queue time (105m for kit, 45m otherwise) and 60s cleanup.
         for name, job_name, budgets in [
-            ('ci.yml', 'kit', [76]),
+            ('ci.yml', 'kit', [136]),
             ('ci.yml', 'package_tests', [54, 58]),
             ('ux-boards.yml', 'spectrogram', [58]),
         ]:
@@ -662,6 +662,15 @@ class FoldedJobs(unittest.TestCase):
         kit = ci_job('kit')
         self.assertIn('shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py"', kit)
         self.assertEqual(len(re.findall(r'^      run: ', kit, re.M)), 1)
+        self.assertEqual(kit.count("ZIRMETO_DEFER_KIT_RESTORE: '1'"), 1)
+        self.assertIn("ZIRMETO_CI_LOCK_SECONDS: '6300'", kit)
+        self.assertIn("ZIRMETO_CI_RUN_SECONDS: '1800'", kit)
+        self.assertIn('timeout-minutes: 136', kit)
+        self.assertIn('timeout-minutes: 145', kit)
+        body = kit.split('    - name: Test\n', 1)[1].split('\n    - ', 1)[0]
+        self.assertIn('python3 scripts/ci-products.py restore swiftpm build/ci-products\n'
+                      '        python3 scripts/ci-products.py restore assets build/ci-products\n'
+                      '        swift --version', body)
         self.assertEqual(re.findall(r'--deadline-seconds (\d+) --output build/unit-tests/([a-z-]+)', kit),
                          [('180', 'native-log'), ('480', 'browser'), ('300', 'library')])
         self.assertEqual(kit.count('swift test --skip-build --filter SharedPlacementTests'), 1)
@@ -1196,6 +1205,18 @@ class Transport(unittest.TestCase):
         self.assertTrue(os.access(self.executable, os.X_OK))
         self.assertEqual((self.root/'.build/debug/worker').read_bytes(), self.macho)
 
+    def test_kit_download_check_does_not_restore_and_restore_rechecks_bytes(self):
+        products.pack('swiftpm', self.output)
+        self.executable.unlink()
+        with patch.object(products.subprocess, 'run') as build:
+            products.verify_download('swiftpm', self.output)
+            self.assertFalse(self.executable.exists())
+            (self.output/'swiftpm.tar.gz').write_bytes(b'truncated')
+            with self.assertRaises(products.TransferError):
+                products.restore('swiftpm', self.output)
+            self.assertFalse(self.executable.exists())
+            build.assert_not_called()
+
     def test_relocated_swiftpm_is_not_extracted_and_builds_in_the_consumer(self):
         products.pack('swiftpm', self.output)
         self.executable.unlink()
@@ -1588,6 +1609,23 @@ class ProductDownloads(unittest.TestCase):
                     self.assertEqual(calls, [('called unpack-small %s lock=0' if light else 'called restore %s lock=1') % kind
                                              for kind in kinds])
                     self.assertEqual(result.stdout.count('Waiting for shared iOS/Mac host lock:'), 0 if light else 1)
+
+    def test_deferred_kit_verifies_each_transfer_and_retries_only_the_incomplete_one(self):
+        env = {'ZIRMETO_DEFER_KIT_RESTORE':'1', 'RESTORE_SWIFTPM':'true', 'RESTORE_ASSETS':'true'}
+        first, output = self.run_step('- id: verify', {'swiftpm':75}, env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn('called verify-download swiftpm lock=0', first.stdout)
+        self.assertIn('called verify-download assets lock=0', first.stdout)
+        self.assertIn('retry= swiftpm ', output)
+        retry, _ = self.run_step("- if: steps.verify.outputs.retry != ' '", {'swiftpm':75},
+                                 {**env, 'RETRY':' swiftpm '})
+        self.assertEqual(retry.returncode, 75, retry.stderr)
+        self.assertIn('called verify-download swiftpm lock=0', retry.stdout)
+        self.assertNotIn('called verify-download assets', retry.stdout)
+        bad, _ = self.run_step('- id: verify', {'assets':1}, env)
+        self.assertNotEqual(bad.returncode, 0)
+        wrong, _ = self.run_step('- id: verify', {}, {**env, 'RESTORE_RELEASE':'true'})
+        self.assertNotEqual(wrong.returncode, 0)
 
     def test_light_restore_keeps_strict_download_retry_and_mismatch_handling(self):
         env = {'RESTORE_ASSETS':'true','RESTORE_RUNTIME':'true'}
