@@ -45,7 +45,7 @@ def build_slice(source: Path, build: Path, arch: str, processor: str, metal: boo
     ]
     if metal:
         cmake_args.append('-DGGML_METAL_EMBED_LIBRARY=ON')
-    if arch == 'x86_64':
+    if arch in ('x86_64', 'x86_64h'):
         cmake_args.append('-DTRANSCRIBE_X86_CONSERVATIVE=ON')
 
     jobs = str(max(1, min(os.cpu_count() or 4, 8)))
@@ -128,14 +128,17 @@ def main():
                 check=True,
             )
 
+        if 'transcribe-x86_64.patch' not in {p['name'] for p in pin['patches']}:
+            raise ValueError('Missing pinned Intel kernels. Run tools/export_apple.py from zirmeto-inference.')
         slices = [
             build_slice(source_dir, temporary / 'arm64', 'arm64', 'aarch64', True, output / 'build-arm64.log'),
             build_slice(source_dir, temporary / 'x86_64', 'x86_64', 'x86_64', False, output / 'build-x86_64.log'),
+            build_slice(source_dir, temporary / 'x86_64h', 'x86_64h', 'x86_64', False, output / 'build-x86_64h.log'),
         ]
         pending = output / 'libtranscribe.pending.dylib'
         subprocess.run(['xcrun', 'lipo', '-create', *map(str, slices), '-output', str(pending)], check=True)
         actual = subprocess.check_output(['xcrun', 'lipo', '-archs', str(pending)], text=True).split()
-        if set(actual) != {'arm64', 'x86_64'}:
+        if set(actual) != {'arm64', 'x86_64', 'x86_64h'} or set(actual) != set(pin['architectures']):
             raise ValueError(f'Missing universal runtime slice: {actual}')
         pending.replace(output / 'libtranscribe.dylib')
         shutil.copyfile(source_dir / 'LICENSE', output / 'Transcribe-LICENSE')
@@ -146,7 +149,7 @@ def main():
         shutil.copyfile(ROOT / 'Cohere' / name, output / name)
     hashes = {'libtranscribe.dylib': fetch.digest(output / 'libtranscribe.dylib')}
     (output / 'unsigned-sha256.json').write_text(json.dumps(hashes, indent=2) + '\n')
-    print('Verified transcribe.cpp 0.6.0 source; built universal arm64 (Metal+CPU) + x86_64 (CPU) libtranscribe.dylib')
+    print('Verified transcribe.cpp 0.6.0 source; built universal arm64 (Metal+CPU) + x86_64 and x86_64h (CPU) libtranscribe.dylib')
 
 
 if __name__ == '__main__':

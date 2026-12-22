@@ -24,11 +24,16 @@
     {
       "name": "transcribe-arm64.patch",
       "sha256": "16b0cf0892f35fbabf9ac33da4df65dacc05fd820c313a2a173c45026e351ef7"
+    },
+    {
+      "name": "transcribe-x86_64.patch",
+      "sha256": "87f4832db788c95010384d444d09fead68a87644bb4de27f6cc1945e30f711c0"
     }
   ],
   "architectures": [
     "arm64",
-    "x86_64"
+    "x86_64",
+    "x86_64h"
   ],
   "deploymentTarget": "15.0",
   "metalArm64": true,

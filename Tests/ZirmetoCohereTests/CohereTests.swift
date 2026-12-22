@@ -241,12 +241,15 @@ struct CohereTests {
             .deletingLastPathComponent()
         let pinsData = try Data(contentsOf: root.appendingPathComponent("Cohere/pins.json"))
         let pins = try #require(JSONSerialization.jsonObject(with: pinsData) as? [String: Any])
+        let architectures = try #require(pins["architectures"] as? [String])
+        #expect(Set(architectures) == Set(["arm64", "x86_64", "x86_64h"]))
         let patches = try #require(pins["patches"] as? [[String: String]])
         #expect(patches.compactMap { $0["name"] } == [
             "transcribe-auto-cjk.patch",
             "transcribe-metal.patch",
             "transcribe-cpu-pool.patch",
             "transcribe-arm64.patch",
+            "transcribe-x86_64.patch",
         ])
         for patch in patches {
             let name = try #require(patch["name"])
