@@ -95,9 +95,9 @@ jobs:
               && fromJSON('["self-hosted","macOS","ARM64","cm-mac-m4","macos-26"]')
               || vars.CM_MAC_RUNNER)
           || 'macos-15' }}
-    # About 2.5x its historical p95 (9.2 min) plus 45m host lock + 1m cleanup; a
-    # hang can't hold a shared macOS slot for 6 hours (D66 mac-P0-5, #130 review).
-    timeout-minutes: 76
+    # Up to two 45-minute waits on shared Macs, for product restore and the test batch.
+    # Preserve the test batch's own time limit independently of the restore queue.
+    timeout-minutes: 121
     defaults:
       run:
         shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" /bin/bash --noprofile --norc -eo pipefail {0}
@@ -107,48 +107,6 @@ jobs:
       with:
         swiftpm: 'true'
         assets: 'true'
-    - name: Swift version
-      run: swift --version
-    # D66 mac-P2-1: with the pinned Opus assets and an export report folder, this one run also
-    # covers the arm64 portable-export suites (golden text, packet preservation, safe save and
-    # audio round trips) that the separate arm64 exports job ran.
-    - name: Test
-      env:
-        ZIRMETO_OPUS_ASSETS: ${{ github.workspace }}/build/Opus
-        ZIRMETO_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases
-      run: |
-        python3 scripts/test-swift-test-runner.py
-        # Keep transfer and supersession-lock deadlines independent of native writer/decoder load.
-        # Model, remaining, UTC Library/Search, asset-backed placement and hosted bookmark
-        # partitions retain every test once. Library and placement used to run twice.
-        # Security-scoped bookmark creation requires the login session in native_sink.
-        python3 scripts/run-swift-tests.py --output build/unit-tests/models -- swift test --skip-build --filter 'ModelDownloaderTests|ModelSupersessionTests'
-        python3 scripts/run-swift-tests.py --output build/unit-tests/remaining -- swift test --skip-build --skip 'ModelDownloaderTests|ModelSupersessionTests|recordingAccessFollowsRenamedBookmarkAndFailsDuringMovePublication|Library|SearchTests|SharedPlacementTests'
-    - uses: actions/upload-artifact@v7
-      continue-on-error: true
-      if: always()
-      with:
-        name: unit-tests-and-stacks
-        path: build/unit-tests
-        retention-days: 14
-    # Shared test 9 (D55, protocol conformance/placement): every consumer of a track's placement
-    # (recognizer input, word times, export mix, playback, offsetsAssumedZero) on the golden's clean
-    # folders and its three app mutants, checked by the shared oracle (placement.py check).
-    - name: Shared test 9, placement golden
-      env:
-        ZIRMETO_OPUS_ASSETS: ${{ github.workspace }}/build/Opus
-        ZIRMETO_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
-        ZIRMETO_PLACEMENT_REPORT_DIR: ${{ github.workspace }}/build/placement
-        NEEDLE_TELEMETRY: '0'
-        DO_NOT_TRACK: '1'
-        ORT_DISABLE_TELEMETRY: '1'
-      run: swift test --skip-build --filter SharedPlacementTests
-    - name: Browser audio worklet tests
-      run: node --test browser-protocol/extension/tests/*.test.cjs BrowserExtension/tests/tone-window.test.cjs
-    - name: Verify shared browser snapshot
-      run: python3 browser-protocol/verify.py --pinned BrowserExtension
-    - name: Shared native-session fixture
-      run: python3 browser-protocol/conformance/check-native-fixture.py
     - uses: actions/setup-python@v7
       if: runner.environment == 'github-hosted'
       with:
@@ -159,8 +117,94 @@ jobs:
         ref: 32f37a6200c88bdd4d23c1f44497f1761f3401da
         path: build/format-reference
         persist-credentials: 'false'
-    - name: Independent pure metadata and audio readers
-      run: python3 scripts/check-export-reference.py build/format-reference build/export-cases
+    - uses: actions/setup-node@v7
+      with:
+        node-version: '22'
+    # One admission for all kit tests. Rejoining the iOS simulator queue between
+    # commands can exhaust the job timeout even when each suite takes seconds.
+    - name: Test
+      timeout-minutes: 76
+      env:
+        ZIRMETO_OPUS_ASSETS: ${{ github.workspace }}/build/Opus
+        ZIRMETO_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases
+      run: |
+        swift --version
+        echo "::group::Model and unit tests"
+        python3 scripts/test-swift-test-runner.py
+        # Keep transfer and supersession-lock deadlines independent of native writer/decoder load.
+        # Model, remaining, UTC Library/Search, asset-backed placement and hosted bookmark
+        # partitions retain every test once. Library and placement used to run twice.
+        # Security-scoped bookmark creation requires the login session in native_sink.
+        python3 scripts/run-swift-tests.py --output build/unit-tests/models -- swift test --skip-build --filter 'ModelDownloaderTests|ModelSupersessionTests'
+        python3 scripts/run-swift-tests.py --output build/unit-tests/remaining -- swift test --skip-build --skip 'ModelDownloaderTests|ModelSupersessionTests|recordingAccessFollowsRenamedBookmarkAndFailsDuringMovePublication|Library|SearchTests|SharedPlacementTests'
+        echo "::endgroup::"
+
+        echo "::group::Shared placement golden and independent export readers"
+        ZIRMETO_PIPELINE_ASSETS="$GITHUB_WORKSPACE/build/Whistle" \
+          ZIRMETO_PLACEMENT_REPORT_DIR="$GITHUB_WORKSPACE/build/placement" \
+          NEEDLE_TELEMETRY=0 DO_NOT_TRACK=1 ORT_DISABLE_TELEMETRY=1 \
+          swift test --skip-build --filter SharedPlacementTests
+        python3 scripts/check-export-reference.py build/format-reference build/export-cases
+        echo "::endgroup::"
+
+        echo "::group::Browser worklet, shared snapshot and native session"
+        node --test browser-protocol/extension/tests/*.test.cjs BrowserExtension/tests/tone-window.test.cjs
+        python3 browser-protocol/verify.py --pinned BrowserExtension
+        python3 browser-protocol/conformance/check-native-fixture.py
+        python3 -m venv "$RUNNER_TEMP/conformance-python"
+        "$RUNNER_TEMP/conformance-python/bin/python3" -m pip install -r browser-protocol/requirements-test.txt
+        export PATH="$RUNNER_TEMP/conformance-python/bin:$PATH"
+        python3 browser-protocol/conformance/run.py .build/debug/zirmeto-browser-host
+        npm ci --prefix BrowserExtension/tests
+        BrowserExtension/tests/node_modules/.bin/playwright install chromium
+        echo "::endgroup::"
+
+        # Keep each former step's command budget, without charging host queue time again.
+        echo "::group::Extension native-messaging diagnostics"
+        python3 scripts/run-swift-tests.py --deadline-seconds 180 --output build/unit-tests/native-log -- \
+          /bin/bash --noprofile --norc -eo pipefail -c '
+            node --test scripts/test-native-log-events.mjs
+            node scripts/test-extension-native-log.mjs
+          '
+        echo "::endgroup::"
+
+        echo "::group::Browser capture scenarios"
+        # Expand workspace paths in the child shell running the capture suite.
+        # shellcheck disable=SC2016
+        CASSINI_NATIVE_HOST="$GITHUB_WORKSPACE/.build/debug/zirmeto-browser-host" \
+          python3 scripts/run-swift-tests.py --deadline-seconds 480 --output build/unit-tests/browser -- \
+          /bin/bash --noprofile --norc -eo pipefail -c '
+            set -o pipefail
+            mkdir -p BrowserExtension/tests/artifacts
+            PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/BrowserExtension/tests/node_modules/playwright/index.mjs" node browser-protocol/tests/product-topologies.mjs 2>&1 | tee BrowserExtension/tests/artifacts/topologies.log
+            node BrowserExtension/tests/synthetic-capture.mjs 2>&1 | tee BrowserExtension/tests/artifacts/synthetic.log
+            node BrowserExtension/tests/extension-capture.mjs 2>&1 | tee BrowserExtension/tests/artifacts/extension.log
+            echo "Real tabCapture is a manual check (node BrowserExtension/tests/tab-capture.mjs): hosted macOS has no reliable output audio device." >> "$GITHUB_STEP_SUMMARY"
+          '
+        echo "::endgroup::"
+
+        echo "::group::Conformance suite"
+        (
+          cd Tests/ZirmetoKitTests/Conformance || exit 1
+          python3 run-conformance.py --adapter "$GITHUB_WORKSPACE/.build/debug/zirmeto-inspect" --profile full | tee full.txt
+          grep -q " 0 fail" full.txt
+          python3 run-conformance.py --adapter "$GITHUB_WORKSPACE/.build/debug/zirmeto-inspect --metadata" --profile metadata | tee metadata.txt
+          grep -q " 0 fail" metadata.txt
+        )
+        echo "::endgroup::"
+
+        echo "::group::Library and Search"
+        TZ=UTC LANG=C ZIRMETO_LIBRARY_RESULTS=ux-library-vector-results \
+          python3 scripts/run-swift-tests.py --deadline-seconds 300 --output build/unit-tests/library -- \
+          swift test --skip-build --filter 'Library|SearchTests' --skip recordingAccessFollowsRenamedBookmarkAndFailsDuringMovePublication 2>&1 | tee ux-library-tests.log
+        echo "::endgroup::"
+    - uses: actions/upload-artifact@v7
+      continue-on-error: true
+      if: always()
+      with:
+        name: unit-tests-and-stacks
+        path: build/unit-tests
+        retention-days: 14
     - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always()
@@ -172,39 +216,6 @@ jobs:
           build/placement
           build/Opus/pins.json
           build/Opus/unsigned-sha256.json
-    - name: Install strict conformance dependencies in a job-private environment
-      run: |
-        python3 -m venv "$RUNNER_TEMP/conformance-python"
-        "$RUNNER_TEMP/conformance-python/bin/python3" -m pip install -r browser-protocol/requirements-test.txt
-        echo "$RUNNER_TEMP/conformance-python/bin" >> "$GITHUB_PATH"
-    - name: Browser host conformance
-      run: python3 browser-protocol/conformance/run.py .build/debug/zirmeto-browser-host
-    - uses: actions/setup-node@v7
-      with:
-        node-version: '22'
-    - name: Install pinned browser tests
-      run: |
-        npm ci --prefix BrowserExtension/tests
-        BrowserExtension/tests/node_modules/.bin/playwright install chromium
-    - name: Extension native-messaging diagnostics survive their worker (D66 mac-P0-1)
-      # Includes 45 minutes for the host lock and one minute for cancellation.
-      timeout-minutes: 49
-      run: |
-        node --test scripts/test-native-log-events.mjs
-        node scripts/test-extension-native-log.mjs
-    - name: Browser capture scenarios
-      # The pinned extension harness still defaults to the previous executable (D-1321).
-      env:
-        CASSINI_NATIVE_HOST: ${{ github.workspace }}/.build/debug/zirmeto-browser-host
-      # Includes 45 minutes for the host lock and one minute for cancellation.
-      timeout-minutes: 54
-      run: |
-        set -o pipefail
-        mkdir -p BrowserExtension/tests/artifacts
-        PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/BrowserExtension/tests/node_modules/playwright/index.mjs" node browser-protocol/tests/product-topologies.mjs 2>&1 | tee BrowserExtension/tests/artifacts/topologies.log
-        node BrowserExtension/tests/synthetic-capture.mjs 2>&1 | tee BrowserExtension/tests/artifacts/synthetic.log
-        node BrowserExtension/tests/extension-capture.mjs 2>&1 | tee BrowserExtension/tests/artifacts/extension.log
-        echo "Real tabCapture is a manual check (node BrowserExtension/tests/tab-capture.mjs): hosted macOS has no reliable output audio device." >> "$GITHUB_STEP_SUMMARY"
     - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: failure()
@@ -214,26 +225,6 @@ jobs:
         path: |
           BrowserExtension/tests/artifacts
           browser-protocol/artifacts
-    - name: Conformance suite (full profile)
-      working-directory: Tests/ZirmetoKitTests/Conformance
-      run: |
-        python3 run-conformance.py --adapter "$GITHUB_WORKSPACE/.build/debug/zirmeto-inspect" --profile full | tee full.txt
-        grep -q " 0 fail" full.txt
-        python3 run-conformance.py --adapter "$GITHUB_WORKSPACE/.build/debug/zirmeto-inspect --metadata" --profile metadata | tee metadata.txt
-        grep -q " 0 fail" metadata.txt
-    # Library and Search remain part of the complete headless suite.
-    - name: Golden vectors and read-only Library tests (UTC, C locale)
-      # Includes 45 minutes for the host lock and one minute for cancellation.
-      timeout-minutes: 51
-      env:
-        TZ: UTC
-        LANG: C
-        ZIRMETO_LIBRARY_RESULTS: ux-library-vector-results
-        ZIRMETO_OPUS_ASSETS: ${{ github.workspace }}/build/Opus
-        ZIRMETO_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases
-      run: |
-        set -o pipefail
-        swift test --skip-build --filter 'Library|SearchTests' --skip recordingAccessFollowsRenamedBookmarkAndFailsDuringMovePublication 2>&1 | tee ux-library-tests.log
     - uses: actions/upload-artifact@v7
       if: always()
       continue-on-error: true

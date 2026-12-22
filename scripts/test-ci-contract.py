@@ -99,7 +99,7 @@ class RunnerHygiene(unittest.TestCase):
     def test_locked_short_steps_allow_queue_and_cleanup_budgets(self):
         # Original command budgets plus 2700s (45m) acquisition and 60s cleanup.
         for name, job_name, budgets in [
-            ('ci.yml', 'kit', [49, 54, 51]),
+            ('ci.yml', 'kit', [76]),
             ('ci.yml', 'package_tests', [54, 58]),
             ('ux-boards.yml', 'spectrogram', [58]),
         ]:
@@ -658,6 +658,18 @@ class FoldedJobs(unittest.TestCase):
                 self.assertNotIn('--filter ModelDownloaderTests', model_text)
                 self.assertNotIn("--filter 'ExportGoldenTests|", text)
 
+    def test_kit_runs_one_locked_test_batch_with_bounded_scenarios(self):
+        kit = ci_job('kit')
+        self.assertIn('shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py"', kit)
+        self.assertEqual(len(re.findall(r'^      run: ', kit, re.M)), 1)
+        self.assertEqual(re.findall(r'--deadline-seconds (\d+) --output build/unit-tests/([a-z-]+)', kit),
+                         [('180', 'native-log'), ('480', 'browser'), ('300', 'library')])
+        self.assertEqual(kit.count('swift test --skip-build --filter SharedPlacementTests'), 1)
+        self.assertEqual(kit.count('actions/upload-artifact@'), 4)
+        self.assertIn('export PATH="$RUNNER_TEMP/conformance-python/bin:$PATH"', kit)
+        self.assertEqual(kit.count('python3 run-conformance.py --adapter'), 2)
+        self.assertIn('TZ=UTC LANG=C ZIRMETO_LIBRARY_RESULTS=ux-library-vector-results', kit)
+
     def test_full_suite_partitions_keep_models_native_and_real_bookmark_coverage(self):
         kit = ci_job('kit')
         self.assertIn('vars.CM_MAC_RUNNER', kit)
@@ -687,9 +699,8 @@ class FoldedJobs(unittest.TestCase):
         self.assertIn("needs.changes.outputs.full_ci != 'true'", smoke)
         self.assertEqual(self.CI.count('--filter ' + bookmark + '\n'), 2)
         self.assertIn("--filter 'Library|SearchTests' --skip " + bookmark, kit)
-        library_step = kit[kit.index("    - name: Golden vectors and read-only Library tests"): ]
-        self.assertIn("ZIRMETO_OPUS_ASSETS: ${{ github.workspace }}/build/Opus", library_step)
-        self.assertIn("ZIRMETO_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases", library_step)
+        self.assertIn("ZIRMETO_OPUS_ASSETS: ${{ github.workspace }}/build/Opus", step)
+        self.assertIn("ZIRMETO_EXPORT_REPORT_DIR: ${{ github.workspace }}/build/export-cases", step)
         for suite in ['ModelDownloaderTests', 'ModelSupersessionTests', bookmark,
                       'ModelManifestTests', 'D52WorstCaseRecordTests', 'ZirmetoLibraryTests.GoldenTests',
                       'ZirmetoSearchTests.SearchTests', 'SharedPlacementTests.testCleanFolders']:
@@ -2162,12 +2173,12 @@ class PullRequestFourJobBudget(unittest.TestCase):
         kit = ci_job('kit')
         self.assertNotIn('--test-skip-pattern', kit)
         self.assertIn(
-            'run: node --test browser-protocol/extension/tests/*.test.cjs BrowserExtension/tests/tone-window.test.cjs',
+            'node --test browser-protocol/extension/tests/*.test.cjs BrowserExtension/tests/tone-window.test.cjs',
             kit,
         )
         synthetic = (ROOT / 'BrowserExtension/tests/synthetic-capture.mjs').read_text()
         self.assertNotIn('ZIRMETO_PERF_GATE', synthetic)
-        self.assertIn('CASSINI_NATIVE_HOST: ${{ github.workspace }}/.build/debug/zirmeto-browser-host', kit)
+        self.assertIn('CASSINI_NATIVE_HOST="$GITHUB_WORKSPACE/.build/debug/zirmeto-browser-host"', kit)
         self.assertIn('assert.ok(clockError < 400,', synthetic)
 
     def test_labeled_events_isolate_concurrency_and_preserve_complete_job_dag(self):

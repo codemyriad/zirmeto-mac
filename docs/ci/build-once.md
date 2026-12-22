@@ -56,6 +56,19 @@ Release tags must have a successful push-to-main CI run on the identical commit.
 The release workflow retains its version-stamped release build and publication.
 This change does not create a tag or publish a release.
 
+## Sharing a Mac with iOS
+
+The kit job takes the shared Mac lock once for product restoration and once
+for the test batch. The Swift suites, export checks and browser tests stay
+in one shell so quick commands do not each have to wait behind a simulator
+run. The test step has 76 minutes including its wait for the host. The job
+allows a separate 45 minutes for the restore queue.
+
+The native log, browser capture and Library checks still have individual
+limits of three, eight and five minutes once they start. Their output is
+included with the unit test logs. The model and general Swift partitions
+retain their progress watchdog and collect stacks when output stops.
+
 ## Measuring
 
 Run `python3 scripts/ci-metrics.py --sha COMMIT --output evidence.json` for a PR
