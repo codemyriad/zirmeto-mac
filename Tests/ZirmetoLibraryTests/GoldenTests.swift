@@ -57,13 +57,13 @@ private enum Golden {
     @Test func goldenBytesAndCounts() throws {
         let hashes = ["format-vectors": "e418d48c7e551a90756699f42e939c7dd918f444deb302e4410af312afc32279",
                       "states-vectors": "2b946da58459452cb9fd17cacef58a3f10585a69142796cdd693e2f90fd9f497",
-                      "meeting.schema": "aae0161a811f30f0f822486754f99790de3aedad8747bc8e059ea808c47cd0e6"]
+                      "meeting.schema": "28fe78e64d903e417c0a0900e472ffaebc4a0bf5bcdfadff13392469c82b42f7"]
         for (name, expected) in hashes {
             #expect(SHA256.hash(data: try Golden.data(name)).map { String(format: "%02x", $0) }.joined() == expected)
         }
         #expect(MetadataSchema.bytes == (try Golden.data("meeting.schema")))
         let rules = try #require(Bundle.module.url(forResource: "LIBRARY-RULES", withExtension: "md", subdirectory: "Golden"))
-        #expect(SHA256.hash(data: try Data(contentsOf: rules)).map { String(format: "%02x", $0) }.joined() == "1525db1ac89d2bf4cbe6ca8c1d2bf8d912bed4011b827ab2bda832c4a18465ea")
+        #expect(SHA256.hash(data: try Data(contentsOf: rules)).map { String(format: "%02x", $0) }.joined() == "be770f4078b4f7f40f7356cd681a4f0331060980f74adece8eb710a49a69adf6")
         #expect(Golden.formats.count == 76)
         #expect(Golden.states.count == 18)
         #expect(Golden.entryStates.count == 1)

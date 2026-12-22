@@ -430,8 +430,11 @@ final class LibraryBoards: XCTestCase {
     }
     @MainActor func testWhatIsRecordedBoard() throws {
         let app = try launch("recording",fixture:"main"); defer { app.terminate() }
-        let window = app.windows["zirmeto-library-window"], change = window.buttons["recording-change-sources"]
-        XCTAssertTrue(change.waitForExistence(timeout:20),app.debugDescription); change.click()
+        let window = app.windows["zirmeto-library-window"]
+        let sources = window.buttons["recording-sources-button"]
+        XCTAssertTrue(sources.waitForExistence(timeout:20),app.debugDescription); sources.click()
+        let change = window.buttons["recording-change-sources"]
+        XCTAssertTrue(change.waitForExistence(timeout:10),app.debugDescription); change.click()
         XCTAssertTrue(window.sheets.staticTexts["What is recorded"].waitForExistence(timeout:10),app.debugDescription)
         XCTAssertTrue(window.sheets.buttons["capture-choice-me"].exists)
         XCTAssertTrue(window.sheets.buttons["capture-choice-others"].exists)
@@ -439,7 +442,7 @@ final class LibraryBoards: XCTestCase {
         XCTAssertTrue(text("Listening inside your browser",in:window))
         capture(window,name:"what-is-recorded")
         window.sheets.buttons["Done"].click()
-        XCTAssertTrue(window.buttons["recording-change-sources"].exists)
+        XCTAssertTrue(sources.exists)
     }
     @MainActor func testSpeakerNamesClearMergeUndoAndReopen() throws {
         let fixtureID=UUID().uuidString
@@ -1469,15 +1472,14 @@ final class LibraryBoards: XCTestCase {
         let title = window.staticTexts["recording-title"]
         let timer = window.staticTexts["recording-big-timer"]
         let stop = window.buttons["recording-page-stop"]
+        let sources = window.buttons["recording-sources-button"]
         XCTAssertGreaterThan(title.frame.minX - window.frame.minX,400,"Recording stays beside the Library list")
         XCTAssertLessThan(title.frame.minY,timer.frame.minY,"Heading precedes the compact timer")
         XCTAssertEqual(stop.frame.height,30,accuracy:1)
         XCTAssertEqual(stop.label,"Stop")
-        XCTAssertTrue(window.buttons["recording-change-sources"].exists)
-        XCTAssertTrue(text("Listening inside your browser · 4 voices",in:window))
+        XCTAssertTrue(sources.exists)
         XCTAssertTrue(text("No sound. Check your sound settings.",in:window))
         XCTAssertTrue(window.buttons["recording-check-microphone"].exists)
-        XCTAssertTrue(window.buttons["Change what is recorded"].isEnabled)
         let exact = NSPredicate { _,_ in abs(window.frame.width - 1120) < 0.1 && abs(window.frame.height - 720) < 0.1 }
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:exact,object:nil)],timeout:10),.completed)
         XCTAssertFalse(window.textViews["recording-notes"].exists)
@@ -1488,10 +1490,14 @@ final class LibraryBoards: XCTestCase {
         XCTAssertFalse(window.staticTexts["recording-header-title"].exists)
         XCTAssertFalse(window.buttons["recording-back"].exists)
         XCTAssertTrue(window.buttons["toolbar-import"].firstMatch.exists)
+        sources.click()
+        XCTAssertTrue(window.buttons["recording-change-sources"].waitForExistence(timeout:5))
+        XCTAssertTrue(text("Listening inside your browser · 4 voices",in:window))
+        XCTAssertTrue(window.buttons["Change what is recorded"].isEnabled)
         for id in ["recording-microphone-meter","recording-others-meter"] {
             XCTAssertGreaterThanOrEqual(window.progressIndicators[id].frame.width,96)
         }
-        XCTAssertLessThan(stop.frame.minX - timer.frame.maxX,24)
+        app.typeKey(.escape,modifierFlags:[])
         let liveRow = window.outlines.staticTexts.matching(identifier:"meeting-Recording-a0000000-0000-4000-8000-000000000003").firstMatch
         let savedRow = window.outlines.staticTexts.matching(identifier:"meeting-Recording-a0000000-0000-4000-8000-000000000002").firstMatch
         savedRow.click()
@@ -1504,7 +1510,7 @@ final class LibraryBoards: XCTestCase {
         app.typeKey(.escape,modifierFlags:[])
         let dismissed = NSPredicate { _,_ in !keyboardMenu.exists }
         XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:dismissed,object:nil)],timeout:5),.completed)
-        app.typeKey("f",modifierFlags:.command)
+        app.typeKey("f",modifierFlags:[.option,.command])
         XCTAssertTrue(sidebarSearchField(in: window).waitForExistence(timeout:5))
         app.typeText("budget")
         XCTAssertTrue(window.staticTexts["search-count"].waitForExistence(timeout:5))
@@ -1539,10 +1545,12 @@ final class LibraryBoards: XCTestCase {
         XCTAssertFalse(window.buttons["recording-check-microphone"].exists)
         XCTAssertFalse(window.staticTexts["library-toolbar-title"].exists)
         XCTAssertGreaterThanOrEqual(window.buttons["recording-more-actions"].frame.maxX,window.frame.maxX - 48)
+        capture(window,name:"recording-non-silent")
+        window.buttons["recording-sources-button"].click()
         for id in ["recording-microphone-meter","recording-others-meter"] {
+            XCTAssertTrue(window.progressIndicators[id].waitForExistence(timeout:5))
             XCTAssertGreaterThanOrEqual(window.progressIndicators[id].frame.width,96)
         }
-        capture(window,name:"recording-non-silent")
     }
     @MainActor func testRecordingEditedTitleSurvivesSavedSelection() throws {
         let app = try launch("first-run",fixture:"empty",extra:["--fixture-library-recording","-ZirmetoCaptureID",UUID().uuidString,"-ZirmetoHoldFinalization","YES"])
@@ -1619,7 +1627,7 @@ final class LibraryBoards: XCTestCase {
         XCTAssertTrue(editor.waitForExistence(timeout:5))
         app.typeKey("a",modifierFlags:.command); editor.typeText("Title from the live page"); app.typeKey(.return,modifierFlags:[])
         XCTAssertFalse(window.textViews["recording-notes"].exists)
-        app.typeKey("f",modifierFlags:.command)
+        app.typeKey("f",modifierFlags:[.option,.command])
         XCTAssertTrue(sidebarSearchField(in: window).waitForExistence(timeout:5))
         app.typeText("Title")
         XCTAssertTrue(window.staticTexts["search-count"].waitForExistence(timeout:5))

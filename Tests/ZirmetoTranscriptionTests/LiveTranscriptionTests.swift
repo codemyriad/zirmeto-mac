@@ -149,6 +149,12 @@ struct LiveTranscriptionTests {
         #expect(snap.count == 300)
         #expect(snap.first?.text == "Line 9700")
         #expect(snap.last?.text == "Line 9999")
+
+        // D130 (D-1694): full-page lazy transcript reads all segments without a 300-row cap.
+        let all = store.allSegments(for: rec)
+        #expect(all.count == total)
+        #expect(all.first?.text == "Line 0")
+        #expect(all.last?.text == "Line 9999")
     }
 
     // MARK: - SessionFollower pause/resume, live segment emission, and Stop-to-final reuse/fallback

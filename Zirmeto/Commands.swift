@@ -24,8 +24,9 @@ struct AppCommands: Commands {
     }
     private var speakerDialog:Bool { MeetingRenameCoordinator.shared.presentation == .speakers }
     private var detail: MeetingDetailModel? { MeetingNavigation.shared.savedDetail }
+    private var activeDetail: MeetingDetailModel? { MeetingNavigation.shared.detail }
     private var isEditingText: Bool {
-        if detail?.find.focused == true { return true }
+        if activeDetail?.find.focused == true { return true }
         guard let responder = NSApp.keyWindow?.firstResponder else { return false }
         if (responder as? NSTextView)?.isEditable == true { return true }
         if (responder as? NSTextField)?.isEditable == true { return true }
@@ -121,18 +122,18 @@ struct AppCommands: Commands {
                 .keyboardShortcut("[", modifiers: .command).disabled(speakerDialog || !LibrarySearchModel.shared.visible && MeetingNavigation.shared.detail?.fileURL == nil)
         }
         CommandGroup(replacing:.textEditing) {
-            Button(UXText.text(!LibrarySearchModel.shared.visible && detail?.meeting.state.lifecycle == .saved ? "meeting.find.placeholder" : "search.field.a11y")) {
-                if !LibrarySearchModel.shared.visible, let detail, detail.meeting.state.lifecycle == .saved { detail.focusFind() }
+            Button(UXText.text(!LibrarySearchModel.shared.visible && activeDetail != nil ? "meeting.find.placeholder" : "search.field.a11y")) {
+                if !LibrarySearchModel.shared.visible, let activeDetail { activeDetail.focusFind() }
                 else { LibrarySearchModel.shared.requestSidebarFocus() }
             }.keyboardShortcut("f",modifiers:.command).disabled(speakerDialog)
             Button(UXText.text("mac.legacy.nextMatch")) {
-                detail?.find.step(.next)
+                activeDetail?.find.step(.next)
             }.keyboardShortcut("g",modifiers:.command)
-                .disabled(speakerDialog || detail?.find.visible != true || detail?.find.matches.isEmpty != false)
+                .disabled(speakerDialog || activeDetail?.find.visible != true || activeDetail?.find.matches.isEmpty != false)
             Button(UXText.text("mac.legacy.previousMatch")) {
-                detail?.find.step(.previous)
+                activeDetail?.find.step(.previous)
             }.keyboardShortcut("g",modifiers:[.command,.shift])
-                .disabled(speakerDialog || detail?.find.visible != true || detail?.find.matches.isEmpty != false)
+                .disabled(speakerDialog || activeDetail?.find.visible != true || activeDetail?.find.matches.isEmpty != false)
             Divider()
             Button(UXText.text("search.field.placeholder")) {
                 LibrarySearchModel.shared.requestSidebarFocus()

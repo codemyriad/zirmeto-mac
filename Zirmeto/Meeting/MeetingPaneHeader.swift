@@ -16,20 +16,25 @@ struct MeetingPaneHeader: View {
     private var meeting: LibraryMeeting { model.meeting }
 
     var body: some View {
-        let title = meeting.title ?? UXText.text("library.untitled")
+        let isLive = meeting.state.lifecycle != .saved
+        let recordingModel = isLive ? RecordingPageModel.editor(for: meeting) : nil
+        let title = recordingModel?.displayTitle ?? (meeting.title ?? UXText.text("library.untitled"))
         let subtitleParts = format.previewSubtitleParts(
             meeting.meetingTime,
-            durationMs: meeting.durationMs,
+            durationMs: isLive ? nil : meeting.durationMs,
             received: meeting.state.origin == .received,
             transcribedOnAnotherDevice: meeting.transcribedOnAnotherDevice
         )
-        let canSetDate = dateTime.canSetDateTime(meeting)
+        let canSetDate = !isLive && dateTime.canSetDateTime(meeting)
         let visibleSpeakers = meeting.visibleSpeakers
-        let showSpeakers = !TranscribingPresentation.isActive(meeting.state) && !visibleSpeakers.isEmpty
+        let showSpeakers = !isLive && !TranscribingPresentation.isActive(meeting.state) && !visibleSpeakers.isEmpty
 
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 6) {
                 let canInlineRename: Bool = {
+                    if let recordingModel {
+                        return !meeting.metadataReadOnly && !recordingModel.frozen
+                    }
                     if rename.canRename(meeting) { return true }
                     #if DEBUG
                     if ProcessInfo.processInfo.environment["ZIRMETO_HOSTED_SCREENSHOTS"] == "1",
@@ -45,10 +50,19 @@ struct MeetingPaneHeader: View {
                     weight: .bold,
                     singleLine: false,
                     canRename: canInlineRename,
-                    identifier: "meeting-inline-title",
-                    editorIdentifier: "meeting-inline-title-editor",
+                    identifier: isLive ? "recording-title" : "meeting-inline-title",
+                    editorIdentifier: isLive ? "recording-title-editor" : "meeting-inline-title-editor",
                     editing: $editingTitle,
-                    onCommit: { newTitle in rename.renameInline(meeting, to: newTitle) }
+                    onCommit: { newTitle in
+                        if let recordingModel {
+                            guard newTitle != recordingModel.displayTitle else { return }
+                            recordingModel.title = newTitle
+                            recordingModel.changeTitle()
+                            recordingModel.flush()
+                        } else {
+                            rename.renameInline(meeting, to: newTitle)
+                        }
+                    }
                 )
                 HStack(spacing: 0) {
                     if canSetDate {
@@ -74,7 +88,7 @@ struct MeetingPaneHeader: View {
                     } else {
                         Text(subtitleParts.date)
                             .foregroundStyle(ZirmetoTheme.ink2)
-                            .accessibilityIdentifier("meeting-inline-date")
+                            .accessibilityIdentifier(isLive ? "recording-date" : "meeting-inline-date")
                     }
                     if !subtitleParts.suffix.isEmpty {
                         Text(subtitleParts.suffix)
@@ -110,6 +124,13 @@ struct MeetingPaneHeader: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meeting-heading")
         .onChange(of: meeting.libraryKey) { _, _ in editingTitle = false }
+        .onChange(of: editingTitle) { _, focused in
+            if !focused, meeting.state.lifecycle != .saved {
+                let editor = RecordingPageModel.editor(for: meeting)
+                editor.flush()
+                editor.update(meeting, isEditing: false)
+            }
+        }
     }
 
     private func inlineSpeaker(_ speaker: MeetingSpeaker) -> some View {

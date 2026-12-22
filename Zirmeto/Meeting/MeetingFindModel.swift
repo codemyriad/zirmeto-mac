@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import ZirmetoLibrary
+import ZirmetoTranscription
 import Foundation
 import Observation
 
@@ -51,7 +52,17 @@ import Observation
             "count": matches.count.formatted(.number.locale(UXText.locale)),
         ])
     }
-    func search(turns: [MeetingPresentation.Turn], meeting: LibraryMeeting, language: ZirmetoLanguage, locale: Locale) async {
+    /// Stable negative paragraph ID for live transcript segment at `index` so find matches
+    /// never collide with published turn IDs (`0, 1, ...`).
+    nonisolated static func liveParagraphID(for index: Int) -> Int { -(index + 1) }
+
+    func search(
+        turns: [MeetingPresentation.Turn],
+        liveSegments: [LiveTranscriptSegment] = [],
+        meeting: LibraryMeeting,
+        language: ZirmetoLanguage,
+        locale: Locale
+    ) async {
         revision &+= 1
         let requestedRevision = revision
         let requestedQuery = query
@@ -64,12 +75,19 @@ import Observation
             return
         }
         let task = Task.detached {
-            let fallback = LibraryLocalization.shared.text("common.speaker.unnamed", ["n":"1"], language:language, locale:locale)
-            let names = Dictionary(uniqueKeysWithValues: Set(turns.map(\.speaker)).map { id in
-                (id, meeting.speaker(for:id)?.displayName(language:language,locale:locale) ?? fallback)
-            })
-            let backgroundIDs = meeting.backgroundSpeakerIDs
-            let paragraphs = try TranscriptFind.paragraphs(in: turns, names: names, background: backgroundIDs, locale: locale, language: language)
+            let paragraphs: [TranscriptFind.Paragraph]
+            if turns.isEmpty && !liveSegments.isEmpty {
+                paragraphs = liveSegments.enumerated().map { index, segment in
+                    TranscriptFind.Paragraph(id: Self.liveParagraphID(for: index), text: segment.text)
+                }
+            } else {
+                let fallback = LibraryLocalization.shared.text("common.speaker.unnamed", ["n":"1"], language:language, locale:locale)
+                let names = Dictionary(uniqueKeysWithValues: Set(turns.map(\.speaker)).map { id in
+                    (id, meeting.speaker(for:id)?.displayName(language:language,locale:locale) ?? fallback)
+                })
+                let backgroundIDs = meeting.backgroundSpeakerIDs
+                paragraphs = try TranscriptFind.paragraphs(in: turns, names: names, background: backgroundIDs, locale: locale, language: language)
+            }
             let found = try TranscriptFind.matches(in: paragraphs, query: requestedQuery, locale: locale)
             try Task.checkCancellation()
             return (matches: found, ranges: Dictionary(grouping: found, by: \.paragraph).mapValues { $0.map(\.range) })

@@ -77,15 +77,18 @@ struct MeetingTranscriptText: NSViewRepresentable {
         func word(_ item: LibraryTranscriptItem, size: CGFloat, chip: NSColor? = nil, listening: Bool = false) -> NSAttributedString {
             var attributes: [NSAttributedString.Key:Any] = [
                 .font: NSFont.systemFont(ofSize: size), .paragraphStyle: paragraph,
-                .foregroundColor: muted ? ZirmetoTheme.nsInk3 : (item.startMs > positionMs ? ZirmetoTheme.nsUpcomingWordInk : ZirmetoTheme.nsInk),
-                .zirmetoSeek: Int(item.startMs), .cursor: NSCursor.pointingHand
+                .foregroundColor: muted ? ZirmetoTheme.nsInk3 : (canPlay && item.startMs > positionMs ? ZirmetoTheme.nsUpcomingWordInk : ZirmetoTheme.nsInk),
+                .zirmetoSeek: Int(item.startMs)
             ]
+            if canPlay {
+                attributes[.cursor] = NSCursor.pointingHand
+            }
             if let chip { attributes[.backgroundColor] = chip }
             if listening {
                 attributes[.zirmetoListenCurrent] = true
                 attributes[.backgroundColor] = ZirmetoTheme.nsAccent.withAlphaComponent(chip == nil ? 0.08 : 0.18)
             }
-            if item.startMs <= positionMs && positionMs < item.endMs {
+            if canPlay && item.startMs <= positionMs && positionMs < item.endMs {
                 attributes[.backgroundColor] = current
                 if let highlightInk = ZirmetoTheme.nsHighlightInk {
                     attributes[.foregroundColor] = highlightInk

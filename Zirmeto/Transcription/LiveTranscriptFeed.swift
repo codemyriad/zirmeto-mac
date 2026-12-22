@@ -47,6 +47,7 @@ import ZirmetoTranscription
 
     private(set) var snapshots: [String: [LiveTranscriptSegment]] = [:]
     private(set) var speakersByFolder: [String: [String: LiveSpeakerInfo]] = [:]
+    private(set) var revision: Int = 0
 
     @ObservationIgnored private nonisolated let store = LiveTranscriptStore()
     @ObservationIgnored private nonisolated let pending = PendingState()
@@ -97,8 +98,9 @@ import ZirmetoTranscription
 
     private func flushPendingPublishes() {
         let dirty = pending.drain()
+        guard !dirty.isEmpty else { return }
         for path in dirty {
-            let next = store.snapshot(for: path, limit: LiveTranscriptStore.defaultSnapshotLimit)
+            let next = store.allSegments(for: path)
             let nextSpeakers = store.speakers(for: path)
             if next.isEmpty {
                 snapshots.removeValue(forKey: path)
@@ -111,6 +113,7 @@ import ZirmetoTranscription
                 speakersByFolder[path] = nextSpeakers
             }
         }
+        revision &+= 1
     }
 
     func clear(folder: URL) {
@@ -119,6 +122,7 @@ import ZirmetoTranscription
         pending.remove(path)
         snapshots.removeValue(forKey: path)
         speakersByFolder.removeValue(forKey: path)
+        revision &+= 1
     }
 
     func clearAll() {
@@ -126,6 +130,7 @@ import ZirmetoTranscription
         pending.removeAll()
         snapshots.removeAll()
         speakersByFolder.removeAll()
+        revision &+= 1
     }
 
     #if DEBUG
@@ -138,8 +143,9 @@ import ZirmetoTranscription
         for segment in segments {
             store.append(segment, for: path)
         }
-        snapshots[path] = store.snapshot(for: path, limit: LiveTranscriptStore.defaultSnapshotLimit)
+        snapshots[path] = store.allSegments(for: path)
         speakersByFolder[path] = store.speakers(for: path)
+        revision &+= 1
     }
     #endif
 }

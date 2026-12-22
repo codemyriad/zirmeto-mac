@@ -2,6 +2,7 @@
 import AppKit
 import ZirmetoLibrary
 import ZirmetoPlayback
+import ZirmetoTranscription
 import Observation
 
 @MainActor @Observable final class MeetingNavigation {
@@ -60,19 +61,17 @@ import Observation
         guard let detail, detail.fileURL == nil else { return }
         // An outage only stops playback: the page stays, and so does its transcript (#118 r2).
         guard !offline, let meeting = meetings.first(where: { $0.libraryKey == detail.meeting.libraryKey }) else { detail.suspend(); return }
-        // A live pane becoming saved returns to the selected Library preview.
-        if detail.meeting.state.lifecycle != .saved && meeting.state.lifecycle == .saved {
-            back(); return
-        }
+        // D130 (D-1694): keep the same MeetingDetailModel across Recording -> Saving -> Transcribing -> Completed
+        // with no hard swap or scroll reset when audio files finalize.
         if meeting.audioFiles != detail.meeting.audioFiles {
-            detail.close(); self.detail = MeetingDetailModel(meeting: meeting); return
+            detail.resetAudioForUpdatedFiles()
         }
         detail.meeting = meeting
         detail.resumePreparation()
         detail.reconcile(offline:offline)
     }
     func captureBeganSaving(at folder: URL) {
-        if let detail, detail.fileURL == nil, detail.meeting.folder.standardizedFileURL.path == folder.standardizedFileURL.path { back() }
+        // D130 (D-1694): keep the unified Meeting screen mounted as Recording transitions to Saving.
     }
     func back() { readTask?.cancel(); readTask = nil; loading = false; detail?.close(); detail = nil }
 }
@@ -340,10 +339,14 @@ import Observation
     private(set) var momentPreviews: [String: MomentPreview] = [:]
     var isFrozen: Bool { frozen }
     var canMarkMoment: Bool {
-        !frozen && fileURL == nil && !meeting.metadataReadOnly && meeting.state.lifecycle == .saved &&
+        !frozen && fileURL == nil && !meeting.metadataReadOnly &&
+        (meeting.state.lifecycle == .saved || meeting.state.lifecycle == .recording) &&
         !LibraryMoveCoordinator.shared.busy && !LibraryStore.shared.offline && LibraryLocationModel.shared.available
     }
-    func refreshMomentPreviews() async {
+    func refreshMomentPreviews(
+        liveSegments: [LiveTranscriptSegment] = [],
+        liveSpeakers: [String: LiveSpeakerInfo] = [:]
+    ) async {
         let moments = meeting.moments
         guard !moments.isEmpty else {
             momentPreviews = [:]
@@ -355,18 +358,54 @@ import Observation
             ($0.id, $0.displayName(language: UXText.language, locale: UXText.locale))
         })
         let built = await Task.detached(priority: .userInitiated) {
-            let index = MeetingMoments.PreviewIndex(turns: turns, names: names, excluding: background)
+            if !turns.isEmpty {
+                let index = MeetingMoments.PreviewIndex(turns: turns, names: names, excluding: background)
+                var result: [String: MomentPreview] = [:]
+                result.reserveCapacity(moments.count)
+                for moment in moments {
+                    if let preview = index.preview(for: moment) {
+                        result[moment.id] = MomentPreview(speaker: preview.speaker, text: preview.text)
+                    }
+                }
+                return result
+            }
             var result: [String: MomentPreview] = [:]
             result.reserveCapacity(moments.count)
             for moment in moments {
-                if let preview = index.preview(for: moment) {
-                    result[moment.id] = MomentPreview(speaker: preview.speaker, text: preview.text)
+                if let label = MeetingMoments.normalizedLabel(moment.label) {
+                    result[moment.id] = MomentPreview(speaker: nil, text: label)
+                } else if let idx = Self.liveSegmentIndex(covering: moment.atMs, in: liveSegments) {
+                    let seg = liveSegments[idx]
+                    let speaker = seg.speakerId.flatMap { liveSpeakers[$0]?.name } ?? seg.speaker?.name
+                    result[moment.id] = MomentPreview(speaker: speaker, text: seg.text)
                 }
             }
             return result
         }.value
         guard !Task.isCancelled else { return }
         momentPreviews = built
+    }
+    /// O(log N) lookup in start-sorted live segments for the segment covering `atMs` (D130, BUG-CLASSES #1, #4).
+    nonisolated static func liveSegmentIndex(covering atMs: Int64, in segments: [LiveTranscriptSegment]) -> Int? {
+        guard !segments.isEmpty else { return nil }
+        var low = 0
+        var high = segments.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if segments[mid].startMs <= atMs { low = mid + 1 } else { high = mid }
+        }
+        let candidate = low - 1
+        guard candidate >= 0 else { return nil }
+        let seg = segments[candidate]
+        if atMs <= seg.endMs || (candidate + 1 < segments.count && atMs < segments[candidate + 1].startMs) {
+            return candidate
+        }
+        return atMs - seg.endMs <= 5_000 ? candidate : nil
+    }
+    func resetAudioForUpdatedFiles() {
+        speakerSample.cancel()
+        resetListeningAnnouncement()
+        listen.pageChanged()
     }
     func markCurrentMoment() {
         markMoment(atMs: Int64(positionMs))

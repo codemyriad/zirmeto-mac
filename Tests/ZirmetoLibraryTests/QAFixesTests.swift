@@ -143,6 +143,20 @@ import ZirmetoKit
         )
         #expect(closedSearch.meeting?.libraryKey == meetingA.libraryKey)
         #expect(closedSearch.showsFindAction)
+
+        // D130 (D-1694): active recording exposes Find and compact header in the unified Meeting screen,
+        // while Trash remains disabled until saved.
+        let liveRecording = LibraryDetailToolbarTarget.resolve(
+            searchVisible: false,
+            searchPreviewMeeting: nil,
+            savedDetailMeeting: nil,
+            recordingSelected: true,
+            selectedMeeting: meetingA
+        )
+        #expect(liveRecording.meeting?.libraryKey == meetingA.libraryKey)
+        #expect(liveRecording.showsFindAction)
+        #expect(liveRecording.showsCompactHeader)
+        #expect(!liveRecording.showsTrashAction)
     }
 
     @Test func sidebarSearchShortcutsReopenAndRefocusAfterResultSelectionAndDismissal() {

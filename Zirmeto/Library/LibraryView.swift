@@ -1270,8 +1270,16 @@ struct LibraryView: View {
         MeetingTitlebarOverlayController.controller(for: window).update(
             state: state,
             onCommit: { newTitle in
-                if let meeting = navigation.savedDetail?.meeting {
-                    rename.renameInline(meeting, to: newTitle)
+                if let meeting = navigation.detail?.meeting {
+                    if meeting.state.lifecycle != .saved {
+                        let editor = RecordingPageModel.editor(for: meeting)
+                        guard newTitle != editor.displayTitle else { return }
+                        editor.title = newTitle
+                        editor.changeTitle()
+                        editor.flush()
+                    } else {
+                        rename.renameInline(meeting, to: newTitle)
+                    }
                 }
             },
             onDismissFloatingSidebar: {
@@ -1286,7 +1294,7 @@ struct LibraryView: View {
             : (store.context.screenshot ? .light : nil)
         let target = detailToolbarTarget
         guard target.showsCompactHeader,
-              let detail = navigation.savedDetail,
+              let detail = navigation.detail,
               detail.compactHeaderProgress > 0.001 else {
             return MeetingTitlebarOverlayState(
                 mounted: false,
@@ -1294,13 +1302,19 @@ struct LibraryView: View {
                 colorScheme: colorScheme
             )
         }
-        let title = detail.meeting.title ?? UXText.text("library.untitled")
+        let isLive = detail.meeting.state.lifecycle != .saved
+        let title = isLive
+            ? RecordingPageModel.editor(for: detail.meeting).displayTitle
+            : (detail.meeting.title ?? UXText.text("library.untitled"))
         let subtitle = store.format.previewSubtitle(
             detail.meeting.meetingTime,
-            durationMs: detail.meeting.durationMs,
+            durationMs: isLive ? nil : detail.meeting.durationMs,
             received: detail.meeting.state.origin == .received,
             transcribedOnAnotherDevice: detail.meeting.transcribedOnAnotherDevice
         )
+        let canRename = isLive
+            ? (!detail.meeting.metadataReadOnly && !RecordingPageModel.editor(for: detail.meeting).frozen)
+            : rename.canRename(detail.meeting)
         let isFloatingMounted = isNarrowWindow && floatingSidebarMounted
         let isMacOS26Card = Self.isMacOS26Only
         return MeetingTitlebarOverlayState(
@@ -1309,7 +1323,7 @@ struct LibraryView: View {
             meetingKey: detail.meeting.libraryKey,
             title: title,
             subtitle: subtitle,
-            canRename: rename.canRename(detail.meeting),
+            canRename: canRename,
             progress: detail.compactHeaderProgress,
             modalOpen: rename.presentation == .speakers,
             colorScheme: colorScheme,
@@ -1365,7 +1379,7 @@ struct LibraryView: View {
 
     @ToolbarContentBuilder
     private func detailFindToolbarItem(for target: LibraryDetailToolbarTarget) -> some ToolbarContent {
-        if target.showsFindAction, let detail = navigation.savedDetail {
+        if target.showsFindAction, let detail = navigation.detail {
             ToolbarItem(placement: .primaryAction) {
                 detailFindButton(for: detail)
             }
@@ -1699,10 +1713,9 @@ struct LibraryView: View {
     private var detailColumn: some View {
         if search.visible, let hit = search.selected, let meeting = search.meeting(hit) {
             LibrarySearchPreviewPane(hit: hit, meeting: meeting, format: store.format)
-        } else if let detail = navigation.savedDetail {
-            MeetingView(model: detail, format: store.format).id(ObjectIdentifier(detail))
-        } else if let meeting = store.selected, meeting.state.lifecycle != .saved {
-            RecordingPageView(meeting: meeting, format: store.format).id(meeting.libraryKey)
+        } else if let detail = navigation.detail {
+            // D130 (D-1694): single unified MeetingView across Recording, Saving, Transcribing, and Completed.
+            MeetingView(model: detail, format: store.format).id(detail.meeting.libraryKey)
         } else if navigation.loading {
             VStack(spacing: 0) {
                 if CaptureCollection.shared.hasFailure {
@@ -1805,10 +1818,7 @@ struct LibraryView: View {
             if store.context.screenshot, navigation.detail == nil,
                ["meeting", "export", "recording"].contains(LibraryLaunchContext.argument("-ZirmetoScreenshot") ?? "") { return }
             #endif
-            if meeting.state.lifecycle == .saving {
-                sessionPlayback.stop()
-                navigation.back()
-            } else if navigation.detail?.meeting.libraryKey != meeting.libraryKey {
+            if navigation.detail?.meeting.libraryKey != meeting.libraryKey {
                 sessionPlayback.stop()
                 navigation.open(meeting, frozen: store.context.screenshot, activate: false)
             }

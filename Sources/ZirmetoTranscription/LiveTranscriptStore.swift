@@ -263,12 +263,25 @@ public final class LiveTranscriptStore: @unchecked Sendable {
     /// with any retroactive segment-to-speaker reassignments applied while preserving IDs.
     public func snapshot(for folderPath: String, limit: Int = defaultSnapshotLimit) -> [LiveTranscriptSegment] {
         guard limit > 0 else { return [] }
+        return resolveSegments(for: folderPath, limit: limit)
+    }
+
+    /// Returns all segments for `folderPath` in session-time order with retroactive speaker
+    /// reassignments applied (D130 / D-1694: full-page lazy transcript without a 300-row cap).
+    public func allSegments(for folderPath: String) -> [LiveTranscriptSegment] {
+        resolveSegments(for: folderPath, limit: nil)
+    }
+
+    private func resolveSegments(for folderPath: String, limit: Int?) -> [LiveTranscriptSegment] {
         lock.lock()
         defer { lock.unlock() }
         guard let bucket = buckets[folderPath], !bucket.segments.isEmpty else { return [] }
-        let slice = bucket.segments.count <= limit
-            ? bucket.segments
-            : Array(bucket.segments.suffix(limit))
+        let slice: [LiveTranscriptSegment]
+        if let limit, bucket.segments.count > limit {
+            slice = Array(bucket.segments.suffix(limit))
+        } else {
+            slice = bucket.segments
+        }
         guard !bucket.segmentSpeakerOverrides.isEmpty else { return slice }
         return slice.map { segment in
             guard let overriddenId = bucket.segmentSpeakerOverrides[segment.id],

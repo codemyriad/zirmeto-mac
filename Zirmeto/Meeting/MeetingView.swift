@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import ZirmetoLibrary
+import ZirmetoTranscription
 import SwiftUI
 
 struct MeetingView: View {
@@ -23,11 +24,24 @@ struct MeetingView: View {
     @State private var findRestoreToken = 0
     @State private var lastObservedFindVisible = false
     @State private var lastObservedFocusRequest = 0
+    @State private var followingLive = true
+    @State private var showingSourcesPopover = false
+    @State private var changingCapture = false
+    @State private var explainingFallback = false
+    @State private var sourceProblem = false
     var showsCompanionSuggestion: Bool { !suggestionDismissed && !CaptureCollection.shared.connected }
     private var meeting: LibraryMeeting { model.meeting }
-    private var isTranscribing: Bool {
-        TranscribingPresentation.isActive(meeting.state) || TranscriptionQueue.shared.isQueuedOrActive(meeting.folder)
+    private var isRecordingOrSaving: Bool { meeting.state.lifecycle != .saved }
+    private var recordingModel: RecordingPageModel? {
+        isRecordingOrSaving ? RecordingPageModel.editor(for: meeting) : nil
     }
+    private var isTranscribing: Bool {
+        !isRecordingOrSaving && (TranscribingPresentation.isActive(meeting.state) || TranscriptionQueue.shared.isQueuedOrActive(meeting.folder))
+    }
+    private var liveSegments: [LiveTranscriptSegment] { liveTranscript.segments(for: meeting.folder) }
+    private var liveSpeakers: [String: LiveSpeakerInfo] { liveTranscript.speakers(for: meeting.folder) }
+    private var showsLiveTranscript: Bool { model.displayEntries.isEmpty && (isRecordingOrSaving || isTranscribing) }
+    private var hasLiveTranscriptContent: Bool { showsLiveTranscript && !liveSegments.isEmpty }
     /// M11: paragraphs only; an aside is shown inside its host.
     private var visibleTurns: [MeetingPresentation.Turn] { model.visibleTurns }
     private func name(_ speaker: String) -> String { model.speakerName(speaker) }
@@ -210,72 +224,207 @@ struct MeetingView: View {
         CaptureCollection.shared.hasFailure
     }
     private var hasMeetingNotices: Bool {
-        hasCaptureFailure || RecordingOverview.libraryDiskLine != nil || isTranscribing || issueLine != nil
+        hasCaptureFailure || RecordingOverview.libraryDiskLine != nil || isRecordingOrSaving || issueLine != nil
+    }
+    @ViewBuilder
+    private var pinnedStatusStrip: some View {
+        if let recModel = recordingModel {
+            RecordingStatusStrip(
+                model: recModel,
+                sourceProblem: sourceProblem,
+                showingSourcesPopover: $showingSourcesPopover,
+                changingCapture: $changingCapture
+            )
+        } else if isTranscribing {
+            TranscribingStatusView(meeting: meeting, horizontalPadding: 0)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(ZirmetoTheme.meetingPageBackground)
+                .accessibilityIdentifier("meeting-transcribing")
+        }
     }
     private var meetingNotices: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 14) {
             if hasCaptureFailure {
                 CaptureFailureBanner()
             }
             if let line = RecordingOverview.libraryDiskLine { Text(line).foregroundStyle(ZirmetoTheme.warningNotice) }
-            if isTranscribing {
-                TranscribingStatusView(meeting:meeting,horizontalPadding:0).accessibilityIdentifier("meeting-transcribing")
+            if let recModel = recordingModel {
+                RecordingNoticesView(model: recModel, sourceProblem: sourceProblem, explainingFallback: $explainingFallback)
             }
-            if let line = issueLine { InlineMeetingLine(id: line, actionID: meeting.state.transcript == .failed ? "common.tryAgain" : nil, action: meeting.state.transcript == .failed ? { TranscriptionQueue.shared.writeDown(model) } : nil).disabled(LibraryMoveCoordinator.shared.busy) }
+            if !isRecordingOrSaving, let line = issueLine {
+                InlineMeetingLine(id: line, actionID: meeting.state.transcript == .failed ? "common.tryAgain" : nil, action: meeting.state.transcript == .failed ? { TranscriptionQueue.shared.writeDown(model) } : nil).disabled(LibraryMoveCoordinator.shared.busy)
+            }
         }
     }
-    private var transcriptContent: some View {
-        LazyVStack(alignment: .leading, spacing: 14) {
-            if !isTranscribing && meeting.canWriteDown && meeting.state.transcript == .none {
-                let stoppedPartial = meeting.isStoppedPartialTranscript
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(stoppedPartial ? UXText.text("transcribing.stopped.line") : UXText.mac("imported.notTranscribed"))
-                        .foregroundStyle(ZirmetoTheme.secondaryInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityIdentifier(stoppedPartial ? "transcript-stopped-partial" : "transcript-not-transcribed")
-                    Button(stoppedPartial ? UXText.text("common.resume") : UXText.text("common.writeDown")) {
-                        TranscriptionQueue.shared.writeDown(model)
+    private func resolvedLiveSpeaker(for segment: LiveTranscriptSegment) -> LiveSpeakerInfo? {
+        if let speakerId = segment.speakerId, let updated = liveSpeakers[speakerId] {
+            return updated
+        }
+        return segment.speaker
+    }
+    private func showsLiveSpeakerHeader(at index: Int, in segments: [LiveTranscriptSegment]) -> Bool {
+        guard let current = resolvedLiveSpeaker(for: segments[index]) else { return false }
+        guard index > 0 else { return true }
+        let previous = resolvedLiveSpeaker(for: segments[index - 1])
+        return previous?.id != current.id
+    }
+    private func liveTurnRow(_ segment: LiveTranscriptSegment, index: Int, showSpeaker: Bool) -> some View {
+        let paragraphID = MeetingFindModel.liveParagraphID(for: index)
+        let speaker = resolvedLiveSpeaker(for: segment)
+        let item = LibraryTranscriptItem(
+            speaker: speaker?.id ?? segment.trackId,
+            startMs: segment.startMs,
+            endMs: segment.endMs,
+            text: segment.text
+        )
+        let turnTime = LibraryFormat.compactPosition(
+            segment.startMs,
+            durationMs: isRecordingOrSaving ? nil : meeting.durationMs,
+            locale: UXText.locale
+        )
+        return HStack(alignment: .top, spacing: 20) {
+            VStack(alignment: .leading, spacing: 2) {
+                if showSpeaker, let speaker {
+                    HStack(spacing: 5) {
+                        Text(speaker.name)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(
+                                ZirmetoTheme.speakerInk(
+                                    colourIndex: speaker.colourIndex,
+                                    unnamed: speaker.isProvisional
+                                )
+                            )
+                            .lineLimit(1)
+                            .accessibilityIdentifier("live-transcript-speaker-\(index)")
+                        if speaker.isAutoRecognised {
+                            autoTag
+                                .accessibilityIdentifier("live-transcript-auto-\(index)")
+                        }
                     }
-                    .buttonStyle(PageSecondaryButtonStyle())
-                    .disabled(LibraryMoveCoordinator.shared.busy || TranscriptionQueue.shared.isStopping(meeting.folder))
-                    .accessibilityIdentifier("meeting-write-down")
+                    .fixedSize(horizontal: false, vertical: true)
                 }
+                Text(turnTime)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ZirmetoTheme.secondaryInk)
+                    .monospacedDigit()
             }
-            if meeting.hasNoSpeech {
-                // A Library move disables Write down again only (the line disables it); the
-                // permission hint's Open System Settings stays available, as in Recording details.
-                NoSpeechTranscriptLine(action:meeting.canWriteDown ? { TranscriptionQueue.shared.writeDown(model) } : nil,meeting:meeting)
+            .frame(width: 110, alignment: .leading)
+
+            MeetingTranscriptText(
+                items: [item],
+                asides: [],
+                positionMs: 0,
+                seek: { _ in },
+                canPlay: false,
+                findRanges: model.find.ranges[paragraphID, default: []],
+                selectedFindRange: model.find.selected?.paragraph == paragraphID ? model.find.selected?.range : nil,
+                dark: colorScheme == .dark,
+                muted: false
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .id(paragraphID)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live-transcript-row-\(index)")
+    }
+    @ViewBuilder
+    private func transcriptContent(proxy: ScrollViewProxy) -> some View {
+        if !isRecordingOrSaving && !isTranscribing && meeting.canWriteDown && meeting.state.transcript == .none {
+            let stoppedPartial = meeting.isStoppedPartialTranscript
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(stoppedPartial ? UXText.text("transcribing.stopped.line") : UXText.mac("imported.notTranscribed"))
+                    .foregroundStyle(ZirmetoTheme.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier(stoppedPartial ? "transcript-stopped-partial" : "transcript-not-transcribed")
+                Button(stoppedPartial ? UXText.text("common.resume") : UXText.text("common.writeDown")) {
+                    TranscriptionQueue.shared.writeDown(model)
+                }
+                .buttonStyle(PageSecondaryButtonStyle())
+                .disabled(LibraryMoveCoordinator.shared.busy || TranscriptionQueue.shared.isStopping(meeting.folder))
+                .accessibilityIdentifier("meeting-write-down")
             }
-            if !isTranscribing, showsCompanionSuggestion { companionCard }
-            if !meeting.moments.isEmpty { markedMomentsCard }
-            if isTranscribing, model.displayEntries.isEmpty {
-                let liveSegments = liveTranscript.segments(for: meeting.folder)
-                if !liveSegments.isEmpty {
-                    LiveTranscriptSectionView(
-                        segments: liveSegments,
-                        speakers: liveTranscript.speakers(for: meeting.folder),
-                        durationMs: meeting.durationMs
+        }
+        if !isRecordingOrSaving && meeting.hasNoSpeech {
+            // A Library move disables Write down again only (the line disables it); the
+            // permission hint's Open System Settings stays available, as in Recording details.
+            NoSpeechTranscriptLine(action: meeting.canWriteDown ? { TranscriptionQueue.shared.writeDown(model) } : nil, meeting: meeting)
+        }
+        if !isRecordingOrSaving && !isTranscribing, showsCompanionSuggestion { companionCard }
+        if !meeting.moments.isEmpty { markedMomentsCard(proxy: proxy) }
+        if showsLiveTranscript {
+            let segments = liveSegments
+            if segments.isEmpty {
+                if isRecordingOrSaving {
+                    Text(UXText.text("live.listening"))
+                        .font(.system(size: 13))
+                        .foregroundStyle(ZirmetoTheme.ink2)
+                        .padding(.top, 8)
+                        .accessibilityIdentifier("live-transcript-listening")
+                }
+            } else {
+                ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
+                    liveTurnRow(
+                        segment,
+                        index: index,
+                        showSpeaker: showsLiveSpeakerHeader(at: index, in: segments)
                     )
                 }
+                Color.clear
+                    .frame(height: 1)
+                    .id("live-transcript-tail")
             }
-            ForEach(model.displayEntries) { entry in
-                switch entry {
-                case .turn(let turnID):
-                    if model.turns.indices.contains(turnID) { turnRow(model.turns[turnID]) }
-                case .backgroundRun(let id, let turnIDs, let distinctVoiceCount):
-                    backgroundRunSection(id: id, turnIDs: turnIDs, distinctVoiceCount: distinctVoiceCount)
-                }
+        }
+        ForEach(model.displayEntries) { entry in
+            switch entry {
+            case .turn(let turnID):
+                if model.turns.indices.contains(turnID) { turnRow(model.turns[turnID]) }
+            case .backgroundRun(let id, let turnIDs, let distinctVoiceCount):
+                backgroundRunSection(id: id, turnIDs: turnIDs, distinctVoiceCount: distinctVoiceCount)
             }
         }
     }
-    private var bottomPlayerBar: some View {
-        VStack(spacing: 8) {
-            if !isTranscribing, let presentation = model.listeningPresentation {
-                ListeningBar(model:model,presentation:presentation,colour:colour(model.listen.speaker.flatMap { meeting.speaker(for:$0) }))
+    private func followLivePill(proxy: ScrollViewProxy) -> some View {
+        Button {
+            followingLive = true
+            if reduceMotion { proxy.scrollTo("live-transcript-tail", anchor: .bottom) }
+            else { withAnimation { proxy.scrollTo("live-transcript-tail", anchor: .bottom) } }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .accessibilityHidden(true)
+                Text(UXText.text("live.follow"))
+                    .font(.system(size: 12, weight: .semibold))
             }
-            playerBar
-                .animation(nil, value: model.listen.active)
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .foregroundStyle(ZirmetoTheme.onInverse)
+            .background(ZirmetoTheme.inverse, in: Capsule())
+            .shadow(color: ZirmetoTheme.shadow, radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("meeting-follow-live")
+    }
+    private func bottomDock(proxy: ScrollViewProxy) -> some View {
+        VStack(spacing: 8) {
+            if hasLiveTranscriptContent && !followingLive {
+                followLivePill(proxy: proxy)
+            }
+            if let recModel = recordingModel {
+                RecordingBottomDock(
+                    model: recModel,
+                    meeting: meeting,
+                    momentCount: max(recModel.markedMomentCount, meeting.moments.count)
+                )
+            } else {
+                if !isTranscribing, let presentation = model.listeningPresentation {
+                    ListeningBar(model: model, presentation: presentation, colour: colour(model.listen.speaker.flatMap { meeting.speaker(for: $0) }))
+                }
+                playerBar
+                    .animation(nil, value: model.listen.active)
+            }
         }
         .padding(.horizontal, 28)
         .padding(.bottom, 10)
@@ -345,12 +494,16 @@ struct MeetingView: View {
     var body: some View {
         ScrollViewReader { proxy in
             let scroll = ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
                     MeetingPaneHeader(model: model, format: format)
-                    if hasMeetingNotices {
-                        meetingNotices
+                    Section {
+                        if hasMeetingNotices {
+                            meetingNotices
+                        }
+                        transcriptContent(proxy: proxy)
+                    } header: {
+                        pinnedStatusStrip
                     }
-                    transcriptContent
                 }
                 .padding(.horizontal, 44)
                 .padding(.top, 12)
@@ -364,6 +517,20 @@ struct MeetingView: View {
             .onAppear {
                 lastObservedFindVisible = model.find.visible
                 lastObservedFocusRequest = model.find.focusRequest
+                if let recModel = recordingModel {
+                    recModel.update(meeting)
+                    #if DEBUG
+                    if RecordingPageFixture.liveTranscriptEnabled {
+                        let youSpeaker = LiveSpeakerInfo(id: "me", name: UXText.text("live.speaker.you"), provenance: .track, colourIndex: 0)
+                        let remoteSpeaker = LiveSpeakerInfo(id: "track-remote-1", name: "Alex", provenance: .track, colourIndex: 1)
+                        LiveTranscriptFeed.shared.seedForScreenshot(folder: meeting.folder, segments: [
+                            LiveTranscriptSegment(key: "seg-1", trackId: "mic", startMs: 4_000, endMs: 9_200, text: "Let's walk through the Q4 rollout timeline before we lock the release branch.", speaker: youSpeaker),
+                            LiveTranscriptSegment(key: "seg-2", trackId: "remote-1", startMs: 11_500, endMs: 17_800, text: "Sounds good. Audio capture and export checks are green, and the remaining item is live preview.", speaker: remoteSpeaker),
+                            LiveTranscriptSegment(key: "seg-3", trackId: "mic", startMs: 19_400, endMs: 25_100, text: "Great — once we confirm thermal headroom under load, we can cut the candidate build today.", speaker: youSpeaker)
+                        ])
+                    }
+                    #endif
+                }
             }
             .onScrollPhaseChange { _,phase in
                 handScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
@@ -395,7 +562,20 @@ struct MeetingView: View {
                     lastStableOffset = metrics.offset
                 }
                 updateCompactHeader(forOffset: metrics.offset)
-                if handScrolling { model.handScrolledTranscript() }
+                if handScrolling {
+                    model.handScrolledTranscript()
+                    let isAtBottom = metrics.maxOffset <= 4 || metrics.offset >= metrics.maxOffset - 36
+                    if !isAtBottom && followingLive {
+                        followingLive = false
+                    } else if isAtBottom && !followingLive {
+                        followingLive = true
+                    }
+                }
+            }
+            .onChange(of: liveSegments.last?.id) { _, lastID in
+                guard lastID != nil, hasLiveTranscriptContent, followingLive, !model.find.visible else { return }
+                if reduceMotion { proxy.scrollTo("live-transcript-tail", anchor: .bottom) }
+                else { withAnimation { proxy.scrollTo("live-transcript-tail", anchor: .bottom) } }
             }
             .onChange(of: model.find.visible) { _, visible in
                 lastObservedFindVisible = visible
@@ -409,6 +589,7 @@ struct MeetingView: View {
                 if let match {
                     clearFindScrollLock()
                     model.handScrolledTranscript()
+                    if hasLiveTranscriptContent { followingLive = false }
                     proxy.scrollTo(match.paragraph, anchor: .center)
                 }
             }
@@ -460,18 +641,18 @@ struct MeetingView: View {
                 #if compiler(>=6.2)
                 if #available(macOS 26.0, *) {
                     scroll.safeAreaInset(edge: .bottom, spacing: 0) {
-                        bottomPlayerBar
+                        bottomDock(proxy: proxy)
                     }
                 } else {
                     VStack(spacing: 0) {
                         scroll
-                        bottomPlayerBar.padding(.top, 6)
+                        bottomDock(proxy: proxy).padding(.top, 6)
                     }
                 }
                 #else
                 VStack(spacing: 0) {
                     scroll
-                    bottomPlayerBar.padding(.top, 6)
+                    bottomDock(proxy: proxy).padding(.top, 6)
                 }
                 #endif
             }
@@ -486,26 +667,74 @@ struct MeetingView: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration:0.16),value:model.listen.active)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: model.listen.active)
         .font(.system(size: 13)).foregroundStyle(ZirmetoTheme.ink)
         .background(ZirmetoTheme.meetingPageBackground)
-        .accessibilityElement(children: .contain).accessibilityIdentifier("meeting-page")
-        .focusedSceneValue(\.listeningMeeting,model)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(isRecordingOrSaving ? "recording-page" : "meeting-page")
+        .focusedSceneValue(\.listeningMeeting, model)
+        .sheet(isPresented: $changingCapture) {
+            if let recModel = recordingModel {
+                WhatIsRecordedView(model: recModel)
+            }
+        }
+        .sheet(isPresented: $explainingFallback) {
+            VStack(alignment: .leading, spacing: 18) {
+                Text(UXText.text("errors.othersFallback.why.title")).font(.system(size: 20, weight: .bold))
+                Text(UXText.text("errors.othersFallback.why.body")).foregroundStyle(ZirmetoTheme.ink2).fixedSize(horizontal: false, vertical: true)
+                HStack { Spacer(); Button(UXText.text("common.close")) { explainingFallback = false }.inkProminentButton().keyboardShortcut(.defaultAction) }
+            }.font(.system(size: 13)).padding(26).frame(width: 480).onExitCommand { explainingFallback = false }
+        }
+        // D52: the live source line comes from session.json only (GNOME live_problem).
+        .task(id: "\(meeting.libraryKey)#\(LibraryStore.shared.revision)#\(meeting.state.lifecycle)") {
+            guard isRecordingOrSaving else { sourceProblem = false; return }
+            let folder = meeting.folder
+            let problem = await Task.detached {
+                RecordingDetailsReport.liveSourceProblem(session: RecordingDetailsReport.Inputs.load(folder: folder, lifecycle: .recording, title: "", transcriptDone: false).session)
+            }.value
+            if !Task.isCancelled { sourceProblem = problem }
+        }
         .task(id: FindRequest(query: model.find.query, revision: model.turnsRevision,
+                              liveRevision: liveTranscript.revision,
                               language: UXText.language.rawValue, locale: UXText.locale.identifier,
                               names: meeting.speakerDisplayNames, mergedInto: meeting.mergedInto,
                               background: meeting.backgroundSpeakerIDs)) {
-            await model.find.search(turns: model.turns, meeting: meeting, language: UXText.language, locale: UXText.locale)
+            await model.find.search(
+                turns: model.turns,
+                liveSegments: liveSegments,
+                meeting: meeting,
+                language: UXText.language,
+                locale: UXText.locale
+            )
         }
         .task(id: MomentPreviewRequest(moments: meeting.moments, revision: model.turnsRevision,
+                                       liveRevision: liveTranscript.revision,
                                        language: UXText.language.rawValue, locale: UXText.locale.identifier,
                                        names: meeting.speakerDisplayNames, background: meeting.backgroundSpeakerIDs)) {
-            await model.refreshMomentPreviews()
+            await model.refreshMomentPreviews(liveSegments: liveSegments, liveSpeakers: liveSpeakers)
         }
+        .onChange(of: meeting.title) { _, _ in recordingModel?.update(meeting) }
+        .onChange(of: meeting.state.lifecycle) { _, _ in
+            recordingModel?.update(meeting)
+            if !isRecordingOrSaving {
+                showingSourcesPopover = false
+                changingCapture = false
+                explainingFallback = false
+            }
+        }
+        .onChange(of: meeting.state.liveMs) { _, _ in recordingModel?.update(meeting) }
+        .onChange(of: meeting.audioTracks) { _, _ in recordingModel?.update(meeting) }
+        .onChange(of: meeting.moments) { _, _ in recordingModel?.update(meeting) }
+        .onDisappear { recordingModel?.flush() }
         .onChange(of: meeting.libraryKey) { _, _ in
             clearFindScrollLock()
             currentScrollOffset = 0
             lastStableOffset = 0
+            followingLive = true
+            showingSourcesPopover = false
+            changingCapture = false
+            explainingFallback = false
+            sourceProblem = false
             expandedBackgroundRuns = []
             model.compactHeader = false
             model.compactHeaderProgress = 0
@@ -529,6 +758,7 @@ struct MeetingView: View {
     private struct FindRequest: Hashable {
         let query: String
         let revision: Int
+        let liveRevision: Int
         let language: String
         let locale: String
         let names: [String:String]
@@ -538,6 +768,7 @@ struct MeetingView: View {
     private struct MomentPreviewRequest: Hashable {
         let moments: [MeetingMoment]
         let revision: Int
+        let liveRevision: Int
         let language: String
         let locale: String
         let names: [String: String]
@@ -554,7 +785,7 @@ struct MeetingView: View {
         if meeting.state.transcript == .damaged { return "errors.transcriptDamaged.line" }
         return nil
     }
-    private var markedMomentsCard: some View {
+    private func markedMomentsCard(proxy: ScrollViewProxy) -> some View {
         let heading = UXText.text("moments.card.heading", ["count": String(meeting.moments.count)])
         return VStack(alignment: .leading, spacing: 0) {
             Button {
@@ -591,7 +822,7 @@ struct MeetingView: View {
                         if index > 0 {
                             Rectangle().fill(ZirmetoTheme.lineSoft).frame(height: 1).padding(.leading, 14)
                         }
-                        markedMomentRow(moment)
+                        markedMomentRow(moment, proxy: proxy)
                     }
                 }
             }
@@ -602,49 +833,77 @@ struct MeetingView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meeting-moments-card")
     }
-    private func markedMomentRow(_ moment: MeetingMoment) -> some View {
-        let position = LibraryFormat.compactPosition(moment.atMs, durationMs: meeting.durationMs, locale: UXText.locale)
-        let preview = model.momentPreviews[moment.id]
-        return HStack(spacing: 10) {
-            Button {
-                model.seekToMoment(moment)
-            } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(position)
-                        .font(.system(size: 11.5))
-                        .monospacedDigit()
-                        .foregroundStyle(ZirmetoTheme.secondaryInk)
-                        .frame(minWidth: 42, alignment: .leading)
-                    if let preview {
-                        if let speaker = preview.speaker {
-                            (Text(speaker).fontWeight(.semibold).foregroundColor(ZirmetoTheme.ink)
-                             + Text(": " + preview.text).foregroundColor(ZirmetoTheme.ink2))
-                                .font(.system(size: 12.5))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        } else {
-                            Text(preview.text)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(ZirmetoTheme.ink2)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    } else {
-                        Spacer(minLength: 0)
-                    }
+    private func markedMomentRowContent(position: String, preview: MeetingDetailModel.MomentPreview?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(position)
+                .font(.system(size: 11.5))
+                .monospacedDigit()
+                .foregroundStyle(ZirmetoTheme.secondaryInk)
+                .frame(minWidth: 42, alignment: .leading)
+            if let preview {
+                if let speaker = preview.speaker {
+                    (Text(speaker).fontWeight(.semibold).foregroundColor(ZirmetoTheme.ink)
+                     + Text(": " + preview.text).foregroundColor(ZirmetoTheme.ink2))
+                        .font(.system(size: 12.5))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text(preview.text)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(ZirmetoTheme.ink2)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.vertical, 8)
-                .padding(.leading, 14)
-                .padding(.trailing, model.canMarkMoment ? 4 : 14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+            } else {
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
-            .disabled(!model.canPlay)
-            .accessibilityLabel(UXText.text("moments.seek.a11y", ["position": position]))
-            .accessibilityIdentifier("meeting-moment-" + moment.id)
+        }
+        .padding(.vertical, 8)
+        .padding(.leading, 14)
+        .padding(.trailing, model.canMarkMoment ? 4 : 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+    private func markedMomentRow(_ moment: MeetingMoment, proxy: ScrollViewProxy) -> some View {
+        let position = LibraryFormat.compactPosition(
+            moment.atMs,
+            durationMs: isRecordingOrSaving ? nil : meeting.durationMs,
+            locale: UXText.locale
+        )
+        let preview = model.momentPreviews[moment.id]
+        // D130: expose playback seek (`moments.seek.a11y`) only when playback is available.
+        // During Recording/Saving (no playback), scroll to the matching live segment if one
+        // covers `atMs`, otherwise render a non-interactive row (keeping only Remove interactive).
+        let liveTargetIndex = !model.canPlay ? MeetingDetailModel.liveSegmentIndex(covering: moment.atMs, in: liveSegments) : nil
+        return HStack(spacing: 10) {
+            if model.canPlay {
+                Button {
+                    model.seekToMoment(moment)
+                } label: {
+                    markedMomentRowContent(position: position, preview: preview)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(UXText.text("moments.seek.a11y", ["position": position]))
+                .accessibilityIdentifier("meeting-moment-" + moment.id)
+            } else if let liveTargetIndex {
+                Button {
+                    followingLive = false
+                    let targetID = MeetingFindModel.liveParagraphID(for: liveTargetIndex)
+                    if reduceMotion { proxy.scrollTo(targetID, anchor: .center) }
+                    else { withAnimation { proxy.scrollTo(targetID, anchor: .center) } }
+                } label: {
+                    markedMomentRowContent(position: position, preview: preview)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(preview.map { "\(position), \($0.text)" } ?? position)
+                .accessibilityIdentifier("meeting-moment-" + moment.id)
+            } else {
+                markedMomentRowContent(position: position, preview: preview)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("meeting-moment-" + moment.id)
+            }
 
             if model.canMarkMoment {
                 Button {
@@ -793,7 +1052,7 @@ private struct MeetingScrollEdgeModifier: ViewModifier {
     }
 }
 
-private struct FloatingGlassCapsuleModifier: ViewModifier {
+struct FloatingGlassCapsuleModifier: ViewModifier {
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
