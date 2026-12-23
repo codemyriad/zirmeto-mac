@@ -791,6 +791,8 @@ public final class SessionFollowerController: @unchecked Sendable {
         guard let current = active else { return }
         active = nil
         current.box.follower.cancel()
+        // The final pass can open or remove the same work files immediately
+        // after this returns. Finish any live append before handing them over.
         current.box.done.wait()
         if savePrefixes {
             let snapshots = current.box.follower.takeLiveDiarizationSnapshots()
