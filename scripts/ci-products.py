@@ -190,7 +190,8 @@ def small_members(kind, packed):
     return members
 
 
-def unpack(kind, source, *, small=False):
+def verify_download(kind, source):
+    """Check transfer integrity and identity without unpacking or building anything."""
     if not (source/(kind+'.json')).is_file() or not (source/(kind+'.tar.gz')).is_file():
         raise TransferError('Product download missing: '+kind)
     metadata = json.loads((source/(kind+'.json')).read_text())
@@ -200,6 +201,12 @@ def unpack(kind, source, *, small=False):
     archive = source/(kind+'.tar.gz')
     if digest(archive) != metadata['sha256']:
         raise TransferError('Product archive digest mismatch')
+    return archive, metadata, expected
+
+
+def unpack(kind, source, *, small=False):
+    # Recheck at the point of use, even after a successful download check.
+    archive, metadata, expected = verify_download(kind, source)
     allowed = ['.build'] if kind == 'swiftpm' else ['build']
     with tarfile.open(archive, 'r:gz' if small else 'r') as packed:
         members = small_members(kind, packed) if small else packed.getmembers()
@@ -281,7 +288,7 @@ def stage_assets(kind, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['pack', 'unpack', 'unpack-small', 'restore', 'stage-assets'])
+    parser.add_argument('action', choices=['pack', 'verify-download', 'unpack', 'unpack-small', 'restore', 'stage-assets'])
     parser.add_argument('kind', choices=list(PRODUCTS)+['Whistle', 'Opus', 'Parakeet', 'Cohere'])
     parser.add_argument('directory', type=Path)
     args = parser.parse_args()
@@ -291,7 +298,9 @@ def main():
         pack(args.kind, args.directory)
     else:
         try:
-            if args.action == 'restore':
+            if args.action == 'verify-download':
+                verify_download(args.kind, args.directory)
+            elif args.action == 'restore':
                 restore(args.kind, args.directory)
             else:
                 unpack(args.kind, args.directory, small=args.action == 'unpack-small')
