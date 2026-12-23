@@ -32,6 +32,7 @@ struct MeetingView: View {
     private var visibleTurns: [MeetingPresentation.Turn] { model.visibleTurns }
     private func name(_ speaker: String) -> String { model.speakerName(speaker) }
     private func asides(_ turn: MeetingPresentation.Turn, includeBackground: Bool = false) -> [MeetingTranscriptText.Aside] {
+        guard !turn.asides.isEmpty else { return [] }
         let backgroundIDs = meeting.backgroundSpeakerIDs
         return turn.asides.compactMap { aside in
             guard model.turns.indices.contains(aside.turn) else { return nil }
@@ -42,45 +43,24 @@ struct MeetingView: View {
             } else {
                 if backgroundIDs.contains(asideTurn.speaker) { return nil }
             }
-            let speaker = meeting.speaker(for:asideTurn.speaker)
+            let speaker = model.speaker(for: asideTurn.speaker)
             return .init(id:aside.turn,listeningWords:model.transcriptListening.words(in:aside.turn,listeningTo:model.listen.turn?.index),
                          after:aside.after,name:name(asideTurn.speaker),items:asideTurn.items,
                          speakerInk:ZirmetoTheme.nsSpeakerInk(speaker),speakerWash:ZirmetoTheme.nsSpeakerWash(speaker))
         }
     }
-    /// D55.1 meeting.turn.over: the other speakers whose words overlap this turn.
-    private func over(_ turn: MeetingPresentation.Turn) -> String? {
-        let names = meeting.overlappingSpeakerIDs(turn.over,excluding:turn.speaker).map(name)
-        return names.isEmpty ? nil : UXText.text("meeting.turn.over",["names":LibraryFormat(locale:UXText.locale,language:UXText.language).list(names)])
-    }
-    /// The turn's words in reading order with each aside's text where its chip sits.
-    private func spoken(_ turn: MeetingPresentation.Turn) -> String {
-        let chips = asides(turn)
-        var parts: [String] = []
-        for (index,item) in turn.items.enumerated() {
-            parts.append(item.text)
-            for chip in chips where chip.after == index { parts.append(chip.label) }
-        }
-        return parts.joined(separator:" ")
-    }
     private var currentTurn: Int? {
-        visibleTurns.last { turn in
-            (turn.items + asides(turn).flatMap(\.items)).contains { $0.startMs <= model.positionMs && model.positionMs < $0.endMs }
-        }?.id
+        model.currentTurn(at: Int64(model.positionMs))
     }
     private func colour(_ speaker: MeetingSpeaker?) -> Color {
         ZirmetoTheme.speakerInk(speaker)
     }
-    private func turnLabel(_ turn: MeetingPresentation.Turn) -> String {
-        var parts: [String] = [name(turn.speaker), LibraryFormat.compactPosition(turn.startMs, durationMs: meeting.durationMs, locale: UXText.locale)]
-        if let over = over(turn) { parts.append(over) }
-        parts.append(spoken(turn))
-        return parts.joined(separator:", ")
-    }
     /// One transcript turn. Its own function so Xcode 16.4 can type-check `body`.
     private func turnRow(_ turn: MeetingPresentation.Turn, background: Bool = false) -> some View {
-        HStack(alignment: .top, spacing: 20) {
-            turnHeader(turn, background: background)
+        let display = model.cachedTurnDisplay(for: turn, language: UXText.language, locale: UXText.locale)
+        let playFromHere = UXText.text("player.playFromHere")
+        return HStack(alignment: .top, spacing: 20) {
+            turnHeader(turn, display: display, playFromHere: playFromHere, background: background)
             turnText(turn, background: background)
                 .frame(maxWidth:.infinity,alignment:.leading)
         }.id(turn.id)
@@ -98,10 +78,10 @@ struct MeetingView: View {
                 model.playFrom(Int(turn.startMs)); return .handled
             }
             .accessibilityElement(children:.contain)
-            .accessibilityLabel(turnLabel(turn))
-            .accessibilityHint(over(turn) == nil ? "" : UXText.text("meeting.turn.over.tooltip"))
+            .accessibilityLabel(display.accessibilityLabel)
+            .accessibilityHint(display.over == nil ? "" : UXText.text("meeting.turn.over.tooltip"))
             .accessibilityIdentifier("meeting-turn-" + String(turn.id))
-            .accessibilityAction(named:Text(UXText.text("player.playFromHere"))) { model.playFrom(Int(turn.startMs)) }
+            .accessibilityAction(named:Text(playFromHere)) { model.playFrom(Int(turn.startMs)) }
             .contextMenu {
                 if model.canMarkMoment {
                     Button(UXText.text("moments.markThisMoment")) {
@@ -110,54 +90,54 @@ struct MeetingView: View {
                 }
             }
     }
-    private func turnHeader(_ turn: MeetingPresentation.Turn, background: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+    private func turnHeader(_ turn: MeetingPresentation.Turn, display: MeetingPresentation.TurnDisplay, playFromHere: String, background: Bool = false) -> some View {
+        let speaker = model.speaker(for: turn.speaker)
+        return VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     if background {
                         if rename.canEditSpeakers(meeting) {
                             Button { rename.showSpeaker(meeting, id: turn.speaker) } label: {
-                                Text(name(turn.speaker)).fontWeight(.semibold)
+                                Text(display.speakerName).fontWeight(.semibold)
                                     .foregroundStyle(ZirmetoTheme.ink3)
                                     .lineLimit(1)
                             }.buttonStyle(.borderless)
                                 .help(UXText.text("meeting.nameSpeakers"))
-                                .accessibilityLabel(name(turn.speaker))
+                                .accessibilityLabel(display.speakerName)
                                 .accessibilityIdentifier("background-turn-speaker-\(turn.id)")
                         } else {
-                            Text(name(turn.speaker)).fontWeight(.semibold)
+                            Text(display.speakerName).fontWeight(.semibold)
                                 .foregroundStyle(ZirmetoTheme.ink3)
                                 .lineLimit(1)
                         }
                     } else {
                         Button { model.listenFromReadingTurn(turn.id) } label: {
-                            Text(name(turn.speaker)).fontWeight(.semibold)
-                                .foregroundStyle(colour(meeting.speaker(for:turn.speaker)))
+                            Text(display.speakerName).fontWeight(.semibold)
+                                .foregroundStyle(colour(speaker))
                                 .lineLimit(1)
                         }.buttonStyle(.borderless).disabled(!model.canPlay)
-                            .help(UXText.text("listen.speakerName.tooltip",["name":name(turn.speaker)]))
-                            .accessibilityLabel(UXText.text("listen.speakerName.tooltip",["name":name(turn.speaker)]))
+                            .help(display.speakerTooltip)
+                            .accessibilityLabel(display.speakerTooltip)
                             .accessibilityIdentifier("turn-listen-\(turn.id)")
                             .focusable(isEnabled)
                             .onKeyPress(keys:[.return,KeyEquivalent("\u{03}")],phases:.down) { event in
                                 guard event.modifiers.isEmpty, model.canUseTranscriptShortcuts else { return .ignored }
                                 model.listenFromReadingTurn(turn.id); return .handled
                             }
-                        if meeting.speaker(for:turn.speaker)?.provenance == .recognised { autoTag }
+                        if speaker?.provenance == .recognised { autoTag }
                     }
                 }.fixedSize(horizontal: false, vertical: true)
-                let turnTime = LibraryFormat.compactPosition(turn.startMs, durationMs: meeting.durationMs, locale: UXText.locale)
                 Button { model.playFrom(Int(turn.startMs)) } label: {
-                    Text(turnTime).font(.system(size:11.5)).foregroundStyle(background ? ZirmetoTheme.ink3 : ZirmetoTheme.secondaryInk).monospacedDigit()
+                    Text(display.time).font(.system(size:11.5)).foregroundStyle(background ? ZirmetoTheme.ink3 : ZirmetoTheme.secondaryInk).monospacedDigit()
                 }.buttonStyle(.borderless).disabled(!model.canPlay)
-                    .help(UXText.text("player.playFromHere"))
-                    .accessibilityLabel(UXText.text("player.playFromHere") + ", " + turnTime)
+                    .help(playFromHere)
+                    .accessibilityLabel(display.playFromHereAccessibilityLabel)
                     .accessibilityIdentifier("turn-play-\(turn.id)")
                     .focusable(isEnabled)
                     .onKeyPress(keys:[.return,KeyEquivalent("\u{03}")],phases:.down) { event in
                         guard event.modifiers.isEmpty, model.canUseTranscriptShortcuts else { return .ignored }
                         model.playFrom(Int(turn.startMs)); return .handled
                     }
-                if !background, let over = over(turn) {
+                if !background, let over = display.over {
                     Text(over).font(.system(size: 11.5)).foregroundStyle(ZirmetoTheme.secondaryInk)
                         .help(UXText.text("meeting.turn.over.tooltip"))
                 }
@@ -272,7 +252,7 @@ struct MeetingView: View {
     private var bottomPlayerBar: some View {
         VStack(spacing: 8) {
             if !isTranscribing, let presentation = model.listeningPresentation {
-                ListeningBar(model:model,presentation:presentation,colour:colour(model.listen.speaker.flatMap { meeting.speaker(for:$0) }))
+                ListeningBar(model:model,presentation:presentation,colour:colour(model.listen.speaker.flatMap { model.speaker(for:$0) }))
             }
             playerBar
                 .animation(nil, value: model.listen.active)

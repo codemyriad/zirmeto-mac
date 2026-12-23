@@ -88,6 +88,19 @@ public struct LibraryLocalization: Sendable {
             self.tokens = tokens
         }
         func render(_ values: [String: String], omitting: Set<String>) -> String {
+            if omitting.isEmpty {
+                if tokens.count == 1, case .literal(let value) = tokens[0] {
+                    return value
+                }
+                var out = ""
+                for token in tokens {
+                    switch token {
+                    case .literal(let value): out += value
+                    case .value(let key): out += values[key] ?? "{\(key)}"
+                    }
+                }
+                return out
+            }
             var skipped=Set<Int>()
             for index in tokens.indices {
                 guard case .value(let key)=tokens[index],omitting.contains(key) else {continue}
@@ -130,18 +143,58 @@ public struct LibraryLocalization: Sendable {
             return (entry.id, translations)
         })
     }
+    private struct NumberFormatterKey: Hashable {
+        let locale: Locale
+        let fractionDigits: Int
+    }
+    private final class NumberFormatterCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var formatters: [NumberFormatterKey: NumberFormatter] = [:]
+        init() {
+            NotificationCenter.default.addObserver(forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: nil) { [weak self] _ in
+                self?.clear()
+            }
+        }
+        private func clear() {
+            lock.withLock {
+                formatters.removeAll(keepingCapacity: false)
+            }
+        }
+        func string(from value: NSDecimalNumber, locale: Locale, fractionDigits: Int) -> String? {
+            let resolved = locale == .autoupdatingCurrent ? Locale.current : locale
+            let key = NumberFormatterKey(locale: resolved, fractionDigits: fractionDigits)
+            return lock.withLock {
+                let formatter: NumberFormatter
+                if let cached = formatters[key] {
+                    formatter = cached
+                } else {
+                    if formatters.count >= 256 { formatters.removeAll(keepingCapacity: true) }
+                    let created = NumberFormatter()
+                    created.locale = resolved
+                    created.numberStyle = .decimal
+                    created.minimumFractionDigits = fractionDigits
+                    created.maximumFractionDigits = fractionDigits
+                    formatters[key] = created
+                    formatter = created
+                }
+                return formatter.string(from: value)
+            }
+        }
+    }
+    private static let numberFormatterCache = NumberFormatterCache()
     public func contains(_ id: String) -> Bool { forms[id] != nil }
     public func text(_ id: String, _ values: [String: String] = [:], language: ZirmetoLanguage = .system, locale: Locale = .current, omitting: Set<String> = []) -> String {
         guard let entry = forms[id], let selected = entry[language] ?? entry[.en] else { preconditionFailure("Missing UX string: \(id)") }
+        guard !values.isEmpty else {
+            return selected.base.render(values, omitting: omitting)
+        }
         // The plural count is {n}; D70's speakers.when.times names it {count}.
         let template = (values["n"] ?? values["count"]).flatMap { selected.plural[language.pluralCategory($0)] ?? selected.plural["other"] } ?? selected.base
         var localized = values
         for key in ["n", "m", "k", "count", "done", "total"] {
             guard let literal = values[key], let quantity = Quantity(literal) else { continue }
-            let formatter = NumberFormatter(); formatter.locale = locale; formatter.numberStyle = .decimal
-            formatter.minimumFractionDigits = quantity.fractionDigits; formatter.maximumFractionDigits = quantity.fractionDigits
             let signed = literal.first == "-" ? -quantity.value : quantity.value
-            localized[key] = formatter.string(from: NSDecimalNumber(decimal: signed)) ?? literal
+            localized[key] = Self.numberFormatterCache.string(from: NSDecimalNumber(decimal: signed), locale: locale, fractionDigits: quantity.fractionDigits) ?? literal
         }
         return template.render(localized,omitting:omitting)
     }

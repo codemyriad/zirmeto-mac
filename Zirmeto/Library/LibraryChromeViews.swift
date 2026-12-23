@@ -1498,6 +1498,9 @@ fileprivate final class MeetingTitlebarOverlayModel {
     private var collapseObservation: NSKeyValueObservation?
     private weak var observedSplitView: NSSplitView?
     private weak var observedSidebarItem: NSSplitViewItem?
+    private weak var cachedGlassView: NSView?
+    private weak var cachedGlassWrapper: NSView?
+    private var cutoutEffectsActive = false
     nonisolated(unsafe) private var displayLink: CADisplayLink?
     private var transitionDeadline: CFTimeInterval = 0
     private var isUpdatingLayout = false
@@ -1559,6 +1562,7 @@ fileprivate final class MeetingTitlebarOverlayModel {
             return
         }
         guard committedFloatingPanelVisualVisible != visible else { return }
+        cutoutEffectsActive = true
         committedFloatingPanelVisualVisible = visible
         state.floatingPanelVisualVisible = visible
 
@@ -1593,6 +1597,8 @@ fileprivate final class MeetingTitlebarOverlayModel {
     }
 
     private func resetFloatingCutoutAnimations() {
+        guard cutoutEffectsActive || committedFloatingPanelVisualVisible else { return }
+        cutoutEffectsActive = false
         committedFloatingPanelVisualVisible = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -1724,20 +1730,28 @@ fileprivate final class MeetingTitlebarOverlayModel {
         defer { isUpdatingLayout = false }
 
         guard let window, let themeFrame = window.contentView?.superview else { return }
-        let toolbarView = Self.findToolbarView(in: themeFrame)
-        if let toolbarView {
-            self.toolbarView = toolbarView
-            observeViewFrame(toolbarView)
+        let toolbarView: NSView?
+        if let cached = self.toolbarView, cached.window === window, Self.isDescendant(cached, of: themeFrame) {
+            toolbarView = cached
+        } else if let found = Self.findToolbarView(in: themeFrame) {
+            self.toolbarView = found
+            observeViewFrame(found)
+            toolbarView = found
+        } else {
+            self.toolbarView = nil
+            toolbarView = nil
         }
-        guard let toolbarView = self.toolbarView else { return }
+        guard let toolbarView else { return }
+
+        guard state.mounted && state.progress > 0.001 else {
+            if let containerView, let hostingView {
+                hideOverlay(containerView: containerView, hostingView: hostingView)
+            }
+            return
+        }
 
         ensureOverlayViews(attachedTo: toolbarView)
         guard let containerView, let hostingView else { return }
-
-        guard state.mounted && state.progress > 0.001 else {
-            hideOverlay(containerView: containerView, hostingView: hostingView)
-            return
-        }
 
         let sidebarEdgeX = measureSidebarEdgeX(in: window, themeFrame: themeFrame)
         let leadingControlsMaxX = measureLeadingControlsMaxX(in: window, toolbarView: toolbarView)
@@ -1845,6 +1859,7 @@ fileprivate final class MeetingTitlebarOverlayModel {
             ? maskHostView.convert(cardWindowRect, from: nil)
             : .zero
         if state.floatingPanelMounted && localCover.width > 0.5 && localCover.height > 0.5 {
+            cutoutEffectsActive = true
             titleMaskRootLayer.frame = hostBounds
             coveredMaskLayer.frame = hostBounds
             coveredMaskLayer.path = CGPath(rect: hostBounds, transform: nil)
@@ -1978,8 +1993,16 @@ fileprivate final class MeetingTitlebarOverlayModel {
 
     private func measureSidebarEdgeX(in window: NSWindow, themeFrame: NSView) -> CGFloat {
         guard state.splitActive,
-              let contentView = window.contentView,
-              let splitView = Self.findSplitView(in: contentView),
+              let contentView = window.contentView else {
+            return 0
+        }
+        let splitView: NSSplitView?
+        if let cached = self.observedSplitView, cached.window === window, Self.isDescendant(cached, of: contentView) {
+            splitView = cached
+        } else {
+            splitView = Self.findSplitView(in: contentView)
+        }
+        guard let splitView,
               let splitController = splitView.delegate as? NSSplitViewController,
               let sidebarItem = splitController.splitViewItems.first(where: { $0.behavior == .sidebar })
                 ?? splitController.splitViewItems.first else {
@@ -1994,8 +2017,23 @@ fileprivate final class MeetingTitlebarOverlayModel {
         guard wrapper.superview === splitView else { return 0 }
 
         var watched: [NSView] = [wrapper]
-        let glassView = Self.findGlassView(in: wrapper)
-        if let glassView { watched.append(glassView) }
+        var glassView: NSView?
+        if #available(macOS 26.0, *) {
+            if let existing = cachedGlassView,
+               cachedGlassWrapper === wrapper,
+               existing.window === window,
+               Self.isDescendant(existing, of: wrapper) {
+                glassView = existing
+            } else if let found = Self.findGlassView(in: wrapper) {
+                cachedGlassView = found
+                cachedGlassWrapper = wrapper
+                glassView = found
+            } else {
+                cachedGlassView = nil
+                cachedGlassWrapper = nil
+            }
+            if let glassView { watched.append(glassView) }
+        }
 
         let detailItem = splitController.splitViewItems.first { $0 !== sidebarItem }
         var detailWrapper: NSView?
@@ -2126,6 +2164,15 @@ fileprivate final class MeetingTitlebarOverlayModel {
             }
             if layer === root { break }
             current = layer.superlayer
+        }
+        return false
+    }
+
+    private static func isDescendant(_ view: NSView, of ancestor: NSView) -> Bool {
+        var current: NSView? = view
+        while let node = current {
+            if node === ancestor { return true }
+            current = node.superview
         }
         return false
     }
