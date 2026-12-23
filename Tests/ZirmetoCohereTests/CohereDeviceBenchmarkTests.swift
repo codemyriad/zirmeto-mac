@@ -396,7 +396,13 @@ struct CohereDeviceBenchmarkTests {
         let currentPinsData = try Data(contentsOf: root.appendingPathComponent("Cohere/pins.json"))
         let currentPins = try #require(JSONSerialization.jsonObject(with: currentPinsData) as? [String: Any])
         let currentPatches = try #require(currentPins["patches"] as? [[String: String]])
-        #expect(currentPatches.count == 4)
+        // The stale fixture below must omit at least one pinned patch.
+        try #require(currentPatches.count > 1)
+        let expectedPatches = try currentPatches.map { patch in
+            let name = try #require(patch["name"])
+            let digest = try #require(patch["sha256"])
+            return CohereBenchmarkPatch(name: name, sha256: digest)
+        }
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("cohere-bench-runtime-verify-\(UUID().uuidString)", isDirectory: true)
@@ -426,7 +432,7 @@ struct CohereDeviceBenchmarkTests {
             expectedPinsData: currentPinsData
         )
         #expect(verified.engineVersion == "0.6.0")
-        #expect(verified.patches.count == 4)
+        #expect(verified.patches == expectedPatches)
 
         // Mismatched library SHA-256 against unsigned-sha256.json is rejected.
         let wrongSHA = String(repeating: "b", count: 64)
@@ -438,17 +444,19 @@ struct CohereDeviceBenchmarkTests {
             )
         }
 
-        // Regression: previous 0.6.0 runtime with only 1 of the 4 current patches is rejected.
-        var previousPins = currentPins
-        previousPins["patches"] = [currentPatches[0]]
-        let previousPinsData = try JSONSerialization.data(withJSONObject: previousPins)
-        try previousPinsData.write(to: pinsURL)
-        #expect(throws: CohereBenchmarkError.self) {
-            _ = try CohereDeviceBenchmark.verifyRuntime(
-                at: tempDir,
-                librarySHA256: libSHA,
-                expectedPinsData: currentPinsData
-            )
+        // Reject both the single-patch runtime and one missing just the last patch.
+        for stalePatches in [[currentPatches[0]], Array(currentPatches.dropLast())] {
+            var previousPins = currentPins
+            previousPins["patches"] = stalePatches
+            let previousPinsData = try JSONSerialization.data(withJSONObject: previousPins)
+            try previousPinsData.write(to: pinsURL)
+            #expect(throws: CohereBenchmarkError.self) {
+                _ = try CohereDeviceBenchmark.verifyRuntime(
+                    at: tempDir,
+                    librarySHA256: libSHA,
+                    expectedPinsData: currentPinsData
+                )
+            }
         }
     }
 
