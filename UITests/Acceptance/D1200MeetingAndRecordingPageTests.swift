@@ -485,6 +485,13 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
         XCTAssertTrue(findButton.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(scrollProbe.waitForExistence(timeout: 10), app.debugDescription)
 
+        let dismissSetup = window.buttons["library-setup-not-now"]
+        if dismissSetup.exists && dismissSetup.isHittable {
+            dismissSetup.click()
+            let gone = NSPredicate { _, _ in !window.descendants(matching: .any)["library-default-setup"].exists }
+            _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 5)
+        }
+
         func currentScroll() -> TranscriptScrollSnapshot? {
             guard scrollProbe.exists else { return nil }
             return TranscriptScrollSnapshot.parse(visibleText(scrollProbe))
