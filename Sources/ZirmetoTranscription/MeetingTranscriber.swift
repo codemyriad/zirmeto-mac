@@ -634,6 +634,9 @@ public enum MeetingTranscriber {
             // D55 (M9): an unknown offset is placed at 0 and flagged on this attempt. D57: a silent
             // track is never placed, so it never sets the flag.
             var assumedZero = false
+            // Only a single source at time zero can back every stage without keeping
+            // another track or a separate time-aligned speaker mix on disk (M15).
+            var singleSource: SegmentedAudio?
             progressEmitter.updatePreparing(completedTracks: 0, totalTracks: sources.count)
             for (sourceIndex, (url, id, kind, recorded, sourceTrackID, _, gaps, participantName)) in sources.enumerated() {
                 defer {
@@ -660,6 +663,7 @@ public enum MeetingTranscriber {
                 }
                 let prefix = canonicalTrackPath.flatMap { precomputedPrefixes[$0] } ?? precomputedPrefixes[url.path]
                 let audio = try SegmentedAudio(url: url, detector: detector, precomputedPrefix: prefix)
+                if sources.count == 1, startSample == 0 { singleSource = audio }
                 var segments = audio.segments
                 var kept = audio.sampleCount > 0 ? [0..<audio.sampleCount] : []
                 // D49/D33 seams and D52.2 presence: audio outside this source's ownership,
@@ -680,7 +684,7 @@ public enum MeetingTranscriber {
                 let active = meter.active()
                 let plannedTrack = Track(url: url, sampleCount: audio.sampleCount, speaker: speaker, startSample: startSample, segments: segments, id: id, kept: kept, active: active)
                 tracks.append(plannedTrack)
-                // The planning scratch is released here (end of scope), before the next track.
+                // Release planning audio before the next track in multi-source sessions.
             }
             let silent = Set(silentTracks)
             var listed = Set<String>()
@@ -894,10 +898,10 @@ public enum MeetingTranscriber {
                     if waiting.remove(index) != nil { progress.finish(track:index) }
                 }
             }
-            /// One track's VAD pass. The track's scratch is released when this returns (M15).
+            /// One track's VAD pass. Multi-source meetings release the track here (M15).
             func vadPass(_ index: Int) throws {
                 let track = tracks[index], person = track.speaker.id
-                let audio = try SegmentedAudio(url: track.url)
+                let audio = try singleSource ?? SegmentedAudio(url: track.url)
                 guard audio.sampleCount == track.sampleCount else { throw TranscriptionFailure.audioFormat }
                 if candidate[person] == true && !released.contains(person) { held[index] = [] }
                 for segment in track.segments {
@@ -914,7 +918,7 @@ public enum MeetingTranscriber {
             /// R71 windows of one track of a firing person, decoded and merged across seams.
             func fallbackWords(_ index: Int) throws -> [RecognitionFallback.Word] {
                 let track = tracks[index]
-                let audio = try SegmentedAudio(url: track.url)
+                let audio = try singleSource ?? SegmentedAudio(url: track.url)
                 guard audio.sampleCount == track.sampleCount else { throw TranscriptionFailure.audioFormat }
                 let windows = RecognitionFallback.fallbackWindows(kept:track.kept,active:track.active)
                 remaining += Double(windows.reduce(0) { $0 + $1.count }) / 16000
@@ -980,7 +984,7 @@ public enum MeetingTranscriber {
 
             func makeGroupBuffer(for members: [Track]) throws -> D24Diarization.GroupPCMBuffer {
                 if members.count == 1, members[0].startSample == 0 {
-                    let singleAudio = try SegmentedAudio(url: members[0].url)
+                    let singleAudio = try singleSource ?? SegmentedAudio(url: members[0].url)
                     return D24Diarization.GroupPCMBuffer(singleAudio: singleAudio)
                 } else {
                     return try D24Diarization.GroupPCMBuffer(
