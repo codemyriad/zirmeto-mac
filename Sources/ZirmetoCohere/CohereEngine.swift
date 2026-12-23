@@ -2,6 +2,7 @@
 import Foundation
 import ZirmetoCohereBridge
 import ZirmetoWhistle
+import ZirmetoTranscription
 import Darwin
 
 public struct CohereWord: Sendable, Equatable {
@@ -63,6 +64,8 @@ public enum CohereWords {
 final class NativeCohereBackend: CohereRuntimeBackend, @unchecked Sendable {
     private let handle: OpaquePointer
     private let operations = NSLock()
+    private let assets: CohereAssets
+    private let threads: Int
     let selectedBackend: String
     let runtimeIdentity: String
 
@@ -81,6 +84,8 @@ final class NativeCohereBackend: CohereRuntimeBackend, @unchecked Sendable {
             throw CohereFailure.runtime(message)
         }
         self.handle = handle
+        self.assets = assets
+        self.threads = threads
         let rawBackend = zirmeto_cohere_backend(handle).flatMap { String(validatingCString: $0) }?.lowercased()
         self.selectedBackend = (rawBackend?.isEmpty == false ? rawBackend! : (useMetal ? "metal" : "cpu"))
         let rawVersion = zirmeto_cohere_version(handle).flatMap { String(validatingCString: $0) } ?? "unknown"
@@ -89,6 +94,10 @@ final class NativeCohereBackend: CohereRuntimeBackend, @unchecked Sendable {
 
     deinit {
         zirmeto_cohere_destroy(handle)
+    }
+
+    func openCPU() throws -> any CohereRuntimeBackend {
+        try NativeCohereBackend(assets: assets, threads: threads, useMetal: false)
     }
 
     func decode(samples: [Float], language: String?) throws -> CohereRawOutput {
@@ -108,7 +117,9 @@ final class NativeCohereBackend: CohereRuntimeBackend, @unchecked Sendable {
             throw CohereFailure.runtime(message.isEmpty ? "Segment decode failed" : message)
         }
         defer { zirmeto_cohere_result_destroy(result) }
-        let fullText = result.pointee.text.flatMap { String(validatingCString: $0) } ?? ""
+        guard let ptr = result.pointee.text, let fullText = String(validatingCString: ptr) else {
+            throw CohereFailure.invalidWords
+        }
         var words: [CohereWord] = []
         let count = Int(result.pointee.count)
         if count > 0, let rawWords = result.pointee.words {
@@ -128,6 +139,7 @@ final class NativeCohereBackend: CohereRuntimeBackend, @unchecked Sendable {
 /// Instantiated only in the Cohere worker/test process, never in Zirmeto's UI.
 public final class CohereEngine: Sendable {
     private let backend: any CohereRuntimeBackend
+    private let recovery = NSLock()
     public let threads: Int
     public let selectedBackend: String
     public let runtimeIdentity: String
@@ -199,13 +211,82 @@ public final class CohereEngine: Sendable {
         guard !samples.isEmpty, samples.count <= 480_000, samples.allSatisfy(\.isFinite) else {
             throw CohereFailure.invalidAudio
         }
-        let resolved = CoherePin.resolvedLanguage(language)
-        let raw = try backend.decode(samples: samples, language: resolved)
-        let words = try CohereWords.decode(raw.words)
-        return WhistleTranscript(
-            text: raw.text.trimmingCharacters(in: .whitespacesAndNewlines),
-            language: resolved ?? "und",
-            words: words
+        return try transcribeSegment(
+            samples: samples, language: CoherePin.resolvedLanguage(language),
+            memory: LiveSystemResourceProbe.readAvailableMemoryBytes,
+            openCPU: { try (self.backend as? NativeCohereBackend)?.openCPU() }
         )
+    }
+
+    /// Keep a timed prefix when the decoder reaches its output limit. A passage with
+    /// text but no timings would otherwise silently disappear from the saved words.
+    private static func timed(_ raw: CohereRawOutput, language: String?, retry: Bool) throws -> WhistleTranscript {
+        let words = try CohereWords.decode(raw.words)
+        let text = raw.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Alignment has nothing to time in "..." and returns no words for it. That is
+        // a complete result. Letters or digits without a word are a loss.
+        let speech = text.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains)
+        guard words.isEmpty ? !speech : !text.isEmpty, raw.status == 0 || !words.isEmpty else {
+            throw CohereFailure.invalidWords
+        }
+        var result = WhistleTranscript(text: text, language: language ?? "und", words: words)
+        if retry || raw.status != 0 { result.skipRecognitionCache = true }
+        return result
+    }
+
+    func transcribeSegment(
+        samples: [Float], language: String?, memory: () -> UInt64,
+        openCPU: () throws -> (any CohereRuntimeBackend)?
+    ) throws -> WhistleTranscript {
+        var raw: CohereRawOutput?
+        do {
+            let decoded = try backend.decode(samples: samples, language: language)
+            raw = decoded
+            return try Self.timed(decoded, language: language, retry: false)
+        } catch let failure as CohereFailure {
+            switch failure {
+            case .invalidWords, .runtime: break
+            default: throw failure
+            }
+            // The engine can recognize text that it cannot place in the audio, for example
+            // too many tokens for a very short passage. The CPU can give the same answer.
+            // One such passage must not fail the whole meeting, or fail it again on every retry.
+            let untimed = raw.flatMap { Self.untimed($0, language: language) }
+            func giveUp() throws -> WhistleTranscript {
+                guard let untimed else { throw failure }
+                return untimed
+            }
+            guard usesMetal else { return try giveUp() }
+            // Only one extra decoder may be alive. Use the same memory thresholds
+            // as live transcription and release the CPU model after this segment.
+            recovery.lock()
+            defer { recovery.unlock() }
+            let limits = LiveTranscriptionGate.Config()
+            try Task.checkCancellation()
+            guard memory() >= limits.startAvailableMemoryBytes else { return try giveUp() }
+            do {
+                guard let cpu = try openCPU() else { return try giveUp() }
+                try Task.checkCancellation()
+                guard cpu.selectedBackend.lowercased() == "cpu",
+                      memory() >= limits.pauseAvailableMemoryBytes else { return try giveUp() }
+                let again = try cpu.decode(samples: samples, language: language)
+                try Task.checkCancellation()
+                if let result = try? Self.timed(again, language: language, retry: true) { return result }
+                if let result = Self.untimed(again, language: language) { return result }
+                return try giveUp()
+            } catch is CohereFailure {
+                return try giveUp()
+            }
+        }
+    }
+
+    /// Text without a single timed word, or nil when the engine returned word rows that are damaged.
+    /// It has no words to save and stays out of the cache, so a later run can try the passage again.
+    private static func untimed(_ raw: CohereRawOutput, language: String?) -> WhistleTranscript? {
+        guard let words = try? CohereWords.decode(raw.words), words.isEmpty else { return nil }
+        var result = WhistleTranscript(
+            text: raw.text.trimmingCharacters(in: .whitespacesAndNewlines), language: language ?? "und", words: [])
+        result.skipRecognitionCache = true
+        return result
     }
 }

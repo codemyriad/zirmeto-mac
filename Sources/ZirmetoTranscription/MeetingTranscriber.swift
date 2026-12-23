@@ -708,6 +708,7 @@ public enum MeetingTranscriber {
             var remaining = tracks.reduce(0.0) { sum, track in sum + track.segments.reduce(0.0) { $0 + Double($1.endSample - $1.startSample) / 16000 } }
             let reference: [String:Any] = ["kind":"sidecar", "file":"transcript.json", "format":ZirmetoReader.wordsFormat]
             var fallbackDecisions: [[String:Any]] = []
+            var untimedPassages: [[String:Any]] = []
             var completedRevision: Int64?
             func publish(status: String) throws {
                 let ordered = TranscriptQuoteNormalizer.normalize(progress.published(items,complete:status == "done"))
@@ -794,6 +795,9 @@ public enum MeetingTranscriber {
                             writing["recognitionFallback"] = ["method":"vadFreeWindows","windowMs":RecognitionFallback.window*1000/RecognitionFallback.rate,
                                 "overlapMs":RecognitionFallback.overlap*1000/RecognitionFallback.rate,"tracks":fallbackDecisions]
                         }
+                        // Passages with recognized text but no word times: their words can be missing from the
+                        // transcript. Additive, not displayed; replaced each attempt, omitted when empty.
+                        if untimedPassages.isEmpty { writing.removeValue(forKey:"untimedPassages") } else { writing["untimedPassages"] = untimedPassages }
                         // D56: the tracks this attempt left out as silent; replaced each attempt, omitted when empty.
                         if silentTracks.isEmpty { writing.removeValue(forKey:"silentTracks") } else { writing["silentTracks"] = silentTracks }
                         // D55 (M9): replaced with each attempt; absent unless an offset was assumed.
@@ -855,6 +859,9 @@ public enum MeetingTranscriber {
                     let result = try recognize(samples)
                     if cohereProfile == nil, ["auto","und",""].contains(language) { language = result.language }
                     out = try Self.clamped(result.words ?? [], startMs: start, lengthMs: length)
+                    if result.lostEveryWord, untimedPassages.count < 1000 {
+                        untimedPassages.append(["trackId": track.id, "startMs": start, "durationMs": length])
+                    }
                     if let key = cached?.key,
                        let entry = SegmentRecognitionCache.entry(from: result, sampleCount: samples.count) {
                         recognitionCache.record(key: key, entry: entry, in: directory)

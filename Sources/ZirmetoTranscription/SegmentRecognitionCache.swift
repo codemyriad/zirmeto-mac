@@ -121,6 +121,11 @@ public enum SegmentRecognitionCache {
 
     /// Converts raw recognizer output into a validated pure cache entry using IEEE round-to-nearest-even.
     public static func entry(from transcript: WhistleTranscript, sampleCount: Int) -> Entry? {
+        guard transcript.skipRecognitionCache != true else { return nil }
+        return validated(transcript, sampleCount: sampleCount)
+    }
+
+    static func validated(_ transcript: WhistleTranscript, sampleCount: Int) -> Entry? {
         guard sampleCount >= 1, sampleCount <= maxSampleCount else { return nil }
         let normalizedLanguage = TranscriptLanguage.written(transcript.language)
         guard !normalizedLanguage.isEmpty, normalizedLanguage.utf8.count <= maxLanguageBytes else { return nil }
