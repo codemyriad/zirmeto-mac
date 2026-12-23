@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import CryptoKit
+import CohereDraftTestBridge
 import Testing
 @testable import ZirmetoCohere
 import ZirmetoModels
@@ -142,6 +143,7 @@ struct CohereTests {
         #expect(backend.lastLanguage == "en")
         #expect(backend.lastSampleCount == 16_000)
         #expect(transcript.text == "Good morning, team.")
+        #expect(SegmentRecognitionCache.entry(from: transcript, sampleCount: pcm.count) == nil)
         #expect(transcript.language == "en")
         let words = try #require(transcript.words)
         #expect(words.count == 3)
@@ -152,6 +154,92 @@ struct CohereTests {
         #expect(throws: CohereFailure.invalidAudio) { _ = try engine.transcribe(samples: []) }
         #expect(throws: CohereFailure.invalidAudio) { _ = try engine.transcribe(samples: [Float.nan]) }
         #expect(throws: CohereFailure.invalidAudio) { _ = try engine.transcribe(samples: [Float](repeating: 0, count: 480_001)) }
+    }
+
+    @Test func unreadableWordRejectsEntireNativeResult() {
+        #expect(zirmeto_test_missing_word() == 1)
+    }
+
+    @Test func metalRetriesOnlyThePassageThatLostItsTimings() throws {
+        let complete = CohereRawOutput(text: "good", words: [.init(text: "good", t0Ms: 120, t1Ms: 430)])
+        let metal = StubCohereBackend(output: complete, selectedBackend: "mtl0")
+        let engine = CohereEngine(backend: metal)
+        let cpu = StubCohereBackend(output: complete, selectedBackend: "cpu")
+        let pcm = [Float](repeating: 0.2, count: 16_000)
+        var opens = 0
+        func decode() throws -> WhistleTranscript {
+            try engine.transcribeSegment(samples: pcm, language: "fr", memory: { .max }, openCPU: {
+                opens += 1
+                return cpu
+            })
+        }
+        let first = try decode()
+        #expect(SegmentRecognitionCache.entry(from: first, sampleCount: pcm.count) != nil)
+        #expect(opens == 0)
+        let invalid: [CohereRawOutput] = [
+            .init(text: "missing", words: [], status: 18),
+            .init(text: "missing", words: [], status: 19),
+            .init(text: "missing", words: []),
+            .init(text: "missing", words: [.init(text: " ", t0Ms: 20, t1Ms: 90)]),
+            .init(text: "bad", words: [.init(text: "bad", t0Ms: 420, t1Ms: 300)]),
+        ]
+        for value in invalid {
+            metal.output = value
+            let repaired = try decode()
+            #expect(repaired.text == "good")
+            #expect(repaired.words?.first?.start == 0.12)
+            #expect(repaired.words?.first?.end == 0.43)
+            #expect(cpu.lastSampleCount == pcm.count)
+            #expect(cpu.lastLanguage == "fr")
+            #expect(SegmentRecognitionCache.entry(from: repaired, sampleCount: pcm.count) == nil)
+            let data = try JSONEncoder().encode(repaired)
+            let decoded = try JSONDecoder().decode(WhistleTranscript.self, from: data)
+            #expect(SegmentRecognitionCache.entry(from: decoded, sampleCount: pcm.count) == nil)
+        }
+        metal.output = .init(text: "", words: [])
+        let quiet = try decode()
+        #expect(quiet.words?.isEmpty == true)
+        #expect(SegmentRecognitionCache.entry(from: quiet, sampleCount: pcm.count) != nil)
+        #expect(opens == invalid.count)
+        #expect(engine.selectedBackend == "mtl0")
+    }
+
+    @Test func cpuRetryRespectsMemoryAndCannotRecurse() throws {
+        let untimed = CohereRawOutput(text: "missing", words: [], status: 18)
+        let empty = CohereRawOutput(text: "", words: [])
+        let cpu = StubCohereBackend(output: empty, selectedBackend: "cpu")
+        let metal = StubCohereBackend(output: untimed, selectedBackend: "metal")
+        let engine = CohereEngine(backend: metal)
+        let pcm = [Float](repeating: 0.2, count: 16_000)
+        let limits = LiveTranscriptionGate.Config()
+        var opens = 0
+        func decode(_ engine: CohereEngine, _ bytes: [UInt64]) throws {
+            var free = bytes
+            _ = try engine.transcribeSegment(samples: pcm, language: nil, memory: {
+                free.isEmpty ? 0 : free.removeFirst()
+            }, openCPU: {
+                opens += 1
+                return cpu
+            })
+        }
+        let direct = CohereEngine(backend: StubCohereBackend(output: untimed, selectedBackend: "cpu"))
+        #expect(throws: CohereFailure.invalidWords) { try decode(direct, [.max, .max]) }
+        #expect(throws: CohereFailure.invalidWords) { try decode(engine, [limits.startAvailableMemoryBytes - 1]) }
+        #expect(opens == 0)
+        #expect(throws: CohereFailure.invalidWords) { try decode(engine, [.max, limits.pauseAvailableMemoryBytes - 1]) }
+        #expect(opens == 1)
+        #expect(cpu.lastSampleCount == 0)
+        #expect(throws: CohereFailure.invalidWords) { try decode(engine, [.max, .max]) }
+        #expect(cpu.lastSampleCount == pcm.count)
+        cpu.output = .init(text: "again", words: [.init(text: "again", t0Ms: 0, t1Ms: 100)], status: 19)
+        let prefix = try engine.transcribeSegment(samples: pcm, language: nil, memory: { .max }, openCPU: {
+            opens += 1
+            return cpu
+        })
+        #expect(prefix.text == "again")
+        #expect(prefix.words?.first?.end == 0.1)
+        #expect(SegmentRecognitionCache.entry(from: prefix, sampleCount: pcm.count) == nil)
+        #expect(opens == 3)
     }
 
     @Test func cohereNanoIsRecommendedDefaultAndPreservesExplicitParakeetChoice() {
@@ -232,6 +320,8 @@ struct CohereTests {
         #expect(!engine.usesMetal)
         #expect(engine.runtimeIdentity == runtimeA)
         #expect(engine.cacheModelIdentity == arm64CPU)
+        let previous = "\(CoherePin.transcriptModel);runtime=\(runtimeA);arch=arm64;backend=cpu"
+        #expect(previous != arm64CPU)
     }
 
     @Test func reportsMetalWithoutCollapsingDeviceCacheIdentities() {

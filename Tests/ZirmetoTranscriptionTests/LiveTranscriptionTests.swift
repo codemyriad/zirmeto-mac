@@ -388,6 +388,46 @@ struct LiveTranscriptionTests {
         #expect(follower.speechDiagnostics.level == .full)
     }
 
+    @Test func pauseDuringUncachedRecognitionDeliversOnceWithoutDecodingAgain() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440, 660])
+        let collector = SegmentCollector()
+        var calls = 0
+        var attempted: [[Float]] = []
+        weak var ref: SessionFollower?
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                calls += 1
+                attempted.append(samples)
+                var transcript = Self.pureRecognize(tag: "live")(samples)
+                transcript.skipRecognitionCache = true
+                ref?.pause()
+                return transcript
+            },
+            onSegment: { collector.append($0) }
+        )
+        ref = follower
+        try Self.drainBounded(follower)
+        #expect(follower.isPaused && collector.snapshot.isEmpty)
+        follower.resume()
+        try Self.drainBounded(follower)
+        #expect(follower.isPaused && collector.snapshot.count == 1)
+        follower.resume()
+        try Self.drainBounded(follower)
+        #expect(!follower.isPaused)
+        #expect(calls == 2)
+        #expect(collector.snapshot.count == 2)
+        #expect(Set(collector.snapshot.map(\.key)).count == 2)
+        #expect(follower.stats.cacheHits == 0)
+        let cache = SegmentRecognitionCache.Store.load(directory: session.directory, modelIdentity: WhistleAssets.modelIdentity)
+        for samples in attempted {
+            #expect(cache.lookup(samples: samples) == nil)
+        }
+    }
+
     @Test func transientRecognitionErrorYieldsToPressureThenEmitsOnce() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

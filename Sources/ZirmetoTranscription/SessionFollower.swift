@@ -46,6 +46,9 @@ public final class SessionFollower {
         var pendingSegments: [SpeechSegment] = []
         var pendingSegmentHead: Int = 0
         var retryingHead = false
+        // A pause during a CPU retry can delay display. Keep just the pending
+        // preview so resuming does not keep loading the extra model.
+        var pendingPreview: (key: String, entry: SegmentRecognitionCache.Entry)?
         var transferred = false
         var trackSpeaker: LiveSpeakerInfo
         var isMixedTrack: Bool
@@ -73,6 +76,7 @@ public final class SessionFollower {
 
         func consumePendingSegment() {
             retryingHead = false
+            pendingPreview = nil
             pendingSegmentHead += 1
             if pendingSegmentHead >= pendingSegments.count {
                 pendingSince = nil
@@ -522,7 +526,10 @@ public final class SessionFollower {
         let key: String
         let entry: SegmentRecognitionCache.Entry
         let cached = cache.probe(samples: samples)
-        if let cached, let hit = cached.entry {
+        if let pending = state.pendingPreview, cached?.key == pending.key {
+            key = pending.key
+            entry = pending.entry
+        } else if let cached, let hit = cached.entry {
             stats.cacheHits += 1
             key = cached.key
             entry = hit
@@ -551,11 +558,15 @@ public final class SessionFollower {
             consecutiveFailedSegments = 0
             stats.segmentsRecognized += 1
             guard let derived = cached?.key,
-                  let decoded = SegmentRecognitionCache.entry(from: transcript, sampleCount: samples.count)
+                  let decoded = SegmentRecognitionCache.validated(transcript, sampleCount: samples.count)
             else { return .advance }
             key = derived
             entry = decoded
-            cache.record(key: key, entry: entry, in: directory)
+            if transcript.skipRecognitionCache == true {
+                state.pendingPreview = (key, entry)
+            } else {
+                cache.record(key: key, entry: entry, in: directory)
+            }
         }
         // A successful in-flight call can warm the cache, but wait for resume before live delivery.
         guard !isCancelled && !isPaused else { return .retryLater }
