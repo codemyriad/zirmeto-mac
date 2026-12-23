@@ -793,7 +793,8 @@ final class LibraryBoards: XCTestCase {
         defer { app.terminate() }
         let window = app.windows["zirmeto-library-window"], again = window.buttons["listen-again"]
         XCTAssertTrue(again.waitForExistence(timeout:20),app.debugDescription)
-        XCTAssertTrue(text("Turn 1 of 1 · 00:03:08",in:window))
+        // The label can reach the accessibility tree after the button.
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate { _,_ in self.text("Turn 1 of 1 · 00:03:08",in:window) },object:nil)],timeout:5),.completed)
         XCTAssertFalse(window.buttons["listen.nextTurn"].isEnabled)
         capture(window,name:"listening-bar-finished")
         XCTAssertTrue(again.isHittable,"Play again must expose a real mouse target")
