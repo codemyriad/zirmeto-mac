@@ -32,7 +32,7 @@ def stacks(pid, folder):
 
 
 def run(command, folder, idle_seconds=120, diagnose=stacks, forward=True,
-        *, clock=time.monotonic, wait_for_output=None):
+        *, deadline_seconds=None, clock=time.monotonic, wait_for_output=None):
     def interrupted(signum, _frame):
         raise SystemExit(128 + signum)
 
@@ -43,11 +43,19 @@ def run(command, folder, idle_seconds=120, diagnose=stacks, forward=True,
         folder.mkdir(parents=True,exist_ok=True)
         process = subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT,start_new_session=True)
-        last = clock()
+        started = last = clock()
         with selectors.DefaultSelector() as events, (folder/'tests.log').open('wb') as log:
             events.register(process.stdout,selectors.EVENT_READ)
             while True:
-                remaining = idle_seconds-(clock()-last)
+                now = clock()
+                if deadline_seconds is None:
+                    remaining = idle_seconds - (now - last)
+                else:
+                    # The former CI step timeout limits total runtime, even for noisy processes.
+                    remaining = deadline_seconds - (now - started)
+                    if remaining <= 0:
+                        print(f'Test exceeded {deadline_seconds}s runtime', flush=True)
+                        return 124
                 if remaining <= 0:
                     print(f'No test output for {idle_seconds}s; collecting owned-process stacks before termination',flush=True)
                     try: diagnose(process.pid,folder)
@@ -76,8 +84,10 @@ def run(command, folder, idle_seconds=120, diagnose=stacks, forward=True,
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--deadline-seconds', type=int,
+                        help='Use a total time limit instead of the Swift test idle timeout.')
     parser.add_argument('command',nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
     if not command: parser.error('command required')
-    raise SystemExit(run(command,args.output))
+    raise SystemExit(run(command, args.output, deadline_seconds=args.deadline_seconds))

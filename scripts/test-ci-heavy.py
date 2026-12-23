@@ -221,6 +221,17 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertEqual(process.wait(timeout=10), 0)
         self.assertEqual(self.lock.read_text(), '')
 
+    def test_run_deadline_stops_owned_command_and_releases_lock(self):
+        process = self.start('import os,signal; print(os.getpid()); signal.pause()',
+                             ZIRMETO_CI_RUN_SECONDS='1')
+        process.stdout.readline()
+        child = int(process.stdout.readline())
+        self.assertEqual(process.wait(timeout=10), 124)
+        self.assertIn('timed out after 1s holding the host lock', process.stderr.read())
+        with self.assertRaises(ProcessLookupError): os.kill(child, 0)
+        with self.lock.open('a+') as probe:
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
     def test_cancellation_stops_owned_shell_before_unlock(self):
         process = self.start('import os,sys; print(os.getpid()); sys.stdin.readline()')
         process.stdout.readline()
