@@ -412,8 +412,7 @@ public final class SessionFollower {
                 // A window can no longer reach older skipped lines. They keep
                 // their track labels until final processing. Do not retry every
                 // skipped line in the entire meeting on every later window.
-                let config = diarizationCoordinator.config
-                let earliest = max(0, state.sampleCount - config.windowSamples - config.stepSamples)
+                let earliest = diarizationCoordinator.earliestRetainedSample(for: state.id)
                 if let first = state.awaitingDiarization.first, first.endSample <= earliest {
                     state.awaitingDiarization.removeAll { $0.endSample <= earliest }
                 }
@@ -583,7 +582,7 @@ public final class SessionFollower {
             ? diarizationCoordinator?.speakerForSegment(
                 trackId: state.id,
                 startSample: segment.startSample,
-                endSample: segment.endSample
+                endSample: segment.speechEndSample
             )
             : (state.isVoiceMatchEligible ? diarizationCoordinator?.singleSpeaker(for: state.id) : nil)
         guard !isCancelled else { return .advance }
@@ -599,7 +598,7 @@ public final class SessionFollower {
                 state.awaitingDiarization.append(.init(
                     segmentId: segId,
                     startSample: segment.startSample,
-                    endSample: segment.endSample
+                    endSample: segment.speechEndSample
                 ))
             }
         }

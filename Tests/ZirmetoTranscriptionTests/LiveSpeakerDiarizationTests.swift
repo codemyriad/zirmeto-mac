@@ -968,6 +968,26 @@ struct LiveSpeakerDiarizationTests {
         #expect(diarizer.callCount == 2)
     }
 
+    // Two windows hold 64,000 samples. One more sample drops the pending window.
+    @Test(arguments: [64_000, 64_001])
+    func aShortCatchUpKeepsTheStartOfItsFirstLine(count: Int) throws {
+        let diarizer = MockDiarizerBackend { samples in
+            [LiveDiarizationSpan(startSample: 0, endSample: samples.count, speakerCluster: 0)]
+        }
+        let coordinator = LiveDiarizationCoordinator(
+            config: LiveDiarizationConfig(windowSamples: 32_000, stepSamples: 16_000), diarizer: diarizer
+        )
+        coordinator.stageSamples([Float](repeating: 0.2, count: count), for: "sys", resource: .full)
+        let keptWhole = count == 64_000
+        #expect(coordinator.earliestRetainedSample(for: "sys") == (keptWhole ? 0 : 16_001))
+        while coordinator.serviceOneCall(for: "sys", level: .full) != nil {}
+        let speaker = coordinator.speakerForSegment(trackId: "sys", startSample: 4_000, endSample: 40_000)
+        #expect((speaker != nil) == keptWhole)
+        let snapshot = try #require(coordinator.snapshot(for: "sys"))
+        #expect(snapshot.wasShed != keptWhole)
+        #expect(snapshot.wasInterrupted != keptWhole)
+    }
+
     @Test func aDeferredWindowIsUsableUntilItsSamplesAreEvicted() throws {
         let diarizer = MockDiarizerBackend { samples in
             [LiveDiarizationSpan(startSample: 0, endSample: samples.count, speakerCluster: 0)]

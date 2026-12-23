@@ -753,7 +753,15 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         return state
     }
 
-    /// Keep a full window and one extra stride while speech catches up.
+    /// No later window can reach audio before this sample.
+    func earliestRetainedSample(for trackId: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return tracks[trackId]?.pcmBufferStartSample ?? 0
+    }
+
+    /// Keep a full window and one extra stride while speech catches up, or the
+    /// whole pending window when the track holds at most two windows after it starts.
     func stageSamples(_ samples: [Float], for trackId: String, resource: LiveSheddingLevel) {
         lock.lock()
         defer { lock.unlock() }
@@ -1042,7 +1050,13 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
 
     private func trimPCMBufferLocked(_ state: TrackDiarizationState, extra: Int = 0) {
         // Deferred polls can retain one additional stride.
-        let keepFrom = max(0, state.totalSamples - config.windowSamples - extra)
+        var keepFrom = max(0, state.totalSamples - config.windowSamples - extra)
+        // Speech goes first, so a short catch-up can finish reading before the next
+        // window gets its turn. Keep that window whole, up to two windows of audio.
+        let pendingStart = max(0, state.nextWindowEndSample - config.windowSamples)
+        if extra > 0, state.totalSamples - pendingStart <= 2 * config.windowSamples {
+            keepFrom = min(keepFrom, pendingStart)
+        }
         let dropCount = keepFrom - state.pcmBufferStartSample
         if dropCount > 0 && dropCount <= state.pcmBuffer.count {
             state.pcmBuffer.removeFirst(dropCount)
