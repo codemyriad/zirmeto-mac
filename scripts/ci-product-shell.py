@@ -35,6 +35,12 @@ def main(stage, script):
     if stage not in ('verify', 'retry') or not set(batch) <= set(requested) or len(set(batch)) != len(batch):
         raise ValueError('Unexpected CI product batch')
     shell = ['/bin/bash', '--noprofile', '--norc', '-eo', 'pipefail', script]
+    # The kit job checks for incomplete downloads here so the action can
+    # retry them. It restores both products inside the locked test step.
+    if os.environ.get('ZIRMETO_DEFER_KIT_RESTORE') == '1':
+        if requested != ['swiftpm', 'assets']:
+            raise ValueError('Deferred restore requires the kit products')
+        os.execv(shell[0], shell + ['verify-download', *batch])
     # A retry of just one file in a mixed batch still uses the original heavy admission.
     if small_downloads(requested):
         os.execv(shell[0], shell + ['unpack-small', *batch])
