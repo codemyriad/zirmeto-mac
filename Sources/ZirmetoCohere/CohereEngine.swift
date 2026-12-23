@@ -238,29 +238,55 @@ public final class CohereEngine: Sendable {
         samples: [Float], language: String?, memory: () -> UInt64,
         openCPU: () throws -> (any CohereRuntimeBackend)?
     ) throws -> WhistleTranscript {
+        var raw: CohereRawOutput?
         do {
-            return try Self.timed(backend.decode(samples: samples, language: language), language: language, retry: false)
+            let decoded = try backend.decode(samples: samples, language: language)
+            raw = decoded
+            return try Self.timed(decoded, language: language, retry: false)
         } catch let failure as CohereFailure {
             switch failure {
             case .invalidWords, .runtime: break
             default: throw failure
             }
-            guard usesMetal else { throw failure }
+            // The engine can recognize text that it cannot place in the audio, for example
+            // too many tokens for a very short passage. The CPU can give the same answer.
+            // One such passage must not fail the whole meeting, or fail it again on every retry.
+            let untimed = raw.flatMap { Self.untimed($0, language: language) }
+            func giveUp() throws -> WhistleTranscript {
+                guard let untimed else { throw failure }
+                return untimed
+            }
+            guard usesMetal else { return try giveUp() }
             // Only one extra decoder may be alive. Use the same memory thresholds
             // as live transcription and release the CPU model after this segment.
             recovery.lock()
             defer { recovery.unlock() }
             let limits = LiveTranscriptionGate.Config()
             try Task.checkCancellation()
-            guard memory() >= limits.startAvailableMemoryBytes else { throw failure }
-            guard let cpu = try openCPU() else { throw failure }
-            try Task.checkCancellation()
-            guard cpu.selectedBackend.lowercased() == "cpu",
-                  memory() >= limits.pauseAvailableMemoryBytes else { throw failure }
-            let raw = try cpu.decode(samples: samples, language: language)
-            try Task.checkCancellation()
-            guard !raw.words.isEmpty else { throw failure }
-            return try Self.timed(raw, language: language, retry: true)
+            guard memory() >= limits.startAvailableMemoryBytes else { return try giveUp() }
+            do {
+                guard let cpu = try openCPU() else { return try giveUp() }
+                try Task.checkCancellation()
+                guard cpu.selectedBackend.lowercased() == "cpu",
+                      memory() >= limits.pauseAvailableMemoryBytes else { return try giveUp() }
+                let again = try cpu.decode(samples: samples, language: language)
+                try Task.checkCancellation()
+                if let result = try? Self.timed(again, language: language, retry: true) { return result }
+                if let result = Self.untimed(again, language: language) { return result }
+                return try giveUp()
+            } catch is CohereFailure {
+                return try giveUp()
+            }
         }
+    }
+
+    /// Text without a single timed word, or nil when the engine returned word rows that are damaged.
+    /// It has no words to save and stays out of the cache, so a later run can try the passage again.
+    private static func untimed(_ raw: CohereRawOutput, language: String?) -> WhistleTranscript? {
+        guard let words = try? CohereWords.decode(raw.words), words.isEmpty else { return nil }
+        var result = WhistleTranscript(
+            text: raw.text.trimmingCharacters(in: .whitespacesAndNewlines), language: language ?? "und", words: [])
+        result.skipRecognitionCache = true
+        return result
     }
 }

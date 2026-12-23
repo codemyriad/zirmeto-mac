@@ -225,9 +225,9 @@ struct CohereTests {
         let pcm = [Float](repeating: 0.2, count: 16_000)
         let limits = LiveTranscriptionGate.Config()
         var opens = 0
-        func decode(_ engine: CohereEngine, _ bytes: [UInt64]) throws {
+        func decode(_ engine: CohereEngine, _ bytes: [UInt64]) throws -> WhistleTranscript {
             var free = bytes
-            _ = try engine.transcribeSegment(samples: pcm, language: nil, memory: {
+            return try engine.transcribeSegment(samples: pcm, language: nil, memory: {
                 free.isEmpty ? 0 : free.removeFirst()
             }, openCPU: {
                 opens += 1
@@ -235,14 +235,33 @@ struct CohereTests {
             })
         }
         let direct = CohereEngine(backend: StubCohereBackend(output: untimed, selectedBackend: "cpu"))
-        #expect(throws: CohereFailure.invalidWords) { try decode(direct, [.max, .max]) }
-        #expect(throws: CohereFailure.invalidWords) { try decode(engine, [limits.startAvailableMemoryBytes - 1]) }
+        // Text that cannot be timed keeps the meeting going without words, and is tried again later.
+        func expectUntimed(_ result: WhistleTranscript, _ text: String = "missing") {
+            #expect(result.text == text)
+            #expect(result.words?.isEmpty == true)
+            #expect(result.lostEveryWord == !text.isEmpty)
+            #expect(SegmentRecognitionCache.entry(from: result, sampleCount: pcm.count) == nil)
+        }
+        expectUntimed(try decode(direct, [.max, .max]))
+        expectUntimed(try decode(engine, [limits.startAvailableMemoryBytes - 1]))
         #expect(opens == 0)
-        #expect(throws: CohereFailure.invalidWords) { try decode(engine, [.max, limits.pauseAvailableMemoryBytes - 1]) }
+        expectUntimed(try decode(engine, [.max, limits.pauseAvailableMemoryBytes - 1]))
         #expect(opens == 1)
         #expect(cpu.lastSampleCount == 0)
-        #expect(throws: CohereFailure.invalidWords) { try decode(engine, [.max, .max]) }
+        // The CPU heard nothing: the text was invented, so nothing is missing.
+        expectUntimed(try decode(engine, [.max, .max]), "")
         #expect(cpu.lastSampleCount == pcm.count)
+        #expect(opens == 2)
+        // Damaged word rows are an engine error, not a passage that cannot be timed.
+        let damaged = CohereRawOutput(text: "bad", words: [.init(text: "bad", t0Ms: 420, t1Ms: 300)])
+        let broken = CohereEngine(backend: StubCohereBackend(output: damaged, selectedBackend: "cpu"))
+        #expect(throws: CohereFailure.invalidWords) { try decode(broken, []) }
+        metal.output = damaged
+        cpu.output = damaged
+        #expect(throws: CohereFailure.invalidWords) { try decode(engine, [.max, .max]) }
+        metal.output = untimed
+        expectUntimed(try decode(engine, [.max, .max]))
+        #expect(opens == 4)
         cpu.output = .init(text: "again", words: [.init(text: "again", t0Ms: 0, t1Ms: 100)], status: 19)
         let prefix = try engine.transcribeSegment(samples: pcm, language: nil, memory: { .max }, openCPU: {
             opens += 1
@@ -251,7 +270,7 @@ struct CohereTests {
         #expect(prefix.text == "again")
         #expect(prefix.words?.first?.end == 0.1)
         #expect(SegmentRecognitionCache.entry(from: prefix, sampleCount: pcm.count) == nil)
-        #expect(opens == 3)
+        #expect(opens == 5)
     }
 
     @Test func cohereNanoIsRecommendedDefaultAndPreservesExplicitParakeetChoice() {

@@ -39,6 +39,11 @@ public struct WhistleTranscript: Codable, Sendable {
     /// A usable prefix or a result from another backend can be displayed but
     /// must never replace a complete decode under the primary engine's key.
     package var skipRecognitionCache: Bool?
+    /// The engine recognized text here but could not time any of it, so no word can be saved.
+    package var lostEveryWord: Bool {
+        skipRecognitionCache == true && words?.isEmpty != false
+            && text.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains)
+    }
     public init(text: String, language: String, words: [Word]?) { self.text = text; self.language = language; self.words = words }
     public struct Word: Codable, Sendable {
         public let word: String; public let start: Double; public let end: Double; public let probability: Double
