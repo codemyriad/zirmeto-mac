@@ -1931,13 +1931,19 @@ final class LibraryBoards: XCTestCase {
         XCTAssertTrue(window.buttons["recording-stop"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(app.windows.count, 1)
         XCTAssertFalse(app.windows["open-panel"].exists)
+        let sources = window.buttons["recording-sources-button"]
+        XCTAssertTrue(sources.waitForExistence(timeout: 5), window.debugDescription)
+        sources.click()
         let mic = window.progressIndicators["recording-microphone-meter"]
         let output = window.progressIndicators["recording-others-meter"]
+        XCTAssertTrue(mic.waitForExistence(timeout: 5), window.debugDescription)
+        XCTAssertTrue(output.waitForExistence(timeout: 5), window.debugDescription)
         func value(_ meter: XCUIElement) -> Double {
             (meter.value as? NSNumber)?.doubleValue ?? Double(meter.value as? String ?? "") ?? .nan
         }
         let meterReady = NSPredicate { _, _ in abs(value(mic) - 0.12) < 0.005 && abs(value(output) - 0.38) < 0.005 }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: meterReady, object: nil)], timeout: 5), .completed, window.debugDescription)
+        app.typeKey(.escape, modifierFlags: [])
         window.buttons["recording-stop"].click()
         XCTAssertTrue(window.staticTexts["recording-title"].exists,"Keep the recording pane during tail flush")
         XCTAssertFalse(window.buttons["preview-play"].exists)
