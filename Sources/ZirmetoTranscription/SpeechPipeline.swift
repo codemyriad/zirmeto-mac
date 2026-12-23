@@ -167,10 +167,21 @@ public struct SpeechSegment: Codable, Equatable, Sendable {
     public let startSample: Int
     public let endSample: Int
     public let reason: String
+    /// The gate closes a line only after hearing enough quiet. Everything from here
+    /// to `endSample` was already judged quiet, so it holds no speech to identify.
+    var speechEndSample: Int {
+        switch reason {
+        case "silence": max(startSample, endSample - SpeechGate.closingQuietFrames * 512)
+        case "durationPause": max(startSample, endSample - SpeechGate.pauseQuietFrames * 512)
+        default: endSample
+        }
+    }
 }
 /// Exact zirmeto-live SpeechGate decisions. Live's one-second handoff chunks are
 /// aggregated into contiguous ranges; no samples are replayed or resynthesised.
 public struct SpeechGate {
+    // Whole 512-sample frames of quiet heard before each kind of close.
+    static let closingQuietFrames = 19, pauseQuietFrames = 4
     private var tail: [Float] = [], pre: [[Float]] = [], votes: [Bool] = []
     private var active = false, quiet = 0, duration = 0, position = 0, start = 0
     // Read-only observation for the offline replay. Reading the open range never flushes the gate.
@@ -193,8 +204,8 @@ public struct SpeechGate {
             } else { duration += 512 }
             quiet = voiced ? 0 : quiet + 1
             let reason: String?
-            if quiet * 512 >= 9600 { reason = "silence" }
-            else if duration >= 224000 && quiet * 512 >= 2048 { reason = "durationPause" }
+            if quiet >= Self.closingQuietFrames { reason = "silence" }
+            else if duration >= 224000 && quiet >= Self.pauseQuietFrames { reason = "durationPause" }
             else if duration >= 240000 { reason = "durationLimit" }
             else { reason = nil }
             if let reason {

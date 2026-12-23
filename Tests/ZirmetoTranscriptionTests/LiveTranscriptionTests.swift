@@ -243,6 +243,151 @@ struct LiveTranscriptionTests {
         Issue.record("Live follower did not reach the committed frontier in 32 steps")
     }
 
+    @Test func backlogMeasuresSafeFramesAndRecoversOneRungAtATime() throws {
+        var now = 0.0
+        let progress = LiveSpeechBacklog(clock: { now })
+        func observe(_ frames: Int, resource: LiveSheddingLevel = .full) -> LiveSheddingLevel {
+            progress.observe([.init(committedFrames: frames + 48, readableFrames: frames,
+                                    consumedFrames: 0, sampleRate: 48_000, state: .catchingUp)])
+            return progress.snapshot(resource: resource).level
+        }
+        #expect(observe(36_000) == .noVoiceMatch)
+        #expect(observe(31_000) == .noVoiceMatch)
+        #expect(observe(96_000) == .asrOnly)
+        #expect(observe(42_000) == .asrOnly)
+        #expect(observe(0) == .noVoiceMatch)
+        #expect(observe(0) == .full)
+        #expect(observe(0, resource: .paused) == .paused)
+        #expect(observe(0, resource: .asrOnly) == .asrOnly)
+        #expect(observe(0, resource: .noVoiceMatch) == .noVoiceMatch)
+        progress.pending(count: 2, since: now)
+        now += 0.875
+        progress.decode(samples: 16_000) { now += 0.625 }
+        #expect(progress.snapshot(resource: .full).worstClosedWait == 0.875)
+        #expect(observe(0) == .asrOnly)
+        progress.pending(count: 0, since: nil)
+        #expect(observe(0) == .noVoiceMatch)
+        #expect(observe(0) == .full)
+        #expect(observe(24_000) == .noVoiceMatch)
+        // A single outlier drops out of the eight-call window.
+        for _ in 0..<8 { progress.decode(samples: 16_000) { now += 0.125 } }
+        #expect(progress.snapshot(resource: .full).recentDecodeSecondsPerAudioSecond == 0.125)
+        #expect(observe(0) == .full)
+    }
+
+    @Test func anExpensiveShortAnswerOnlySlowsSpeakerWorkWhileThereIsALag() {
+        var now = 0.0
+        let backlog = LiveSpeechBacklog(clock: { now })
+        backlog.decode(samples: 8_000) { now += 0.5 }
+        func observe(_ frames: Int) -> LiveSheddingLevel {
+            backlog.observe([.init(committedFrames: frames, readableFrames: frames,
+                                  consumedFrames: 0, sampleRate: 16_000, state: .catchingUp)])
+            return backlog.snapshot(resource: .full).level
+        }
+        #expect(observe(0) == .full)
+        #expect(observe(16_000) == .asrOnly)
+        #expect(observe(0) == .noVoiceMatch)
+        #expect(observe(0) == .full)
+        #expect(backlog.snapshot(resource: .full).recentDecodeSecondsPerAudioSecond == 1)
+        now += 6
+        #expect(observe(16_000) == .noVoiceMatch)
+    }
+
+    @Test func followerSeparatesSilenceStallLookaheadAndIntentionalPause() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let session = try RecordingSession(parent: root, title: "Test", source: "macos")
+        try session.addTrack(id: "mic", label: "Mic", kind: "microphone", sampleRate: 48_000, channels: 1)
+        let silence = Self.pcm16Chunk(sampleRate: 48_000, seconds: 1, frequencyHz: nil)
+        try session.appendNative(id: "mic", pcm: silence, offsetMs: 0)
+        var now = 50.0
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 48_000, clock: { now }, makeDetector: { SimpleDetector() },
+            recognize: { _ in Issue.record("silence is not a recognition request"); throw CancellationError() }
+        )
+        #expect(try follower.step())
+        let track = try #require(follower.speechDiagnostics.tracks.first)
+        #expect(track.committedFrames == 48_000)
+        #expect(track.readableFrames == 47_952)
+        #expect(track.consumedFrames == 47_952)
+        #expect(track.lookaheadFrames == 48)
+        #expect(track.state == .quiet)
+        #expect(follower.speechDiagnostics.maximumLag == 0)
+        follower.setSheddingLevel(.paused)
+        now += 90
+        #expect(try !follower.step())
+        #expect(follower.speechDiagnostics.tracks.first?.state == .paused)
+        follower.setSheddingLevel(.full)
+        #expect(try !follower.step())
+        #expect(follower.speechDiagnostics.tracks.first?.state == .quiet)
+        now += 2
+        #expect(try !follower.step())
+        #expect(follower.speechDiagnostics.tracks.first?.state == .stalled)
+        #expect(follower.speechDiagnostics.level == .full)
+
+        // An unavailable file must not keep throttling every other track
+        // with the last observed (and now unreadable) backlog.
+        for index in 1...4 {
+            try session.appendNative(id: "mic", pcm: silence, offsetMs: Double(index * 1_000))
+        }
+        #expect(try follower.step())
+        #expect(follower.speechDiagnostics.maximumLag == 3)
+        let files = try FileManager.default.contentsOfDirectory(at: session.directory, includingPropertiesForKeys: nil)
+        let file = try #require(files.first { $0.pathExtension == "wav" })
+        let temporary = root.appendingPathComponent("held.wav")
+        try FileManager.default.moveItem(at: file, to: temporary)
+        #expect(try !follower.step())
+        #expect(follower.speechDiagnostics.maximumLag == 0)
+        #expect(follower.speechDiagnostics.tracks.first?.state == .stalled)
+        #expect(try !follower.step())
+        #expect(follower.speechDiagnostics.level == .full)
+        try FileManager.default.moveItem(at: temporary, to: file)
+        while try follower.step() {}
+        #expect(follower.speechDiagnostics.tracks.first?.consumedFrames == 5 * 48_000 - 48)
+    }
+
+    @Test func decoderInFlightIncludesWaitWithoutChargingPausedTime() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440])
+        var now = 0.0
+        weak var active: SessionFollower?
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, clock: { now }, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                now += 3
+                let during = try #require(active?.speechDiagnostics)
+                #expect(during.pendingCount == 1)
+                #expect(during.oldestPendingAge == 3)
+                #expect(during.currentDecodeAge == 3)
+                #expect(during.level == .asrOnly)
+                active?.pause()
+                now += 120
+                #expect(active?.speechDiagnostics.oldestPendingAge == 3)
+                return Self.pureRecognize(tag: "test")(samples)
+            }
+        )
+        active = follower
+        #expect(try follower.step())
+        #expect(follower.speechDiagnostics.currentDecodeAge == nil)
+        #expect(follower.speechDiagnostics.level == .paused)
+        #expect(follower.speechDiagnostics.pendingCount == 1)
+        follower.resume()
+        #expect(try follower.step())
+        #expect(follower.stats.cacheHits == 1)
+        #expect(follower.speechDiagnostics.pendingCount == 0)
+        #expect(follower.speechDiagnostics.recentDecodeSecondsPerAudioSecond > 1)
+        #expect(follower.speechDiagnostics.level == .asrOnly)
+        now += 6
+        #expect(try !follower.step())
+        #expect(follower.speechDiagnostics.level == .noVoiceMatch)
+        #expect(try !follower.step())
+        #expect(follower.speechDiagnostics.level == .full)
+    }
+
     @Test func transientRecognitionErrorYieldsToPressureThenEmitsOnce() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -261,6 +406,7 @@ struct LiveTranscriptionTests {
         )
         #expect(try follower.step())
         #expect(calls == 1)
+        #expect(follower.nextPollDelay(didWork: true, interval: 0.1) == 0.1)
         #expect(collector.snapshot.isEmpty)
         follower.setSheddingLevel(.paused)
         #expect(try follower.step() == false)
@@ -329,6 +475,72 @@ struct LiveTranscriptionTests {
         #expect(!FileManager.default.fileExists(atPath: session.directory.appendingPathComponent(SegmentRecognitionCache.filename).path))
         follower.cancel()
         #expect(follower.takeVerifiedPrefixes().values.flatMap(\.segments).count >= 3)
+    }
+
+    @Test func anUnavailableEngineBacksOffAndCanRecoverWithoutLosingEarlierSpans() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: (1...10).map { Double($0) * 110 })
+        let collector = SegmentCollector()
+        var now = 0.0, available = false
+        var calls: [String: Int] = [:]
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, clock: { now }, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                let key = SegmentRecognitionCache.pcmF32Sha256(samples) ?? "invalid"
+                calls[key, default: 0] += 1
+                guard available else { throw TranscriptionFailure.runtime("temporarily unavailable") }
+                return Self.pureRecognize(tag: "live")(samples)
+            }, onSegment: { collector.append($0) }
+        )
+        try Self.drainBounded(follower)
+        let delays: [TimeInterval] = [5, 10, 20, 40, 60, 60]
+        for (index, delay) in delays.enumerated() {
+            #expect(calls.values.sorted() == Array(repeating: 2, count: 3 + index))
+            #expect(follower.nextPollDelay(didWork: true, interval: 0.1) == delay)
+            #expect(follower.speechDiagnostics.level == .asrOnly)
+            #expect(follower.speechDiagnostics.tracks.first?.state == .suspended)
+            now += delay - 1
+            #expect(try !follower.step())
+            now += 1
+            available = index == delays.count - 1
+            try Self.drainBounded(follower)
+        }
+        #expect(calls.values.sorted() == [1, 1] + Array(repeating: 2, count: 8))
+        #expect(follower.speechDiagnostics.tracks.first?.state != .suspended)
+        #expect(follower.nextPollDelay(didWork: true, interval: 0.1) == 0)
+        #expect(collector.snapshot.count == 2)
+        follower.cancel()
+        let prefixes = follower.takeVerifiedPrefixes()
+        #expect(prefixes.values.flatMap(\.segments).count == 10)
+    }
+
+    @Test func onlyAnActualPauseCanEndAnEngineBackoffEarly() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440, 550, 660, 770])
+        var calls = 0
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, clock: { 0 }, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                calls += 1
+                if calls <= 6 { throw TranscriptionFailure.runtime("unavailable") }
+                return Self.pureRecognize(tag: "live")(samples)
+            }
+        )
+        try Self.drainBounded(follower)
+        follower.resume()
+        follower.setSheddingLevel(.full)
+        #expect(try !follower.step())
+        #expect(calls == 6)
+        follower.setSheddingLevel(.paused)
+        #expect(try !follower.step())
+        follower.setSheddingLevel(.noVoiceMatch)
+        try Self.drainBounded(follower)
+        #expect(calls == 7)
+        #expect(follower.stats.segmentsRecognized == 1)
     }
 
     @Test func stopDuringRecognitionSuppressesDeliveryAndRetainsClosedSpeech() throws {
