@@ -234,6 +234,21 @@ struct CohereTests {
         #expect(engine.cacheModelIdentity == arm64CPU)
     }
 
+    @Test func reportsMetalWithoutCollapsingDeviceCacheIdentities() {
+        let backend = StubCohereBackend(output: .init(text: "", words: []))
+        for name in ["metal", "MTL0", "mtl1", "mtl12"] {
+            let engine = CohereEngine(backend: backend, selectedBackend: name)
+            #expect(engine.usesMetal)
+            #expect(engine.selectedBackend == name.lowercased())
+            #expect(engine.cacheModelIdentity == CoherePin.cacheModelIdentity(
+                runtimeIdentity: backend.runtimeIdentity, architecture: engine.architecture, backend: name
+            ))
+        }
+        for name in ["cpu", "mtl", "mtl0-other", "other"] {
+            #expect(!CohereEngine(backend: backend, selectedBackend: name).usesMetal)
+        }
+    }
+
     @Test func pinnedCoherePatchDigestsMatchPinsJson() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

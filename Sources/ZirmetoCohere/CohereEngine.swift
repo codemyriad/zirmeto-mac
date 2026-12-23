@@ -134,7 +134,10 @@ public final class CohereEngine: Sendable {
     public let architecture: String
     public let defaultLanguage: String?
 
-    public var usesMetal: Bool { selectedBackend == "metal" }
+    /// ggml names individual Metal devices MTL0, MTL1, etc. Preserve that name in the cache key.
+    public var usesMetal: Bool {
+        selectedBackend == "metal" || selectedBackend.wholeMatch(of: /mtl[0-9]+/) != nil
+    }
 
     /// Canonical cache identity for `cassini.recognition-cache.v2`, shared by both the live follower
     /// and final transcription so mismatched runtime/arch/backend caches always force fresh decoding.
