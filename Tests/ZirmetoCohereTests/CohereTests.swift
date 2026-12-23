@@ -200,7 +200,19 @@ struct CohereTests {
         let quiet = try decode()
         #expect(quiet.words?.isEmpty == true)
         #expect(SegmentRecognitionCache.entry(from: quiet, sampleCount: pcm.count) != nil)
+        // Punctuation alone has no word to time, so it must not open the CPU model.
+        for text in ["...", " \u{2026} ", "\u{3002}", "?!"] {
+            metal.output = .init(text: text, words: [])
+            let mark = try decode()
+            #expect(mark.words?.isEmpty == true)
+            #expect(SegmentRecognitionCache.entry(from: mark, sampleCount: pcm.count) != nil)
+        }
         #expect(opens == invalid.count)
+        for text in ["7", "\u{4F60}\u{597D}", "\u{645}\u{631}\u{62D}\u{628}\u{627}"] {
+            metal.output = .init(text: text, words: [])
+            #expect(try decode().text == "good")
+        }
+        #expect(opens == invalid.count + 3)
         #expect(engine.selectedBackend == "mtl0")
     }
 

@@ -223,7 +223,10 @@ public final class CohereEngine: Sendable {
     private static func timed(_ raw: CohereRawOutput, language: String?, retry: Bool) throws -> WhistleTranscript {
         let words = try CohereWords.decode(raw.words)
         let text = raw.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.isEmpty == words.isEmpty, raw.status == 0 || !words.isEmpty else {
+        // Alignment has nothing to time in "..." and returns no words for it. That is
+        // a complete result. Letters or digits without a word are a loss.
+        let speech = text.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains)
+        guard words.isEmpty ? !speech : !text.isEmpty, raw.status == 0 || !words.isEmpty else {
             throw CohereFailure.invalidWords
         }
         var result = WhistleTranscript(text: text, language: language ?? "und", words: words)
