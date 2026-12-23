@@ -224,7 +224,7 @@ public final class SegmentedAudio {
     private let directory: URL
     private let scratch: SpeechScratch
     private let stream: FileHandle
-    /// D52 M15: the recognition pass re-decodes a track without VAD, reusing the
+    /// D52 M15: for multiple sources, re-decode each track without VAD using the
     /// segments planned earlier, so only one track's scratch exists at a time.
     public convenience init(url: URL) throws { try self.init(url: url, detector: nil, precomputedPrefix: nil) }
     public convenience init(url: URL, detector: any SpeechProbabilityProvider) throws { try self.init(url: url, detector: Optional(detector), precomputedPrefix: nil) }

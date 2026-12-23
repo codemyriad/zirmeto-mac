@@ -117,6 +117,8 @@ def run(command):
 
     timeout_seconds = int(os.environ.get('ZIRMETO_CI_LOCK_SECONDS', str(DEFAULT_LOCK_SECONDS)))
 
+    run_seconds = int(os.environ.get('ZIRMETO_CI_RUN_SECONDS', '0')) or None
+
     def interrupted(signum, _frame):
         raise SystemExit(128 + signum)
 
@@ -172,7 +174,12 @@ def run(command):
                 child_env.update(CASSINI_HEAVY_LOCK_HELD='1', CASSINI_HEAVY_SLOT=slot,
                                  CASSINI_HEAVY_LOCK_ROOT=str(root))
             process = subprocess.Popen(command, start_new_session=True, env=child_env)
-            status = process.wait()
+            try:
+                status = process.wait(timeout=run_seconds)
+            except subprocess.TimeoutExpired:
+                print(f'Command timed out after {run_seconds}s holding the host lock',
+                      file=sys.stderr, flush=True)
+                return 124  # The cancellation path below reaps children before unlocking.
             return status if status >= 0 else 128 - status
         finally:
             # Cancellation must not free the lock while an owned compiler/test

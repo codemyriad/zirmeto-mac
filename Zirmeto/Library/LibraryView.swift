@@ -51,8 +51,6 @@ struct LibraryView: View {
     @State private var floatingSidebarCloseToken = 0
     @State private var windowRef = LibraryWindowRef()
     @State private var contextMenuMeetingKey: String?
-    @State private var dockedSidebarScrollState = LibrarySidebarScrollState()
-    @State private var floatingSidebarScrollState = LibrarySidebarScrollState()
     @State private var sidebarSearchPresented = false
     @State private var sidebarWidth: CGFloat = 390
     @State private var modernSidebarMounted = true
@@ -1534,7 +1532,7 @@ struct LibraryView: View {
                         }
                     )
                 } else {
-                    libraryListSidebarColumn(isFloating: isFloating)
+                    libraryListSidebarColumn()
                 }
             }
             .modifier(SidebarTopControlsModifier {
@@ -1564,12 +1562,11 @@ struct LibraryView: View {
             .selectionDisabled(true)
     }
 
-    private func libraryListSidebarColumn(isFloating: Bool) -> some View {
+    private func libraryListSidebarColumn() -> some View {
         let todayTitle = UXText.text("format.today")
         let firstGroupIsToday = store.groups.first?.title == todayTitle
         let hasLeadingImportSection = store.preferences.filter == .all && !importer.transientItems.isEmpty && !firstGroupIsToday
         let showsStarredEmpty = store.preferences.filter == .starred && store.visibleMeetings.isEmpty
-        let scrollState = isFloating ? floatingSidebarScrollState : dockedSidebarScrollState
         return ScrollViewReader { proxy in
             ZStack {
                 List(selection: Binding(get: { store.selectedKeys }, set: {
@@ -1659,24 +1656,7 @@ struct LibraryView: View {
                 .listStyle(.plain)
                 .contentMargins(.horizontal, 0, for: .scrollContent)
                 .scrollContentBackground(.hidden)
-                .onScrollGeometryChange(for: LibrarySidebarScrollState.self) { geometry in
-                    let rawTop = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
-                    let quantizedTop: CGFloat = rawTop <= 1 ? 0 : min(20, (rawTop * 2).rounded() / 2)
-                    return LibrarySidebarScrollState(
-                        hasContentBelow: geometry.contentSize.height - geometry.visibleRect.maxY > 1,
-                        topScrollOffset: quantizedTop
-                    )
-                } action: { _, next in
-                    if isFloating {
-                        if floatingSidebarScrollState != next { floatingSidebarScrollState = next }
-                    } else {
-                        if dockedSidebarScrollState != next { dockedSidebarScrollState = next }
-                    }
-                }
-                .modifier(SidebarBottomScrollEdgeModifier(
-                    hasContentBelow: scrollState.hasContentBelow,
-                    topScrollOffset: scrollState.topScrollOffset
-                ))
+                .modifier(SidebarBottomScrollEdgeModifier())
                 .accessibilityLabel(UXText.text("library.listPane.a11y"))
                 .modifier(SidebarDropFooterModifier {
                     LibraryDropHintFooter(entered: dropState.showsWindowOutline)
@@ -2028,11 +2008,6 @@ private struct FloatingSidebarEscapeMonitor: NSViewRepresentable {
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         coordinator.removeMonitor()
     }
-}
-
-private struct LibrarySidebarScrollState: Equatable {
-    var hasContentBelow = false
-    var topScrollOffset: CGFloat = 0
 }
 
 private struct LegacyRecordPillButtonStyle: ButtonStyle {

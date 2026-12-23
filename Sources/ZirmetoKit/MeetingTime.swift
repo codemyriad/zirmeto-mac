@@ -77,9 +77,22 @@ public struct MeetingTime: Sendable, Equatable {
         if let label=meeting?.recordedAtLocal,isValidLocalLabel(label) {return .init(source:.recordedAtLocal,value:label)}
         return nil
     }
+    private final class LockedISO8601Formatter: @unchecked Sendable {
+        private let lock = NSLock()
+        private let formatter: ISO8601DateFormatter
+        init() {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            self.formatter = formatter
+        }
+        func string(from date: Date) -> String {
+            lock.withLock { formatter.string(from: date) }
+        }
+    }
+    private static let utcFormatter = LockedISO8601Formatter()
     public static func utcString(_ date:Date) -> String {
-        let f=ISO8601DateFormatter();f.formatOptions=[.withInternetDateTime,.withFractionalSeconds]
-        f.timeZone=TimeZone(secondsFromGMT:0);return f.string(from:date)
+        utcFormatter.string(from: date)
     }
     private static func trimmed(_ value:String) -> String {value.trimmingCharacters(in:.whitespacesAndNewlines)}
     /// Legacy DATE accepts the pinned reference reader's spaces and surrounding whitespace.

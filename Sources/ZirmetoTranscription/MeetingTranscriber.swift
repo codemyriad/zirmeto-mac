@@ -473,8 +473,7 @@ public enum MeetingTranscriber {
             // another/unknown recognizer's words to the selected model.
             let resumes = ([.queued,.running].contains(meeting.state.transcript) || meeting.transcriptPaused) && meeting.transcriptModel == model
             let previous = resumes ? meeting.writtenTranscriptItems : [] // D24: never merged ids
-            let currentSavedVoices = diarization?.currentSavedVoices() ?? []
-            let canMatchVoices = diarization?.voiceBackend != nil && !currentSavedVoices.isEmpty
+            let canMatchVoices = diarization?.voiceBackend != nil && diarization?.currentSavedVoices().isEmpty == false
 
             let initialLayoutInputs: [D24Diarization.GroupTrackInput]
             if received {
@@ -635,6 +634,9 @@ public enum MeetingTranscriber {
             // D55 (M9): an unknown offset is placed at 0 and flagged on this attempt. D57: a silent
             // track is never placed, so it never sets the flag.
             var assumedZero = false
+            // Only a single source at time zero can back every stage without keeping
+            // another track or a separate time-aligned speaker mix on disk (M15).
+            var singleSource: SegmentedAudio?
             progressEmitter.updatePreparing(completedTracks: 0, totalTracks: sources.count)
             for (sourceIndex, (url, id, kind, recorded, sourceTrackID, _, gaps, participantName)) in sources.enumerated() {
                 defer {
@@ -661,6 +663,7 @@ public enum MeetingTranscriber {
                 }
                 let prefix = canonicalTrackPath.flatMap { precomputedPrefixes[$0] } ?? precomputedPrefixes[url.path]
                 let audio = try SegmentedAudio(url: url, detector: detector, precomputedPrefix: prefix)
+                if sources.count == 1, startSample == 0 { singleSource = audio }
                 var segments = audio.segments
                 var kept = audio.sampleCount > 0 ? [0..<audio.sampleCount] : []
                 // D49/D33 seams and D52.2 presence: audio outside this source's ownership,
@@ -681,7 +684,7 @@ public enum MeetingTranscriber {
                 let active = meter.active()
                 let plannedTrack = Track(url: url, sampleCount: audio.sampleCount, speaker: speaker, startSample: startSample, segments: segments, id: id, kept: kept, active: active)
                 tracks.append(plannedTrack)
-                // The planning scratch is released here (end of scope), before the next track.
+                // Release planning audio before the next track in multi-source sessions.
             }
             let silent = Set(silentTracks)
             var listed = Set<String>()
@@ -705,6 +708,7 @@ public enum MeetingTranscriber {
             var remaining = tracks.reduce(0.0) { sum, track in sum + track.segments.reduce(0.0) { $0 + Double($1.endSample - $1.startSample) / 16000 } }
             let reference: [String:Any] = ["kind":"sidecar", "file":"transcript.json", "format":ZirmetoReader.wordsFormat]
             var fallbackDecisions: [[String:Any]] = []
+            var untimedPassages: [[String:Any]] = []
             var completedRevision: Int64?
             func publish(status: String) throws {
                 let ordered = TranscriptQuoteNormalizer.normalize(progress.published(items,complete:status == "done"))
@@ -791,6 +795,9 @@ public enum MeetingTranscriber {
                             writing["recognitionFallback"] = ["method":"vadFreeWindows","windowMs":RecognitionFallback.window*1000/RecognitionFallback.rate,
                                 "overlapMs":RecognitionFallback.overlap*1000/RecognitionFallback.rate,"tracks":fallbackDecisions]
                         }
+                        // Passages with recognized text but no word times: their words can be missing from the
+                        // transcript. Additive, not displayed; replaced each attempt, omitted when empty.
+                        if untimedPassages.isEmpty { writing.removeValue(forKey:"untimedPassages") } else { writing["untimedPassages"] = untimedPassages }
                         // D56: the tracks this attempt left out as silent; replaced each attempt, omitted when empty.
                         if silentTracks.isEmpty { writing.removeValue(forKey:"silentTracks") } else { writing["silentTracks"] = silentTracks }
                         // D55 (M9): replaced with each attempt; absent unless an offset was assumed.
@@ -852,10 +859,12 @@ public enum MeetingTranscriber {
                     let result = try recognize(samples)
                     if cohereProfile == nil, ["auto","und",""].contains(language) { language = result.language }
                     out = try Self.clamped(result.words ?? [], startMs: start, lengthMs: length)
+                    if result.lostEveryWord, untimedPassages.count < 1000 {
+                        untimedPassages.append(["trackId": track.id, "startMs": start, "durationMs": length])
+                    }
                     if let key = cached?.key,
                        let entry = SegmentRecognitionCache.entry(from: result, sampleCount: samples.count) {
-                        recognitionCache.insert(key: key, entry: entry)
-                        try? recognitionCache.saveAtomically(to: directory)
+                        recognitionCache.record(key: key, entry: entry, in: directory)
                     }
                 }
                 let speech = Double(samples.count) / 16000
@@ -896,10 +905,10 @@ public enum MeetingTranscriber {
                     if waiting.remove(index) != nil { progress.finish(track:index) }
                 }
             }
-            /// One track's VAD pass. The track's scratch is released when this returns (M15).
+            /// One track's VAD pass. Multi-source meetings release the track here (M15).
             func vadPass(_ index: Int) throws {
                 let track = tracks[index], person = track.speaker.id
-                let audio = try SegmentedAudio(url: track.url)
+                let audio = try singleSource ?? SegmentedAudio(url: track.url)
                 guard audio.sampleCount == track.sampleCount else { throw TranscriptionFailure.audioFormat }
                 if candidate[person] == true && !released.contains(person) { held[index] = [] }
                 for segment in track.segments {
@@ -916,7 +925,7 @@ public enum MeetingTranscriber {
             /// R71 windows of one track of a firing person, decoded and merged across seams.
             func fallbackWords(_ index: Int) throws -> [RecognitionFallback.Word] {
                 let track = tracks[index]
-                let audio = try SegmentedAudio(url: track.url)
+                let audio = try singleSource ?? SegmentedAudio(url: track.url)
                 guard audio.sampleCount == track.sampleCount else { throw TranscriptionFailure.audioFormat }
                 let windows = RecognitionFallback.fallbackWindows(kept:track.kept,active:track.active)
                 remaining += Double(windows.reduce(0) { $0 + $1.count }) / 16000
@@ -982,7 +991,7 @@ public enum MeetingTranscriber {
 
             func makeGroupBuffer(for members: [Track]) throws -> D24Diarization.GroupPCMBuffer {
                 if members.count == 1, members[0].startSample == 0 {
-                    let singleAudio = try SegmentedAudio(url: members[0].url)
+                    let singleAudio = try singleSource ?? SegmentedAudio(url: members[0].url)
                     return D24Diarization.GroupPCMBuffer(singleAudio: singleAudio)
                 } else {
                     return try D24Diarization.GroupPCMBuffer(
@@ -1212,7 +1221,10 @@ public enum MeetingTranscriber {
 
             // D25: Run saved-voice matching once across all collected prints in the meeting so
             // rivalry protection spans across groups.
-            if !voiceMatchPrints.isEmpty, !currentSavedVoices.isEmpty {
+            // The person using the app may have renamed or forgotten someone while
+            // this worker was transcribing. Only match against voices still saved.
+            if !voiceMatchPrints.isEmpty, let currentSavedVoices = diarization?.currentSavedVoices(),
+               !currentSavedVoices.isEmpty {
                 let voicesById = Dictionary(uniqueKeysWithValues: currentSavedVoices.map { ($0.id, $0) })
                 for match in VoiceMatcher.assign(voiceMatchPrints, voices: currentSavedVoices) where match.automatic {
                     guard let voice = voicesById[match.voiceID] else { continue }
