@@ -12,7 +12,7 @@ import ZirmetoWhistle
 /// carries `MeetingResampler`, `SileroInputHighPass`, `SpeechDetector`, and `SpeechGate` state
 /// per track across incremental reads without re-decoding prefixes, schedules ready blocks fairly
 /// across simultaneous tracks in earliest-session-time order, and writes closed segment results
-/// atomically to `.recognition-cache.json` without ever acquiring `.transcription.lock`.
+/// to the private v2 snapshot and journal without ever acquiring `.transcription.lock`.
 public final class SessionFollower {
     public struct Stats: Equatable, Sendable {
         public var tracksFollowed: Int = 0
@@ -555,9 +555,7 @@ public final class SessionFollower {
             else { return .advance }
             key = derived
             entry = decoded
-            cache.insert(key: key, entry: entry)
-            // Atomic write without `.transcription.lock`; failure is non-fatal for capture.
-            try? cache.saveAtomically(to: directory)
+            cache.record(key: key, entry: entry, in: directory)
         }
         // A successful in-flight call can warm the cache, but wait for resume before live delivery.
         guard !isCancelled && !isPaused else { return .retryLater }
@@ -943,6 +941,8 @@ public final class SessionFollowerController: @unchecked Sendable {
         guard let current = active else { return }
         active = nil
         current.box.follower.cancel()
+        // The final pass can open or remove the same work files immediately
+        // after this returns. Finish any live append before handing them over.
         current.box.done.wait()
         if savePrefixes {
             let snapshots = current.box.follower.takeLiveDiarizationSnapshots()

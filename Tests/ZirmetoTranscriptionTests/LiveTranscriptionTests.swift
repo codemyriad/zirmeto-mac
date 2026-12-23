@@ -451,6 +451,33 @@ struct LiveTranscriptionTests {
         #expect(prefixes.values.flatMap(\.segments).count == 3)
     }
 
+    @Test func cancellationDuringRecognitionCannotAppendAnEntryAfterStop() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440, 660])
+        let collector = SegmentCollector()
+        var calls = 0
+        weak var ref: SessionFollower?
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                calls += 1
+                if calls == 2 { ref?.cancel() }
+                return Self.pureRecognize(tag: "live")(samples)
+            },
+            onSegment: { collector.append($0) }
+        )
+        ref = follower
+        try Self.drainBounded(follower)
+        #expect(calls == 2)
+        #expect(collector.snapshot.count == 1)
+        let saved = SegmentRecognitionCache.Store.load(directory: session.directory, modelIdentity: WhistleAssets.modelIdentity)
+        #expect(saved.count == 1)
+        let log = session.directory.appendingPathComponent(SegmentRecognitionCache.journalFilename)
+        #expect(!FileManager.default.fileExists(atPath: log.path))
+    }
+
     @Test func failingLiveRecognizerStopsAfterThreeDistinctSpansAndHandsOff() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

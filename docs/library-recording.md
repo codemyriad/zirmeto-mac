@@ -18,6 +18,20 @@ until completion. The Library supplies both recording and saving activity (D2).
 Stop-and-keep and Quit wait for finalization; cancelling a pending permission start
 cannot create a late recording. The saved hook is ready for W3-3's serial queue.
 
+## Recognition during recording
+
+The Mac follower and the final pass share a private cache in the recording’s work directory. The first closed segment creates a regular v2 `.recognition-cache.json` snapshot. The Library can still recognize paused work from this file. Further segments append to `.recognition-cache.journal`. Each frame contains a four-byte little-endian length, a JSON object with one segment and a SHA-256 checksum over the snapshot digest and the object’s bytes. The two files share the 16 MiB and 100,000-entry limits.
+
+On reopen, read only the complete, valid prefix. The next cache miss after a torn frame compacts that prefix and the new entry into an atomic snapshot. A stale journal cannot be applied to a different snapshot. The journal uses ordinary writes so a system power loss can cost recent cache hits. The original audio stays authoritative. Stop reruns placement, speaker assignment, language and formatting and decodes each miss. Completion removes both work files.
+
+Run `swift test --filter HeadStartVectorTests` and `swift test --filter HeadStartPrecomputeEquivalenceTests` to check recovery and final output. The fixed-size two-word fixture produced these cumulative file payload sizes with Swift 6.0.3 on Linux. The original counting sink encoded the entire v2 map after each insertion. The incremental path wrote one snapshot and one frame per subsequent segment.
+
+| Segments | Previous bytes | Current bytes | Previous snapshot encodes | Current snapshot encodes |
+|---:|---:|---:|---:|---:|
+| 100 | 1,169,200 | 26,740 | 100 | 1 |
+| 500 | 28,846,000 | 133,540 | 500 | 1 |
+| 1,000 | 115,192,000 | 267,040 | 1,000 | 1 |
+
 ## Verification
 
 Offline production-writer tests verify canonical folder names, schema/permissions,
