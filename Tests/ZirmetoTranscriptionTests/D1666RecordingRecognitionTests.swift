@@ -81,7 +81,7 @@ struct D1666RecordingRecognitionTests {
         return session.directory
     }
 
-    private func transcribe(meetingDir: URL, voicesDir: URL) throws {
+    private func transcribe(meetingDir: URL, voicesDir: URL, duringRecognition: () throws -> Void = {}) throws {
         let context = MeetingTranscriber.FinalDiarizationContext(
             diarizer: TwoSpeakerDiarizer(),
             voiceBackend: SyntheticVoiceBackend(),
@@ -94,6 +94,7 @@ struct D1666RecordingRecognitionTests {
             initialETA: 0.1,
             diarization: context,
             recognize: { samples in
+                try duringRecognition()
                 let dur = Double(samples.count) / 16_000.0
                 return WhistleTranscript(
                     text: "hello there",
@@ -105,6 +106,49 @@ struct D1666RecordingRecognitionTests {
                 )
             }
         )
+    }
+
+    @Test(arguments: [false, true])
+    func useTheLatestSavedVoiceWhenTranscriptionFinishes(forget: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let library = root.appendingPathComponent("Library")
+        let voices = root.appendingPathComponent("voices")
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: voices, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // Prepare real store snapshots. Replace the worker's copy during recognition
+        // to reproduce an edit from the app without depending on thread timing.
+        let source = root.appendingPathComponent("source")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let store = SavedVoicesStore(directory: source)
+        let voiceID = try await store.enroll(
+            name: "Alice", embedding: SyntheticVoiceBackend.unitVector(axis: 7), seconds: 5.0,
+            generation: try await store.snapshot().generation, into: nil
+        )
+        let stored = source.appendingPathComponent("people.json")
+        let active = voices.appendingPathComponent("people.json")
+        try FileManager.default.copyItem(at: stored, to: active)
+        if forget {
+            try await store.forget(voiceID)
+        } else {
+            try await store.rename(voiceID, to: "Alice Smith")
+        }
+        let updated = try Data(contentsOf: stored)
+        #expect(SavedVoicesStore.readVoicesReadOnly(directory: voices).map(\.name) == ["Alice"])
+        let meeting = try makeTwoSpeakerMeeting(in: library, title: "During transcription")
+        var changed = false
+        try transcribe(meetingDir: meeting, voicesDir: voices) {
+            guard !changed else { return }
+            try updated.write(to: active, options: .atomic)
+            changed = true
+        }
+        #expect(changed)
+        let finished = try #require(LibraryScanner(root: library).scan().meetings.first)
+        #expect(finished.state.transcript == .done)
+        #expect(finished.speakers.count == 2)
+        #expect(finished.speakers.compactMap(\.name) == (forget ? [] : ["Alice Smith"]))
+        #expect(finished.speakers.filter { $0.provenance == .recognised }.count == (forget ? 0 : 1))
     }
 
     @Test func twoSpeakerRecordingEnrollsRecognizesAfterRestartAndRespectsForget() async throws {

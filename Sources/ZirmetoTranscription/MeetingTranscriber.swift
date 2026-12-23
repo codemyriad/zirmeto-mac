@@ -473,8 +473,7 @@ public enum MeetingTranscriber {
             // another/unknown recognizer's words to the selected model.
             let resumes = ([.queued,.running].contains(meeting.state.transcript) || meeting.transcriptPaused) && meeting.transcriptModel == model
             let previous = resumes ? meeting.writtenTranscriptItems : [] // D24: never merged ids
-            let currentSavedVoices = diarization?.currentSavedVoices() ?? []
-            let canMatchVoices = diarization?.voiceBackend != nil && !currentSavedVoices.isEmpty
+            let canMatchVoices = diarization?.voiceBackend != nil && diarization?.currentSavedVoices().isEmpty == false
 
             let initialLayoutInputs: [D24Diarization.GroupTrackInput]
             if received {
@@ -1212,7 +1211,10 @@ public enum MeetingTranscriber {
 
             // D25: Run saved-voice matching once across all collected prints in the meeting so
             // rivalry protection spans across groups.
-            if !voiceMatchPrints.isEmpty, !currentSavedVoices.isEmpty {
+            // The person using the app may have renamed or forgotten someone while
+            // this worker was transcribing. Only match against voices still saved.
+            if !voiceMatchPrints.isEmpty, let currentSavedVoices = diarization?.currentSavedVoices(),
+               !currentSavedVoices.isEmpty {
                 let voicesById = Dictionary(uniqueKeysWithValues: currentSavedVoices.map { ($0.id, $0) })
                 for match in VoiceMatcher.assign(voiceMatchPrints, voices: currentSavedVoices) where match.automatic {
                     guard let voice = voicesById[match.voiceID] else { continue }
