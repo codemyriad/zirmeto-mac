@@ -267,11 +267,30 @@ struct LiveTranscriptionTests {
         #expect(observe(0) == .asrOnly)
         progress.pending(count: 0, since: nil)
         #expect(observe(0) == .noVoiceMatch)
-        #expect(observe(0) == .noVoiceMatch)
+        #expect(observe(0) == .full)
+        #expect(observe(24_000) == .noVoiceMatch)
         // A single outlier drops out of the eight-call window.
         for _ in 0..<8 { progress.decode(samples: 16_000) { now += 0.125 } }
         #expect(progress.snapshot(resource: .full).recentDecodeSecondsPerAudioSecond == 0.125)
         #expect(observe(0) == .full)
+    }
+
+    @Test func anExpensiveShortAnswerOnlySlowsSpeakerWorkWhileThereIsALag() {
+        var now = 0.0
+        let backlog = LiveSpeechBacklog(clock: { now })
+        backlog.decode(samples: 8_000) { now += 0.5 }
+        func observe(_ frames: Int) -> LiveSheddingLevel {
+            backlog.observe([.init(committedFrames: frames, readableFrames: frames,
+                                  consumedFrames: 0, sampleRate: 16_000, state: .catchingUp)])
+            return backlog.snapshot(resource: .full).level
+        }
+        #expect(observe(0) == .full)
+        #expect(observe(16_000) == .asrOnly)
+        #expect(observe(0) == .noVoiceMatch)
+        #expect(observe(0) == .full)
+        #expect(backlog.snapshot(resource: .full).recentDecodeSecondsPerAudioSecond == 1)
+        now += 6
+        #expect(observe(16_000) == .noVoiceMatch)
     }
 
     @Test func followerSeparatesSilenceStallLookaheadAndIntentionalPause() throws {
@@ -480,6 +499,8 @@ struct LiveTranscriptionTests {
         for (index, delay) in delays.enumerated() {
             #expect(calls.values.sorted() == Array(repeating: 2, count: 3 + index))
             #expect(follower.nextPollDelay(didWork: true, interval: 0.1) == delay)
+            #expect(follower.speechDiagnostics.level == .asrOnly)
+            #expect(follower.speechDiagnostics.tracks.first?.state == .suspended)
             now += delay - 1
             #expect(try !follower.step())
             now += 1
@@ -487,6 +508,7 @@ struct LiveTranscriptionTests {
             try Self.drainBounded(follower)
         }
         #expect(calls.values.sorted() == [1, 1] + Array(repeating: 2, count: 8))
+        #expect(follower.speechDiagnostics.tracks.first?.state != .suspended)
         #expect(follower.nextPollDelay(didWork: true, interval: 0.1) == 0)
         #expect(collector.snapshot.count == 2)
         follower.cancel()

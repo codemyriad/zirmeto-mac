@@ -6,7 +6,7 @@ import Foundation
 public struct LiveSpeechDiagnostics: Equatable, Sendable {
     public struct Track: Equatable, Sendable {
         public enum State: Equatable, Sendable {
-            case catchingUp, waiting, quiet, stalled, paused
+            case catchingUp, waiting, quiet, stalled, paused, suspended
         }
         public let committedFrames: Int
         public let readableFrames: Int
@@ -36,6 +36,7 @@ final class LiveSpeechBacklog: @unchecked Sendable {
     private let clock: () -> TimeInterval
     private var pausedAt: TimeInterval?
     private var pausedDuration: TimeInterval = 0
+    private var suspended = false
     private var oldest: TimeInterval?
     private var decoding: TimeInterval?
     private var costs: [(duration: TimeInterval, audio: TimeInterval, end: TimeInterval)] = []
@@ -55,6 +56,10 @@ final class LiveSpeechBacklog: @unchecked Sendable {
                 pausedAt = nil
             }
         }
+    }
+
+    func setSuspended(_ value: Bool) {
+        lock.withLock { suspended = value }
     }
 
     func pending(count: Int, since: TimeInterval?) {
@@ -102,7 +107,9 @@ final class LiveSpeechBacklog: @unchecked Sendable {
             measurements.maximumLag = lag
             measurements.tracks = Array(tracks.prefix(16))
             let age = oldest.map { max(0, instant - $0) } ?? 0
-            let cost = recentCost(at: instant)
+            // Decoding one short reply can take as long as speaking it. Its
+            // cost only predicts pressure while there is work to catch up on.
+            let cost = lag > 0.25 || age > 0.1 ? recentCost(at: instant) : 0
             if lag >= 2 || age >= 0.75 || cost >= 1 {
                 limit = .asrOnly
             } else if limit == .asrOnly {
@@ -126,6 +133,10 @@ final class LiveSpeechBacklog: @unchecked Sendable {
             if pausedAt != nil || resource == .paused {
                 result.level = .paused
                 for i in result.tracks.indices { result.tracks[i].state = .paused }
+            } else if suspended {
+                // Track counts are frozen at the last observation during backoff.
+                result.level = max(result.level, .asrOnly)
+                for i in result.tracks.indices { result.tracks[i].state = .suspended }
             } else if oldest != nil || decoding != nil {
                 result.level = max(result.level, .asrOnly)
             }

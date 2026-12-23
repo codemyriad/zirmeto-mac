@@ -475,6 +475,14 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         var totalSamples: Int = 0
         var pcmHasher = SHA256()
         var processedUpToSample: Int = 0
+        var continuousFromSample: Int = 0
+        func finishedWindow(start: Int, end: Int) {
+            if start > processedUpToSample {
+                continuousFromSample = start
+                wasInterrupted = true
+            }
+            processedUpToSample = end
+        }
         var nextWindowEndSample: Int
         var wasShed = false
         var wasInterrupted = false
@@ -586,7 +594,13 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         guard let state = tracks[trackId], !state.pendingMerges.isEmpty else { return [] }
         let merges = state.pendingMerges
         state.pendingMerges.removeAll(keepingCapacity: true)
-        return merges
+        // A voice can change while an assignment is waiting for resume.
+        return merges.map { merge in
+            guard let current = state.speakersByCluster.values.first(where: { $0.id == merge.to.id }) else {
+                return merge
+            }
+            return LiveSpeakerMerge(fromSpeakerId: merge.fromSpeakerId, to: current)
+        }
     }
 
     /// Returns the current live speaker (possibly `.auto` matched via CAM++) for a
@@ -680,6 +694,20 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         return refreshSavedVoicesLocked()
     }
 
+    /// Read the current names for a deferred result without another model
+    /// call. The assignment can span tracks, some of which may have changed.
+    func resumedUpdates(for deferred: [LiveSpeakerInfo]) -> [LiveSpeakerInfo] {
+        lock.lock()
+        defer { lock.unlock() }
+        let changed = refreshSavedVoicesLocked()
+        var current: [String: LiveSpeakerInfo] = [:]
+        for state in tracks.values {
+            for speaker in state.speakersByCluster.values { current[speaker.id] = speaker }
+        }
+        for state in singleSpeakerStates.values { current[state.currentSpeaker.id] = state.currentSpeaker }
+        return (deferred + changed).compactMap { current.removeValue(forKey: $0.id) }
+    }
+
     /// Appends newly resampled 16 kHz mono samples for a mixed track, running rolling
     /// Sortformer windows and opportunistic CAM++ matching according to `sheddingLevel`.
     /// Returns any newly created or retroactively relabeled speakers.
@@ -725,17 +753,18 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         return state
     }
 
-    /// The follower keeps one window and one stride at most. When speech or
-    /// the host wins a prolonged contest, old windows are disposable.
-    func stageSamples(_ samples: [Float], for trackId: String, level: LiveSheddingLevel) {
+    /// Keep a full window and one extra stride while speech catches up.
+    func stageSamples(_ samples: [Float], for trackId: String, resource: LiveSheddingLevel) {
         lock.lock()
         defer { lock.unlock() }
         guard diarizer != nil, !samples.isEmpty else { return }
         let state = ingestLocked(samples, for: trackId)
-        if !level.allowsDiarization { state.wasShed = true }
-        // A short read ahead of the boundary must not evict the start of the
-        // pending window. Beyond one stride, advance and mark the gap below.
         trimPCMBufferLocked(state, extra: config.stepSamples)
+        // A short wait can leave every window available. Mark an explicit
+        // resource restriction or an actual gap, even if Stop arrives now.
+        if !resource.allowsDiarization || state.pcmBufferStartSample > state.nextWindowEndSample - config.windowSamples {
+            state.wasShed = true
+        }
     }
 
     /// nil means no work. A non-nil result consumes the entire poll's optional
@@ -798,7 +827,7 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
                     sheddingLevel: sheddingLevel
                 )
                 updatedSpeakers.append(contentsOf: created)
-                state.processedUpToSample = windowEnd
+                state.finishedWindow(start: windowStart, end: windowEnd)
                 state.nextWindowEndSample = windowEnd + config.stepSamples
                 if oneWindow { break }
             } catch {
@@ -842,7 +871,7 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
                 state: state,
                 sheddingLevel: sheddingLevel
             ))
-            state.processedUpToSample = windowEnd
+            state.finishedWindow(start: windowStart, end: windowEnd)
         } catch {
             state.wasInterrupted = true
             return []
@@ -869,12 +898,14 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
     }
 
     /// Returns the best-matching diarized speaker for `[startSample, endSample)` on `trackId`,
-    /// or `nil` when no diarization spans cover that range.
+    /// or `nil` until the entire line has been examined. One window may
+    /// contain only the first speaker of a longer line.
     public func speakerForSegment(trackId: String, startSample: Int, endSample: Int) -> LiveSpeakerInfo? {
         guard endSample > startSample else { return nil }
         lock.lock()
         defer { lock.unlock() }
-        guard let state = tracks[trackId], !state.spans.isEmpty else { return nil }
+        guard let state = tracks[trackId], !state.spans.isEmpty,
+              state.continuousFromSample <= startSample, state.processedUpToSample >= endSample else { return nil }
 
         var overlapByCluster: [Int32: Int] = [:]
         for span in state.spans {

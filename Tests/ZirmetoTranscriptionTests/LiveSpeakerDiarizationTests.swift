@@ -852,6 +852,176 @@ struct LiveSpeakerDiarizationTests {
         #expect(follower.takeVerifiedPrefixes().values.flatMap(\.segments).count == 1)
     }
 
+    @Test(arguments: ["window", "rename", "forget"])
+    func resumeAppliesCompletedWorkToTheOriginalLineWithCurrentNames(during: String) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("sys.wav")
+        var wave = [Float](repeating: 0, count: 8_000)
+        wave += [Float](repeating: 0.3, count: 16_000)
+        wave += [Float](repeating: 0, count: 16_000)
+        try Self.writeWAV(url: url, samples: wave)
+        let track = RecordingTrack(id: "sys", label: "System", kind: "system", file: "sys.wav",
+                                   sampleRate: 16_000, channels: 1, startOffsetMs: 0, frames: UInt64(wave.count))
+        try Self.writeSessionJSON(directory: dir, id: UUID(), tracks: [track])
+        let voicesDirectory = dir.appendingPathComponent("voices", isDirectory: true)
+        try FileManager.default.createDirectory(at: voicesDirectory, withIntermediateDirectories: true)
+        let voices = SavedVoicesStore(directory: voicesDirectory)
+        let initial = try await voices.snapshot()
+        let embedding = Self.unitVector(axis: 0)
+        let id = try await voices.enroll(
+            name: "Alex", embedding: embedding, seconds: 5, generation: initial.generation,
+            clip: VoiceClip(meeting: UUID().uuidString, speaker: "others~1", startMs: 0, endMs: 5000)
+        )
+        let saved = try await voices.snapshot()
+        weak var active: SessionFollower?
+        let diarizer = MockDiarizerBackend { samples in
+            if during == "window" { active?.pause() }
+            return [.init(startSample: 0, endSample: samples.count, speakerCluster: 0)]
+        }
+        let voice = MockVoiceEmbeddingBackend { _ in
+            if during != "window" { active?.pause() }
+            return embedding
+        }
+        let coordinator = LiveDiarizationCoordinator(
+            config: LiveDiarizationConfig(windowSamples: 32_000, stepSamples: 16_000,
+                                          minCleanSpeechSamplesForVoiceMatch: 16_000),
+            diarizer: diarizer, voiceBackend: voice, savedVoices: saved.voices,
+            voicesDirectory: voicesDirectory, uiLanguage: .en
+        )
+        let store = LiveTranscriptStore()
+        let key = dir.path
+        let follower = try SessionFollower(
+            directory: dir, modelIdentity: "paused-speakers", maxBlockFrames: 128_000,
+            diarizationCoordinator: coordinator, clock: { 0 },
+            makeDetector: { ConstantSpeechDetector() },
+            recognize: { _ in WhistleTranscript(text: "Hello", language: "en", words: []) },
+            onSegment: { store.append($0, for: key) },
+            onSpeakerUpdate: { speaker in
+                #expect(speaker.name != "Alex")
+                store.updateSpeaker(speaker, for: key)
+            },
+            onSegmentSpeakerReassignment: { store.reassignSegmentSpeakers($0, for: key) }
+        )
+        active = follower
+        for _ in 0..<6 where !follower.isPaused { _ = try follower.step() }
+        try #require(follower.isPaused)
+        let first = try #require(store.snapshot(for: key).first)
+        #expect(diarizer.callCount == 1)
+        if during == "window" {
+            #expect(first.speakerId == "others")
+        } else {
+            #expect(voice.callCount == 1)
+            if during == "rename" { try await voices.rename(id, to: "Sam") }
+            else { try await voices.forget(id) }
+        }
+
+        // Grow past the retained speaker window, with a second closed line.
+        wave += [Float](repeating: 0, count: 64_000)
+        wave += [Float](repeating: 0.4, count: 16_000)
+        wave += [Float](repeating: 0, count: 16_000)
+        try Self.writeWAV(url: url, samples: wave)
+        #expect(try !follower.step())
+        follower.setSheddingLevel(.asrOnly)
+        #expect(try follower.step())
+        #expect(follower.stats.segmentsRecognized == 1)
+        for _ in 0..<8 { if try !follower.step() { break } }
+        let lines = store.snapshot(for: key)
+        #expect(lines.count == 2)
+        let original = try #require(lines.first)
+        #expect(original.id == first.id)
+        #expect(original.speakerId == "live-sys-spk-1")
+        let current = try #require(store.resolvedSpeaker(for: original, in: key))
+        if during == "rename" {
+            #expect(current.name == "Sam")
+            #expect(current.voiceId == id)
+        } else {
+            #expect(current.provenance == .provisional)
+            #expect(current.voiceId == nil)
+        }
+        #expect(diarizer.callCount == 1)
+        #expect(voice.callCount == (during == "window" ? 0 : 1))
+    }
+
+    @Test func waitForTheWholeLineBeforeChoosingItsSpeaker() throws {
+        var call = 0
+        let diarizer = MockDiarizerBackend { _ in
+            call += 1
+            let change = call == 1 ? 24_000 : 8_000
+            return [
+                .init(startSample: 0, endSample: change, speakerCluster: 0),
+                .init(startSample: change, endSample: 32_000, speakerCluster: 1),
+            ]
+        }
+        let coordinator = LiveDiarizationCoordinator(
+            config: LiveDiarizationConfig(windowSamples: 32_000, stepSamples: 16_000), diarizer: diarizer
+        )
+        coordinator.stageSamples([Float](repeating: 0.2, count: 48_000), for: "sys", resource: .full)
+        _ = coordinator.serviceOneCall(for: "sys", level: .full)
+        let first = try #require(coordinator.speakerForSegment(trackId: "sys", startSample: 8_000, endSample: 24_000))
+        #expect(coordinator.speakerForSegment(trackId: "sys", startSample: 8_000, endSample: 48_000) == nil)
+        _ = coordinator.serviceOneCall(for: "sys", level: .full)
+        let second = try #require(coordinator.speakerForSegment(trackId: "sys", startSample: 32_000, endSample: 48_000))
+        #expect(first.id != second.id)
+        #expect(coordinator.speakerForSegment(trackId: "sys", startSample: 8_000, endSample: 48_000) == second)
+        #expect(diarizer.callCount == 2)
+    }
+
+    @Test func aDeferredWindowIsUsableUntilItsSamplesAreEvicted() throws {
+        let diarizer = MockDiarizerBackend { samples in
+            [LiveDiarizationSpan(startSample: 0, endSample: samples.count, speakerCluster: 0)]
+        }
+        let coordinator = LiveDiarizationCoordinator(
+            config: LiveDiarizationConfig(windowSamples: 16_000, stepSamples: 8_000), diarizer: diarizer
+        )
+        coordinator.stageSamples([Float](repeating: 0.2, count: 24_000), for: "sys", resource: .full)
+        #expect(coordinator.serviceOneCall(for: "sys", level: .asrOnly) == nil)
+        #expect(diarizer.callCount == 0)
+        _ = coordinator.serviceOneCall(for: "sys", level: .full)
+        let incomplete = try #require(coordinator.snapshot(for: "sys"))
+        #expect(!incomplete.wasShed)
+        #expect(incomplete.wasInterrupted)
+        _ = coordinator.serviceOneCall(for: "sys", level: .full)
+        let complete = try #require(coordinator.snapshot(for: "sys"))
+        #expect(!complete.wasShed)
+        #expect(!complete.wasInterrupted)
+        #expect(diarizer.callCount == 2)
+        coordinator.stageSamples([Float](repeating: 0.3, count: 80 * 8_000), for: "sys", resource: .full)
+        _ = coordinator.serviceOneCall(for: "sys", level: .full)
+        // Skip all expired windows in a single poll and run just one call.
+        #expect(diarizer.callCount == 3)
+        let interrupted = try #require(coordinator.snapshot(for: "sys"))
+        #expect(interrupted.wasShed && interrupted.wasInterrupted)
+        // The recovered window begins at 640,000. A line crossing the gap
+        // must keep its track label even if the visible tail has a speaker.
+        #expect(coordinator.speakerForSegment(trackId: "sys", startSample: 636_000, endSample: 655_000) == nil)
+        #expect(coordinator.speakerForSegment(trackId: "sys", startSample: 640_000, endSample: 655_000) != nil)
+    }
+
+    @Test func delayedSingleVoiceMatchingUsesABoundedClip() throws {
+        let voice = MockVoiceEmbeddingBackend { clip in
+            #expect(clip.count == 32_000)
+            return Self.unitVector(axis: 1)
+        }
+        let coordinator = LiveDiarizationCoordinator(
+            config: LiveDiarizationConfig(minCleanSpeechSamplesForVoiceMatch: 16_000, maxVoiceClipSamples: 32_000),
+            voiceBackend: voice, savedVoices: [Self.savedVoice(id: "v-alex", name: "Alex", axis: 1, slot: 1)]
+        )
+        let speaker = LiveSpeakerInfo(id: "remote", name: "Others", provenance: .track, colourIndex: 0)
+        for _ in 0..<10 {
+            _ = coordinator.appendSingleSpeakerVoiceSamples(
+                [Float](repeating: 0.3, count: 16_000), for: "remote", speaker: speaker,
+                sheddingLevel: .noVoiceMatch
+            )
+        }
+        #expect(voice.callCount == 0)
+        let changes = try #require(coordinator.serviceOneCall(for: "remote", level: .full))
+        #expect(changes.contains { $0.name == "Alex" })
+        #expect(coordinator.serviceOneCall(for: "remote", level: .full) == nil)
+        #expect(voice.callCount == 1)
+    }
+
     @Test func earlyShortUtterancesReceiveRetroactiveDiarizedSpeakerReassignmentPreservingSegmentIDs() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zirmeto-early-relabel-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

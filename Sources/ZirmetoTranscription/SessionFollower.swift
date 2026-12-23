@@ -162,7 +162,11 @@ public final class SessionFollower {
     // Owned by the serial follower. A cache hit gives no evidence that the recognizer recovered.
     private var consecutiveFailedSegments = 0
     private static let backoff: [TimeInterval] = [5, 10, 20, 40, 60]
-    private var suspendedUntil: TimeInterval?
+    private var suspendedUntil: TimeInterval? {
+        didSet {
+            if (oldValue == nil) != (suspendedUntil == nil) { backlog.setSuspended(suspendedUntil != nil) }
+        }
+    }
     private var recognitionSuspended: Bool { suspendedUntil != nil }
     private var retryOnNextPoll = false
     public private(set) var stats = Stats()
@@ -328,6 +332,15 @@ public final class SessionFollower {
         refreshManifest()
         if isCancelled || isPaused { return false }
 
+        // Deliver an already finished call before new audio can age a waiting
+        // line out of its window. Never replay a name saved before the pause.
+        if let result = deferredSpeakerResult, let coordinator = diarizationCoordinator {
+            deferredSpeakerResult = nil
+            let current = coordinator.resumedUpdates(for: result.updates)
+            publishSpeakerResult(current, for: result.track, using: coordinator)
+            return true
+        }
+
         // Find all tracks with committed physical frames beyond the FIR right-halo margin.
         var ready: [(state: TrackState, readableFrames: Int)] = []
         let now = backlog.now
@@ -391,11 +404,11 @@ public final class SessionFollower {
             state.segments.append(contentsOf: newlyClosed)
             stats.segmentsClosed += newlyClosed.count
             if !newlyClosed.isEmpty {
-                state.pendingSince = backlog.now
+                state.pendingSince = state.pendingSince ?? backlog.now
                 state.pendingSegments.append(contentsOf: newlyClosed)
             }
             if state.isMixedTrack, let diarizationCoordinator {
-                diarizationCoordinator.stageSamples(resampled, for: state.id, level: speechDiagnostics.level)
+                diarizationCoordinator.stageSamples(resampled, for: state.id, resource: currentSheddingLevel)
                 // A window can no longer reach older skipped lines. They keep
                 // their track labels until final processing. Do not retry every
                 // skipped line in the entire meeting on every later window.
@@ -438,11 +451,6 @@ public final class SessionFollower {
 
     private func serviceSpeakerWork() -> Bool {
         guard let coordinator = diarizationCoordinator, !isCancelled, !isPaused else { return false }
-        if let result = deferredSpeakerResult {
-            deferredSpeakerResult = nil
-            publishSpeakerResult(result.updates, for: result.track, using: coordinator)
-            return true
-        }
         for speaker in coordinator.refreshSavedVoices() { onSpeakerUpdate?(speaker) }
         let candidates = tracks.values.filter { $0.isMixedTrack || $0.isVoiceMatchEligible }
             .sorted { $0.order < $1.order }
@@ -609,12 +617,10 @@ public final class SessionFollower {
         for state in tracks.values where state.isMixedTrack {
             // Stop hands incomplete windows to the verified offline pass. It must
             // never enqueue more model calls while draining a cancelled worker.
-            let updatedSpeakers = isCancelled ? [] : diarizationCoordinator.flushTrack(state.id, sheddingLevel: level)
-            for speaker in updatedSpeakers {
-                onSpeakerUpdate?(speaker)
+            if !isCancelled {
+                let updates = diarizationCoordinator.flushTrack(state.id, sheddingLevel: level)
+                publishSpeakerResult(updates, for: state, using: diarizationCoordinator)
             }
-            applySpeakerMerges(for: state, using: diarizationCoordinator)
-            reassignAwaitingSegments(for: state, using: diarizationCoordinator)
             if let snap = diarizationCoordinator.snapshot(for: state.id) {
                 result[state.id] = snap
             }
@@ -770,8 +776,6 @@ public final class SessionFollower {
                 let wasVoiceMatchEligible = existing.isVoiceMatchEligible
                 existing.isMixedTrack = isMixed
                 existing.isVoiceMatchEligible = isVoiceMatchEligible
-                if (wasMixed != isMixed || wasVoiceMatchEligible != isVoiceMatchEligible),
-                   deferredSpeakerResult?.track === existing { deferredSpeakerResult = nil }
                 if wasMixed && !isMixed {
                     existing.awaitingDiarization.removeAll()
                     diarizationCoordinator?.discardTrack(existing.id)
@@ -871,7 +875,14 @@ public final class SessionFollowerController: @unchecked Sendable {
         init(_ follower: SessionFollower) { self.follower = follower }
     }
 
-    private var active: (meetingPath: String, box: RunnerBox)?
+    // Lifecycle commands are serialized by the worker. A diagnostics reader
+    // can take a strong reference without waiting for a model call or Stop.
+    private let activeLock = NSLock()
+    private var runner: (meetingPath: String, box: RunnerBox)?
+    private var active: (meetingPath: String, box: RunnerBox)? {
+        get { activeLock.withLock { runner } }
+        set { activeLock.withLock { runner = newValue } }
+    }
     private var savedPrefixes: (meetingPath: String, prefixes: [String: PrecomputedTrackPrefix])?
     private var savedDiarizationSnapshots: (meetingPath: String, snapshots: [String: LiveDiarizationSnapshot])?
 

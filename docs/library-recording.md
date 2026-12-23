@@ -52,7 +52,10 @@ the name becomes available. The final pass checks any interrupted speaker work.
 The follower measures pending speech, lag behind the last readable sample and
 the last eight recognition calls made within five active seconds. A deliberate
 pause stops this clock. The resampler's lookahead stays outside the lag
-measurement. Power, memory and thermal limits still apply.
+measurement. A slow short answer only limits speaker work when speech is
+waiting. After a pause, the worker applies completed speaker results to the
+waiting lines using current saved names. Power, memory and thermal limits
+still apply.
 
 A failed live call can retry once after a normal poll. The second failure leaves
 that span for Stop. After three consecutive failed spans the follower waits
