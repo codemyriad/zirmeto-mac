@@ -614,7 +614,7 @@ class FoldedJobs(unittest.TestCase):
 
     def test_every_area_is_an_output_that_some_job_reads(self):
         outputs = set(re.findall(r'^      (\w+): \$\{\{ steps\.paths\.outputs\.(\w+) \}\}$', self.CI, re.M))
-        expected_outputs = set(PATHS) | {'full_ci', 'ui_shots', 'release_build'}
+        expected_outputs = set(PATHS) | {'full_ci', 'ui_shots', 'release_build', 'b19_acceptance'}
         self.assertEqual({key for key, value in outputs if key == value}, expected_outputs)
         for area in PATHS:
             with self.subTest(area=area):
@@ -1850,6 +1850,7 @@ class PullRequestFourJobBudget(unittest.TestCase):
         selected = {
             **changes.select(event, 'base', PATHS, changed, labels=labels),
             **changes.execution_tier(event, labels),
+            'b19_acceptance': changes.select_b19_acceptance(event, 'base', changed, labels=labels),
         }
         ci = (ROOT/'.github/workflows/ci.yml').read_text()
         jobs = dict(re.findall(r'^  (\w+):\n(.*?)(?=^  \S|^\S|\Z)', ci.split('\njobs:\n', 1)[1], re.M | re.S))
@@ -1924,6 +1925,7 @@ class PullRequestFourJobBudget(unittest.TestCase):
             'native_sink': ['changes', 'build'],
             'shot': ['changes', 'build'],
             'boards': ['changes', 'build'],
+            'acceptance': ['changes', 'build'],
             'shots_diff': ['boards'],
             'spectrogram': ['changes', 'build', 'build_release'],
             'whistle': ['changes', 'build'],
@@ -1943,12 +1945,14 @@ class PullRequestFourJobBudget(unittest.TestCase):
             return seen
 
         self.assertEqual(transitive('boards'), {'changes', 'build'})
+        self.assertEqual(transitive('acceptance'), {'changes', 'build'})
         self.assertEqual(transitive('shots_diff'), {'changes', 'build', 'boards'})
         self.assertEqual(
             {name for name in caller_jobs if 'build_release' in transitive(name)},
             {'spectrogram', 'parakeet'},
         )
         self.assertRegex(caller_jobs['boards'], r'(?m)^      products_ready: true\n      mode: boards$')
+        self.assertRegex(caller_jobs['acceptance'], r'(?m)^      products_ready: true\n      mode: acceptance$')
         self.assertRegex(caller_jobs['spectrogram'], r'(?m)^      products_ready: true\n      mode: spectrogram$')
 
         callee_text = (ROOT/'.github/workflows/ux-boards.yml').read_text()
@@ -1996,10 +2000,12 @@ class PullRequestFourJobBudget(unittest.TestCase):
                     ran[jname] = 'skipped'
             return out
 
-        self.assertEqual(active_callee_jobs(True, 'boards'), ['boards', 'acceptance_macos27'])
+        self.assertEqual(active_callee_jobs(True, 'boards'), ['boards'])
+        self.assertEqual(active_callee_jobs(True, 'acceptance'), ['acceptance_macos27'])
         self.assertEqual(active_callee_jobs(True, 'spectrogram'), ['spectrogram', 'spectrogram_diagnostics'])
         self.assertEqual(active_callee_jobs(True, 'invalid'), [])
-        self.assertEqual(active_callee_jobs(False, 'boards'), ['build', 'boards', 'acceptance_macos27'])
+        self.assertEqual(active_callee_jobs(False, 'boards'), ['build', 'boards'])
+        self.assertEqual(active_callee_jobs(False, 'acceptance'), ['build', 'acceptance_macos27'])
         for default_mode in ['', 'all']:
             self.assertEqual(
                 active_callee_jobs(False, default_mode, release_ok=True),
@@ -2037,13 +2043,13 @@ class PullRequestFourJobBudget(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder)/'github_output'
-            for env_vars, expected_full, expected_ui_shots, expected_release in [
-                ({'EVENT_NAME': 'pull_request', 'PR_BASE': '', 'PR_LABELS': '[]'}, 'false', 'false', 'false'),
-                ({'EVENT_NAME': 'pull_request', 'PR_BASE': '', 'PR_LABELS': '["ui-shots"]'}, 'false', 'true', 'false'),
-                ({'EVENT_NAME': 'pull_request', 'PR_BASE': '', 'PR_LABELS': '["full-ci"]'}, 'true', 'false', 'true'),
-                ({'EVENT_NAME': 'pull_request', 'PR_BASE': '', 'PR_LABELS': 'corrupt-json'}, 'true', 'false', 'true'),
-                ({'EVENT_NAME': 'push', 'PR_BASE': '', 'PR_LABELS': 'null'}, 'false', 'true', 'true'),
-                ({'EVENT_NAME': 'schedule', 'PR_BASE': '', 'PR_LABELS': ''}, 'true', 'false', 'true'),
+            for env_vars, expected_full, expected_ui_shots, expected_release, expected_b19 in [
+                ({'EVENT_NAME': 'pull_request', 'PR_BASE': '', 'PR_LABELS': '[]'}, 'false', 'false', 'false', 'true'),
+                ({'EVENT_NAME': 'pull_request', 'PR_BASE': '', 'PR_LABELS': '["ui-shots"]'}, 'false', 'true', 'false', 'true'),
+                ({'EVENT_NAME': 'pull_request', 'PR_BASE': '', 'PR_LABELS': '["full-ci"]'}, 'true', 'false', 'true', 'true'),
+                ({'EVENT_NAME': 'pull_request', 'PR_BASE': '', 'PR_LABELS': 'corrupt-json'}, 'true', 'false', 'true', 'true'),
+                ({'EVENT_NAME': 'push', 'PR_BASE': '', 'PR_LABELS': 'null'}, 'false', 'true', 'true', 'false'),
+                ({'EVENT_NAME': 'schedule', 'PR_BASE': '', 'PR_LABELS': ''}, 'true', 'false', 'true', 'true'),
             ]:
                 out.write_text('')
                 with patch.dict(os.environ, {**env_vars, 'GITHUB_OUTPUT': str(out)}), patch('sys.stdout', io.StringIO()), patch('sys.stderr', io.StringIO()):
@@ -2052,6 +2058,7 @@ class PullRequestFourJobBudget(unittest.TestCase):
                 self.assertEqual(parsed['full_ci'], expected_full, env_vars)
                 self.assertEqual(parsed['ui_shots'], expected_ui_shots, env_vars)
                 self.assertEqual(parsed['release_build'], expected_release, env_vars)
+                self.assertEqual(parsed['b19_acceptance'], expected_b19, env_vars)
 
             out.write_text('')
             with patch.dict(os.environ, {'EVENT_NAME': 'pull_request', 'PR_BASE': 'base', 'PR_LABELS': '["ui-shots"]', 'GITHUB_OUTPUT': str(out)}), \
@@ -2064,6 +2071,26 @@ class PullRequestFourJobBudget(unittest.TestCase):
             self.assertEqual(parsed_ui['ui_shots'], 'true')
             self.assertEqual(parsed_ui['full_ci'], 'false')
             self.assertEqual(parsed_ui['release_build'], 'false')
+            self.assertEqual(parsed_ui['b19_acceptance'], 'false')
+
+            out.write_text('')
+            with patch.dict(os.environ, {'EVENT_NAME': 'pull_request', 'PR_BASE': 'base', 'PR_LABELS': '[]', 'GITHUB_OUTPUT': str(out)}), \
+                 patch.object(changes.subprocess, 'check_output', return_value=b'UITests/Acceptance/D1199SidebarAndToolbarTests.swift\0'), \
+                 patch('sys.stdout', io.StringIO()), patch('sys.stderr', io.StringIO()):
+                changes.main()
+            parsed_b19 = dict(line.split('=', 1) for line in out.read_text().strip().splitlines())
+            self.assertEqual(parsed_b19['b19_acceptance'], 'true')
+            self.assertEqual(parsed_b19['full_ci'], 'false')
+
+            # Fail open when git diff fails on a PR.
+            out.write_text('')
+            with patch.dict(os.environ, {'EVENT_NAME': 'pull_request', 'PR_BASE': 'missing', 'PR_LABELS': '[]', 'GITHUB_OUTPUT': str(out)}), \
+                 patch.object(changes.subprocess, 'check_output', side_effect=subprocess.CalledProcessError(128, 'git')), \
+                 patch('sys.stdout', io.StringIO()), patch('sys.stderr', io.StringIO()):
+                changes.main()
+            parsed_err = dict(line.split('=', 1) for line in out.read_text().strip().splitlines())
+            self.assertEqual(parsed_err['b19_acceptance'], 'true')
+            self.assertEqual(parsed_err['boards'], 'true')
 
     def test_pr_push_runs_at_most_four_macos_jobs_and_main_push_adds_release_and_boards_baseline(self):
         pr_all = self.active_ci_jobs('pull_request', ['Sources/ZirmetoKit/Reader.swift'])
@@ -2084,6 +2111,21 @@ class PullRequestFourJobBudget(unittest.TestCase):
             with self.subTest(main_push_release_failed=release_failed):
                 main_push = self.active_ci_jobs('push', ['README.md'], release_failed=release_failed)
                 self.assertEqual(main_push, ['build:arm64', 'build_release', 'kit', 'ux_workers', 'ux_app', 'boards'])
+                self.assertNotIn('acceptance', main_push)
+
+        # D-1650: PRs touching Beta 19 acceptance paths run `acceptance` (macOS 27 / Xcode 27),
+        # while main pushes never run it and unrelated PRs stay within the 4-job budget.
+        self.assertFalse(changes.select_b19_acceptance('push', 'base', ['UITests/Acceptance/D1196BluetoothUITests.swift']))
+        for pattern in changes.B19_ACCEPTANCE_PATHS:
+            example = pattern.replace('**', 'D1199SidebarAndToolbarTests.swift').replace('*', 'fixture')
+            with self.subTest(b19_path=example):
+                self.assertTrue(changes.select_b19_acceptance('pull_request', 'base', [example]))
+                pr_b19 = self.active_ci_jobs('pull_request', [example])
+                self.assertIn('acceptance', pr_b19)
+        for unrelated in ['README.md', 'Sources/ZirmetoKit/Reader.swift', 'Zirmeto/Library/LibraryView.swift']:
+            with self.subTest(unrelated_b19_path=unrelated):
+                self.assertFalse(changes.select_b19_acceptance('pull_request', 'base', [unrelated]))
+                self.assertNotIn('acceptance', self.active_ci_jobs('pull_request', [unrelated]))
 
         callee_jobs = dict(
             re.findall(
@@ -2102,11 +2144,11 @@ class PullRequestFourJobBudget(unittest.TestCase):
 
         expected_full = [
             'build:arm64', 'build:x86_64', 'build_release', 'kit',
-            'native_sink', 'shot', 'boards', 'spectrogram', 'whistle', 'package_tests', 'parakeet', 'browser_setup',
+            'native_sink', 'shot', 'boards', 'acceptance', 'spectrogram', 'whistle', 'package_tests', 'parakeet', 'browser_setup',
         ]
         expected_full_release_failed = [
             'build:arm64', 'build:x86_64', 'build_release', 'kit',
-            'native_sink', 'shot', 'boards', 'whistle', 'package_tests', 'browser_setup',
+            'native_sink', 'shot', 'boards', 'acceptance', 'whistle', 'package_tests', 'browser_setup',
         ]
         for event, labels in [
             ('schedule', ()),
@@ -2288,7 +2330,7 @@ class PullRequestFourJobBudget(unittest.TestCase):
         )
         expected_full_pr = [
             'changes', 'build:arm64', 'build:x86_64', 'build_release', 'kit',
-            'native_sink', 'shot', 'boards', 'shots_diff', 'spectrogram', 'whistle', 'package_tests', 'parakeet', 'browser_setup',
+            'native_sink', 'shot', 'boards', 'acceptance', 'shots_diff', 'spectrogram', 'whistle', 'package_tests', 'parakeet', 'browser_setup',
         ]
         self.assertEqual(
             self.active_ci_jobs(
@@ -2315,7 +2357,7 @@ class PullRequestFourJobBudget(unittest.TestCase):
         )
         expected_nightly = [
             'changes', 'build:arm64', 'build:x86_64', 'build_release', 'kit',
-            'native_sink', 'shot', 'boards', 'spectrogram', 'whistle', 'package_tests', 'parakeet', 'browser_setup',
+            'native_sink', 'shot', 'boards', 'acceptance', 'spectrogram', 'whistle', 'package_tests', 'parakeet', 'browser_setup',
         ]
         for event in ('schedule', 'workflow_dispatch'):
             with self.subTest(event=event):

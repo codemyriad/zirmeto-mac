@@ -37,6 +37,7 @@ jobs:
       full_ci: ${{ steps.paths.outputs.full_ci }}
       ui_shots: ${{ steps.paths.outputs.ui_shots }}
       release_build: ${{ steps.paths.outputs.release_build }}
+      b19_acceptance: ${{ steps.paths.outputs.b19_acceptance }}
     steps:
     - uses: actions/checkout@v5
       with:
@@ -618,6 +619,22 @@ jobs:
     with:
       products_ready: true
       mode: boards
+  # D-1650: Keep macOS 27 / Xcode 27 Beta 19 acceptance off main pushes so they
+  # finish in < 45 min and do not queue on the single GUI runner; run nightly,
+  # on full-ci/manual runs, and on PRs touching Beta 19 acceptance paths.
+  acceptance:
+    name: UX Beta 19 acceptance
+    needs:
+    - changes
+    - build
+    if: ${{ always() && !cancelled() && needs.build.result == 'success' && (needs.changes.outputs.full_ci == 'true' || needs.changes.outputs.b19_acceptance == 'true') }}
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/ux-boards.yml
+    with:
+      products_ready: true
+      mode: acceptance
   shots_diff:
     name: UI screenshot diff
     needs:

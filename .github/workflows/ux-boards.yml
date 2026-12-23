@@ -9,7 +9,7 @@ name: UX Library boards
       mode:
         type: string
         default: all
-        description: Slice to execute (all, boards, or spectrogram)
+        description: Slice to execute (all, boards, spectrogram, or acceptance)
   workflow_dispatch:
     inputs:
       mode:
@@ -19,6 +19,7 @@ name: UX Library boards
         - all
         - boards
         - spectrogram
+        - acceptance
         description: Slice to execute
 permissions:
   contents: read
@@ -443,15 +444,17 @@ jobs:
     - name: Clean profiling DerivedData after artifact upload
       if: always()
       run: rm -rf -- "$RUNNER_TEMP/zirmeto-native-profiling-derived-data"
-  # D-1203: Run the Beta 19 acceptance suites (UITests/Acceptance/) on the
-  # self-hosted GUI runner (macOS 27) built with the same Xcode as the nightly
+  # D-1203 / D-1650: Run the Beta 19 acceptance suites (UITests/Acceptance/) on
+  # the self-hosted GUI runner (macOS 27) built with the same Xcode as the nightly
   # (Xcode 27), keeping the macOS 15 run in `boards` alongside it so both OS/SDK
-  # paths stay verified. Fork PRs fall back to hosted `macos-26`; artifact names
-  # and summaries record `sw_vers` directly so they cannot drift.
+  # paths stay verified. Decoupled into `mode: acceptance` so main pushes do not
+  # queue on the single GUI runner while nightly, full-ci, and PRs touching Beta
+  # 19 paths keep full coverage. Fork PRs fall back to hosted `macos-26`; artifact
+  # names and summaries record `sw_vers` directly so they cannot drift.
   acceptance_macos27:
     name: Beta 19 acceptance (macOS 27, Xcode 27)
     needs: [build]
-    if: ${{ always() && !cancelled() && (inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'boards') && (inputs.products_ready || needs.build.result == 'success') }}
+    if: ${{ always() && !cancelled() && (inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'acceptance') && (inputs.products_ready || needs.build.result == 'success') }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_GUI_RUNNER || 'macos-26' }}
     # Allow an hour for an iOS simulator phase before each of restore and build,
     # in addition to the 36 minutes for the work itself.
