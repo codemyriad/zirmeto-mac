@@ -60,7 +60,7 @@ public enum CohereWords {
     }
 }
 
-private final class NativeCohereBackend: CohereRuntimeBackend, @unchecked Sendable {
+final class NativeCohereBackend: CohereRuntimeBackend, @unchecked Sendable {
     private let handle: OpaquePointer
     private let operations = NSLock()
     let selectedBackend: String
