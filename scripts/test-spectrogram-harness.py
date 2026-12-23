@@ -68,7 +68,7 @@ class MotionCompletion(unittest.TestCase):
         self.request.write_text(json.dumps({'requestID':'first','reduceMotion':True}))
 
     def emit(self,value):
-        return harness.relay_motion_ack('CASSINI_SPECTRO_MOTION_ACK:'+json.dumps(value)+'\n',self.request)
+        return harness.relay_motion_ack('ZIRMETO_SPECTRO_MOTION_ACK:'+json.dumps(value)+'\n',self.request)
 
     def test_only_current_completion_creates_an_acknowledgement(self):
         self.assertFalse(self.emit({'requestID':'old'}))
@@ -86,15 +86,15 @@ class MotionCompletion(unittest.TestCase):
         self.assertEqual(json.loads(self.ack.read_text())['requestID'],'second')
 
     def test_normal_logs_and_malformed_markers_do_not_acknowledge(self):
-        for line in ['Test Case passed','CASSINI_SPECTRO_MOTION_ACK:no json',
-                     'CASSINI_SPECTRO_MOTION_ACK:[]','CASSINI_SPECTRO_MOTION_ACK:{}']:
+        for line in ['Test Case passed','ZIRMETO_SPECTRO_MOTION_ACK:no json',
+                     'ZIRMETO_SPECTRO_MOTION_ACK:[]','ZIRMETO_SPECTRO_MOTION_ACK:{}']:
             self.assertFalse(harness.relay_motion_ack(line,self.request))
         for value in ['',None,1,[],{}]:
             self.assertFalse(self.emit({'requestID':value}))
         self.assertFalse(self.ack.exists())
 
     def test_log_prefix_does_not_hide_the_real_completion(self):
-        self.assertTrue(harness.relay_motion_ack('runner stdout: CASSINI_SPECTRO_MOTION_ACK:{"requestID":"first"}\n',self.request))
+        self.assertTrue(harness.relay_motion_ack('runner stdout: ZIRMETO_SPECTRO_MOTION_ACK:{"requestID":"first"}\n',self.request))
         self.assertEqual(json.loads(self.ack.read_text())['requestID'],'first')
 
     def test_missing_request_cannot_be_acknowledged(self):
@@ -158,12 +158,12 @@ class ControlledScheduling(unittest.TestCase):
 
 class InstrumentationIsolation(unittest.TestCase):
     def test_measurement_waits_for_explicit_post_setup_driver_readiness(self):
-        self.assertTrue(harness.motion_driver_ready('CASSINI_SPECTRO_MOTION_READY\n'))
+        self.assertTrue(harness.motion_driver_ready('ZIRMETO_SPECTRO_MOTION_READY\n'))
         for line in ["Test Suite 'SpectrogramMotion' started.",
-                     "Test Case '-[CassiniWindowScreenshots.SpectrogramMotion testRealSystemSettingsMotionTransitions]' started.",
-                     "Test Case '-[CassiniWindowScreenshots.SpectrogramMotion testRealSystemSettingsMotionTransitions]' passed.",
-                     'CASSINI_SPECTRO_MOTION_ACK:{"requestID":"first"}',
-                     'CASSINI_SPECTRO_MOTION_READY:pending']:
+                     "Test Case '-[ZirmetoWindowScreenshots.SpectrogramMotion testRealSystemSettingsMotionTransitions]' started.",
+                     "Test Case '-[ZirmetoWindowScreenshots.SpectrogramMotion testRealSystemSettingsMotionTransitions]' passed.",
+                     'ZIRMETO_SPECTRO_MOTION_ACK:{"requestID":"first"}',
+                     'ZIRMETO_SPECTRO_MOTION_READY:pending']:
             self.assertFalse(harness.motion_driver_ready(line))
 
     def test_allocations_and_profiling_cannot_share_one_process(self):
@@ -187,7 +187,7 @@ class InstrumentationIsolation(unittest.TestCase):
             native_popen=subprocess.Popen; launched=[]
             def spawn(command,**kwargs):
                 if command[0] == 'xcodebuild':
-                    child=native_popen([sys.executable,'-c',"print('CASSINI_SPECTRO_MOTION_READY',flush=True)"],**kwargs)
+                    child=native_popen([sys.executable,'-c',"print('ZIRMETO_SPECTRO_MOTION_READY',flush=True)"],**kwargs)
                 else:
                     self.assertIn('-SpectrogramMotionOnly',command)
                     child=native_popen(command,**kwargs)
@@ -205,7 +205,7 @@ class InstrumentationIsolation(unittest.TestCase):
         # Popen returns BEFORE the recorder installs its handler/posts readiness.
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);program=root/'inert-probe';started=root/'fixture-started'
-            program.write_text('#!'+sys.executable+"\nimport json,sys,os,pathlib\nassert os.environ['CASSINI_SPECTRO_PROFILE_GATE']=='1'\nassert sys.stdin.read(1)=='1'\npathlib.Path("+repr(str(started))+").touch()\nprint(json.dumps({'diagnosticProfileOnly':'-SpectrogramProfileOnly' in sys.argv,'audioDevicesOpened':False,'analyzedFrames':12 if os.environ.get('CASSINI_SPECTRO')=='1' else 0})); sys.exit("+str(probe_exit)+")\n")
+            program.write_text('#!'+sys.executable+"\nimport json,sys,os,pathlib\nassert os.environ['ZIRMETO_SPECTRO_PROFILE_GATE']=='1'\nassert sys.stdin.read(1)=='1'\npathlib.Path("+repr(str(started))+").touch()\nprint(json.dumps({'diagnosticProfileOnly':'-SpectrogramProfileOnly' in sys.argv,'audioDevicesOpened':False,'analyzedFrames':12 if os.environ.get('ZIRMETO_SPECTRO')=='1' else 0})); sys.exit("+str(probe_exit)+")\n")
             program.chmod(0o700)
             native_popen=subprocess.Popen;subscribe=harness.tracing_started
             launched=[];recorders=[]
@@ -230,7 +230,7 @@ class InstrumentationIsolation(unittest.TestCase):
                         recorders[0].stdin.write('r');recorders[0].stdin.close()
                         return wait(timeout=5)
                     yield name,release_and_wait
-            with patch.dict(harness.os.environ,{'CASSINI_SPECTRO':'0'}), patch.object(harness.subprocess,'Popen',side_effect=spawn), patch.object(harness,'tracing_started',delayed_recorder):
+            with patch.dict(harness.os.environ,{'ZIRMETO_SPECTRO':'0'}), patch.object(harness.subprocess,'Popen',side_effect=spawn), patch.object(harness,'tracing_started',delayed_recorder):
                 self.assertEqual(harness.record_profile(program,root),probe_exit==0 and trace_exit==0 and create_trace)
             self.assertTrue(started.exists());self.assertEqual(len(launched),1)
             report=json.loads((root/'profile.json').read_text())

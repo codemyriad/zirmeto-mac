@@ -14,24 +14,24 @@ parser.add_argument('app',type=Path)
 parser.add_argument('--output',type=Path,required=True)
 args = parser.parse_args()
 hosted = os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
-assert hosted or os.environ.get('CASSINI_LOCAL_WORKFLOW_TESTS') == '1', 'Explicit workflow opt-in required'
+assert hosted or os.environ.get('ZIRMETO_LOCAL_WORKFLOW_TESTS') == '1', 'Explicit workflow opt-in required'
 app = args.app.resolve()
-result = subprocess.run([str(app/'Contents/MacOS/Cassini'),'--meeting-preparation-self-test','-CassiniScreenshot','library',
-                         '-CassiniFixture',str(app/'Contents/Resources/Fixtures/Library/main'),
-                         '-CassiniNow','2026-10-27T13:18:00Z','-ApplePersistenceIgnoreState','YES'],
-                        env=dict(os.environ,CASSINI_HOSTED_SCREENSHOTS='1'),capture_output=True,text=True,timeout=45)
+result = subprocess.run([str(app/'Contents/MacOS/Zirmeto'),'--meeting-preparation-self-test','-ZirmetoScreenshot','library',
+                         '-ZirmetoFixture',str(app/'Contents/Resources/Fixtures/Library/main'),
+                         '-ZirmetoNow','2026-10-27T13:18:00Z','-ApplePersistenceIgnoreState','YES'],
+                        env=dict(os.environ,ZIRMETO_HOSTED_SCREENSHOTS='1'),capture_output=True,text=True,timeout=45)
 args.output.parent.mkdir(parents=True,exist_ok=True)
 stderr = result.stderr
-if os.environ.get('CASSINI_TRANSCRIPT_RENDER'):
+if os.environ.get('ZIRMETO_TRANSCRIPT_RENDER'):
     for line in stderr.splitlines():
-        if line.startswith('CASSINI_TRANSCRIPT_PNG:'):
-            Path(os.environ['CASSINI_TRANSCRIPT_RENDER']).write_bytes(base64.b64decode(line.split(':',1)[1],validate=True))
-    stderr = '\n'.join(line for line in stderr.splitlines() if not line.startswith('CASSINI_TRANSCRIPT_PNG:'))
+        if line.startswith('ZIRMETO_TRANSCRIPT_PNG:'):
+            Path(os.environ['ZIRMETO_TRANSCRIPT_RENDER']).write_bytes(base64.b64decode(line.split(':',1)[1],validate=True))
+    stderr = '\n'.join(line for line in stderr.splitlines() if not line.startswith('ZIRMETO_TRANSCRIPT_PNG:'))
 args.output.with_suffix('.stderr.txt').write_text(stderr)
 assert result.returncode == 0,(result.returncode,result.stdout,stderr)
 report = json.loads(result.stdout)
 assert all(report[name] is True for name in ('activeKeepsTranscriptPresentation','queuedPreparesTranscriptPresentation','runningUpdatesTranscriptPresentation','preparedOffMain','mainActorProgressed','outageCancelled','recoveryDelivered','readoutDeliveredWithTurns',
-    'nativeTrackMatchesThumbTravel','nativeTrackUsesCassiniAccent','nativePointerClampsToTrack','nativePointerPreservesThumbGrabOffset','nativePointerSnapAndDragReadout','nativeDragReadoutClears',
+    'nativeTrackMatchesThumbTravel','nativeTrackUsesZirmetoAccent','nativePointerClampsToTrack','nativePointerPreservesThumbGrabOffset','nativePointerSnapAndDragReadout','nativeDragReadoutClears',
     'nativeMouseDownSnapsNearTurn','nativeDisabledPointerIsIgnored',
     'nativeMouseDownPreservesOffCenterGrab','nativeStationaryThumbDoesNotSnap','nativeVerticalThumbMovementDoesNotSeek','nativeZeroWidthThumbDoesNotSeek','nativeThumbGrabPreservesExactValues','nativePointerKeepsTranscriptFocus','nativeMouseUpDoesNotRepeatSeek',
     'nativeMouseDragUsesWindowCoordinates','nativeMouseDownClampsBothEnds','nativeMouseDragStopsWhenDisabled','nativeMouseDragStopsWhenDetached',

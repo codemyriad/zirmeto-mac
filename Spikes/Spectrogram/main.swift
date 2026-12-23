@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 
-/// Standalone harness only, never bundled with Cassini. Both this entry and the
+/// Standalone harness only, never bundled with Zirmeto. Both this entry and the
 /// probe require qualified GUI CI before touching AppKit/any window.
 @main struct SpectrogramProbe {
     @MainActor static func main() {

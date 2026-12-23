@@ -17,10 +17,10 @@ import unicodedata
 from zoneinfo import ZoneInfo
 from user_release_notes import ReleaseNotes, parse_fragment, render
 
-REPO='codemyriad/cassini-mac'
+REPO='codemyriad/zirmeto-mac'
 ORIGIN='https://github.com/'+REPO
 HOME=Path.home()
-BASE=HOME/'.local/share/cassini-mac-test-releases'
+BASE=HOME/'.local/share/zirmeto-mac-test-releases'
 SOURCE=BASE/'source'
 INBOX=HOME/'dev/cassini-coordination/NOTIFICATIONS-MAC-TEST-RELEASES.log'
 BERLIN=ZoneInfo('Europe/Berlin')
@@ -219,7 +219,7 @@ def publish(tag,version,build,sha,output,release_notes):
             or not release['notarized'] or release['updatesEnabled'] is not False):
         raise ValueError('Test release report does not match admitted source')
     dmg=output/release['dmg']
-    if dmg.name!=f'Cassini-talk-{version}-test.{build}.dmg' or dmg.parent!=output or not dmg.is_file() or dmg.is_symlink():raise ValueError('Invalid test DMG path')
+    if dmg.name!=f'Zirmeto-{version}-test.{build}.dmg' or dmg.parent!=output or not dmg.is_file() or dmg.is_symlink():raise ValueError('Invalid test DMG path')
     import hashlib
     digest=hashlib.sha256()
     with dmg.open('rb') as stream:
@@ -251,14 +251,14 @@ EXTERNAL_INTERNAL_RESERVE=2*1024**3
 def external_build():
     """(runner, root) when the agent's environment sends DerivedData to an external volume, else None.
 
-    CASSINI_MAC_TEST_RELEASE_DERIVED_ROOT names a folder inside /Volumes/<volume>, and
-    CASSINI_MAC_TEST_RELEASE_AQUA the program that runs a command in the logged-in session (on drmeyers,
+    ZIRMETO_MAC_TEST_RELEASE_DERIVED_ROOT names a folder inside /Volumes/<volume>, and
+    ZIRMETO_MAC_TEST_RELEASE_AQUA the program that runs a command in the logged-in session (on drmeyers,
     ~/bin/guirun). A LaunchAgent cannot open a removable volume, so this process only passes the path on; the
     helper checks the mount, the free space and symlinks where it can see them. One variable without the other,
     or a runner that is not an installed program, fails the job before a build number is used.
     """
-    root=os.environ.get('CASSINI_MAC_TEST_RELEASE_DERIVED_ROOT','')
-    runner=os.environ.get('CASSINI_MAC_TEST_RELEASE_AQUA','')
+    root=os.environ.get('ZIRMETO_MAC_TEST_RELEASE_DERIVED_ROOT','')
+    runner=os.environ.get('ZIRMETO_MAC_TEST_RELEASE_AQUA','')
     if not root and not runner:return None
     if not root or not runner:
         raise ValueError('External DerivedData needs both its root and the logged-in session runner')
@@ -305,7 +305,7 @@ def failed_job(path):
     try:meta=json.loads(marker.read_text())
     except (OSError,ValueError):return None
     if not isinstance(meta,dict):return None
-    if (meta.get('schema')!='cassini-mac-test-job@1' or meta.get('phase')!='failed'
+    if (meta.get('schema')!='zirmeto-mac-test-job@1' or meta.get('phase')!='failed'
             or type(meta.get('build')) is not int or meta['build']<1
             or not isinstance(meta.get('head'),str) or not re.fullmatch(r'[0-9a-f]{40}',meta['head'])):return None
     return meta
@@ -354,7 +354,7 @@ def tick(now):
         raise ValueError('Test signing runs only on drmeyers')
     if Path(__file__).resolve().parent.parent!=SOURCE.resolve() or SOURCE.is_symlink():
         raise ValueError('Use the dedicated installed main checkout')
-    if os.environ.get('CASSINI_HEAVY_LOCK_HELD')=='1':
+    if os.environ.get('ZIRMETO_HEAVY_LOCK_HELD')=='1':
         raise ValueError('Do not hold the heavy lock around notarization/network waits')
     state_file=BASE/'state.json'
     state=json.loads(state_file.read_text()) if state_file.exists() else {}
@@ -476,7 +476,7 @@ def tick(now):
         # Mark ownership before building. Failed products are pruned only after
         # the child has exited; bounded private diagnostics survive separately.
         job=Path(tempfile.mkdtemp(prefix=f'build-{build}-',dir=BASE));output=job/'release';derived=job/'DerivedData'
-        atomic(job/'job.json',dict(schema='cassini-mac-test-job@1',phase='building',build=build,head=head))
+        atomic(job/'job.json',dict(schema='zirmeto-mac-test-job@1',phase='building',build=build,head=head))
         env=dict(os.environ)
         state['job']=str(job);atomic(state_file,state)
         with (job/'release-driver.log').open('w') as log:
@@ -511,7 +511,7 @@ def tick(now):
         state['failure']=identity;atomic(state_file,state)
         if job is not None and not job.is_symlink() and job.is_dir():
             try:
-                atomic(job/'job.json',dict(schema='cassini-mac-test-job@1',phase='failed',build=build,head=head,stage=stage))
+                atomic(job/'job.json',dict(schema='zirmeto-mac-test-job@1',phase='failed',build=build,head=head,stage=stage))
                 prune_failed_builds()
                 state.pop('job',None);state['diagnostics']=str(BASE/'failures'/job.name)
                 atomic(state_file,state)

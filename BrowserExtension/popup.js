@@ -13,7 +13,7 @@ let recordTarget = null, recordError = null, tabTarget = null, directStop = null
 function boundedReply(promise, ms = 4000) {
   let timer;
   return Promise.race([promise, new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error('The extension did not answer in time. Recording status is unverified; check Cassini.')), ms);
+    timer = setTimeout(() => reject(new Error('The extension did not answer in time. Recording status is unverified; check Zirmeto.')), ms);
   })]).finally(() => clearTimeout(timer));
 }
 function showRecordError(message) {
@@ -39,13 +39,15 @@ function showActionError(message) {
 }
 function render(result, tab) {
   lastResult = result; lastTab = tab;
+  element("detect-site-label").hidden = !result.site || result.builtin;
+  element("detect-site").checked = result.siteEnabled === true;
   const current = result.browserHealth?.tabs?.find(item => item.tabId === tab?.id);
   const capture = result.tabId === tab?.id && (result.recording === true || result.starting === true);
   if (tab?.id !== reloadedTabId || current || capture) reloadedTabId = null;
   const view = popupState(result, tab, reloadedTabId);
   reloadTabId = view.reloadTabId;
   if (reloadTabId === null) showActionError('');
-  element('connection').textContent = view.connected ? 'App link connected · audio checked separately below' : 'Cassini app link is not connected';
+  element('connection').textContent = view.connected ? 'App link connected · audio checked separately below' : 'Zirmeto app link is not connected';
   element('connection').dataset.connected = String(view.connected);
   element('tab-title').textContent = tab?.title || 'No meeting tab selected';
   try { element('site').textContent = new URL(tab.url).hostname; }
@@ -84,6 +86,10 @@ async function refresh() {
       if (fresh) openCheckDone = true;
       const result = await chrome.runtime.sendMessage({target: 'background', type: 'status',
         ...(Number.isSafeInteger(tab?.id) && tab.id >= 0 ? {tabId: tab.id} : {}), ...(fresh ? {fresh: true} : {})});
+      if (result && chrome.permissions?.contains && /^https?:/.test(tab?.url || '')) {
+        const url = new URL(tab.url);
+        result.siteAccess = await chrome.permissions.contains({origins:[url.protocol + '//' + url.hostname + '/*']}).catch(() => undefined);
+      }
       if (fresh && result && !result.error) roster = {tabId: tab.id, names: result.participants || []};
       if (result && !result.error) result.participants = roster.tabId === tab?.id ? roster.names : [];
       return {result, tab};
@@ -101,7 +107,7 @@ async function refresh() {
     element('card').dataset.tone = 'warning';
     element('status').textContent = 'Meeting detection is unavailable';
     element('explanation').textContent = error.message;
-    element('recording-note').textContent = 'Recording status is unavailable. Check Cassini.';
+    element('recording-note').textContent = 'Recording status is unavailable. Check Zirmeto.';
     element('reload').hidden = element('reload-warning').hidden = true;
     recordError = null; showRecordError('');
     renderRecord(null, null);
@@ -155,11 +161,18 @@ element('record').addEventListener('click', async () => {
   if (actionPending || recordTarget === null) return;
   if (directStop) {
     const target = directStop;
-    actionPending = true; ++requestGeneration; recordTarget = null; showRecordError('');
+    actionPending = true; ++requestGeneration; recordError = null; showRecordError('');
+    const confirmed = lastResult;
+    render({...confirmed, stopping: true}, lastTab);
+    lastResult = confirmed;
     try {
-      const result = await boundedReply(chrome.runtime.sendMessage({target: 'background', type: 'stop', tabId: target.tabId, ...(target.captureId ? {captureId: target.captureId} : {})}), 15000);
+      const result = await boundedReply(chrome.runtime.sendMessage({target: 'background', type: 'stop', tabId: target.tabId, ...(target.captureId ? {captureId: target.captureId} : {})}), 45000);
       if (!result || result.error) throw new Error(result?.error || 'The recording could not be stopped.');
-    } catch (error) { showRecordError(error.message); }
+    } catch (error) {
+      recordError = {tabId: target.tabId, action: 'stop'};
+      render(confirmed, lastTab);
+      showRecordError(error.message);
+    }
     finally { actionPending = false; refreshQueued = true; drainRefresh(); }
     return;
   }
@@ -176,7 +189,7 @@ element('record').addEventListener('click', async () => {
   lastResult = confirmed;
   try {
     const result = await boundedReply(chrome.runtime.sendMessage({target: 'background', type: 'recordRequest', action, tabId}), 15000);
-    if (!result || result.error) throw new Error(result?.error || 'Cassini could not do that. Check the Cassini app.');
+    if (!result || result.error) throw new Error(result?.error || 'Zirmeto could not do that. Check the Zirmeto app.');
   } catch (error) {
     recordError = {tabId, action};
     // Nothing changed: restore the last confirmed card at once rather than
@@ -190,6 +203,17 @@ element('record').addEventListener('click', async () => {
     drainRefresh();
   }
 });
+element('detect-site').addEventListener('change', async event => {
+  const checkbox = event.currentTarget;
+  checkbox.disabled = true;
+  try {
+    const result = await boundedReply(chrome.runtime.sendMessage({target:'background',type:'detectSite',
+      tabId:lastTab.id,site:lastResult.site,enabled:checkbox.checked}));
+    if (result?.error) throw new Error(result.error);
+    openCheckDone = false;
+  } catch (error) { checkbox.checked = !checkbox.checked; showActionError(error.message); }
+  finally { checkbox.disabled = false; void refresh(); }
+});
 element('copy').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(diagnosticText);
@@ -202,7 +226,7 @@ element('copy').addEventListener('click', async () => {
 let notices = null, reconnects = 0;
 function listen() {
   try {
-    notices = chrome.runtime.connect({name: 'cassini-popup'});
+    notices = chrome.runtime.connect({name: 'zirmeto-popup'});
     notices.onMessage.addListener(message => { if (message?.type === 'changed') void refresh(); });
     notices.onDisconnect.addListener(() => { notices = null; if (reconnects++ < 3) { listen(); void refresh(); } });
   } catch { notices = null; }

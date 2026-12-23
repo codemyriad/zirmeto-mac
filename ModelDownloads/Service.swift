@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
-import CassiniModels
+import ZirmetoModels
 import Darwin
 
 private final class ModelDirectoryAccess {
@@ -15,7 +15,7 @@ private final class ModelDirectoryAccess {
     deinit { if started { url.stopAccessingSecurityScopedResource() } }
 }
 
-final class ModelDownloadConnection: NSObject, CassiniModelDownloadService, @unchecked Sendable {
+final class ModelDownloadConnection: NSObject, ZirmetoModelDownloadService, @unchecked Sendable {
     private let connection: NSXPCConnection
     private let lock = NSLock()
     private var operation: (id: UUID, task: Task<Void,Never>)?
@@ -29,6 +29,15 @@ final class ModelDownloadConnection: NSObject, CassiniModelDownloadService, @unc
     }
     func installVoices(destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void) {
         installModel(.savedVoices,destinationBookmark:destinationBookmark,expectedDirectory:expectedDirectory,reply:reply)
+    }
+    func installDiarization(destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void) {
+        installModel(.nemotronDiarization,destinationBookmark:destinationBookmark,expectedDirectory:expectedDirectory,reply:reply)
+    }
+    func installCohereNano(destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void) {
+        installModel(.cohereNano,destinationBookmark:destinationBookmark,expectedDirectory:expectedDirectory,reply:reply)
+    }
+    func installSemanticSearch(destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void) {
+        installModel(.semanticSearch,destinationBookmark:destinationBookmark,expectedDirectory:expectedDirectory,reply:reply)
     }
     private func installModel(_ pin: ModelPin, destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (String?,NSError?) -> Void) {
         lock.lock()
@@ -59,16 +68,20 @@ final class ModelDownloadConnection: NSObject, CassiniModelDownloadService, @unc
         lock.lock(); let changed = progressBucket != bucket || value.isInstalled
         progressBucket = bucket; lock.unlock()
         guard changed else { return }
-        (connection.remoteObjectProxyWithErrorHandler { _ in } as? CassiniModelDownloadProgress)?
+        (connection.remoteObjectProxyWithErrorHandler { _ in } as? ZirmetoModelDownloadProgress)?
             .progress(received:value.receivedBytes,total:value.totalBytes,installed:value.isInstalled)
     }
     private static func failure(_ error: Error) -> NSError {
         if error is CancellationError || (error as? URLError)?.code == .cancelled { return NSError(domain:NSCocoaErrorDomain,code:NSUserCancelledError) }
+        if let network = error as? URLError { return network as NSError }
+        let native = error as NSError
+        if native.domain == NSPOSIXErrorDomain, native.code == Int(ENOSPC) { return native }
+        if native.domain == NSCocoaErrorDomain, native.code == NSFileWriteOutOfSpaceError { return native }
         var info: [String:Any] = [NSLocalizedDescriptionKey:String(describing:error)], code = 0
         if case ModelDownloadError.diskSpace(let required,let available) = error {
             code = 1; info["required"] = NSNumber(value:required); info["available"] = NSNumber(value:available)
         }
-        return NSError(domain:"io.codemyriad.cassini.model-download",code:code,userInfo:info)
+        return NSError(domain:"io.codemyriad.zirmeto.model-download",code:code,userInfo:info)
     }
     #if DEBUG
     func probeEnvironment(port: UInt16, destinationBookmark: Data, expectedDirectory: String, reply: @escaping @Sendable (Bool,Bool,NSError?) -> Void) {
@@ -93,9 +106,9 @@ final class ModelDownloadConnection: NSObject, CassiniModelDownloadService, @unc
 final class ModelDownloadListener: NSObject, NSXPCListenerDelegate {
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         let service = ModelDownloadConnection(connection)
-        connection.exportedInterface = NSXPCInterface(with:CassiniModelDownloadService.self)
+        connection.exportedInterface = NSXPCInterface(with:ZirmetoModelDownloadService.self)
         connection.exportedObject = service
-        connection.remoteObjectInterface = NSXPCInterface(with:CassiniModelDownloadProgress.self)
+        connection.remoteObjectInterface = NSXPCInterface(with:ZirmetoModelDownloadProgress.self)
         connection.invalidationHandler = { [weak service] in service?.cancel() }
         connection.interruptionHandler = { [weak service] in service?.cancel() }
         connection.resume(); return true

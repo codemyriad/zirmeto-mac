@@ -132,7 +132,7 @@ def _github_request(
         'Accept': 'application/vnd.github+json',
         'Authorization': f'Bearer {token}',
         'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'cassini-mac-ci',
+        'User-Agent': 'zirmeto-mac-ci',
     }
     data = None
     if body is not None:

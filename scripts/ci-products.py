@@ -18,12 +18,12 @@ PRODUCTS = {
     'swiftpm': ['.build'],
     'assets': ['build/Whistle', 'build/Opus'],
     'parakeet': ['build/Parakeet', 'build/ParakeetModel'],
-    # The Parakeet runtime alone (no model), for the Release build (D66 mac-P2-2).
-    'runtime': ['build/Parakeet'],
+    # The Parakeet and Cohere runtimes alone (no models), for the Release build (D66 mac-P2-2).
+    'runtime': ['build/Parakeet', 'build/Cohere'],
     'debug': ['build/Build/Products/Debug', 'build/Build/Products'],
     'release': ['build/Build/Products/Release'],
 }
-PINS = ['project.yml', 'scripts/fetch-sparkle.py', 'Distribution/sparkle-public-key.txt', 'Package.swift', 'Whistle/pins.json', 'Opus/pins.json', 'scripts/fetch-opus.py', 'scripts/fetch-vad.py', 'Parakeet/pins.json', 'Parakeet/UPSTREAM.json', 'Parakeet/model-manifest.json']
+PINS = ['project.yml', 'scripts/fetch-sparkle.py', 'Distribution/sparkle-public-key.txt', 'Package.swift', 'Whistle/pins.json', 'Opus/pins.json', 'scripts/fetch-opus.py', 'scripts/fetch-vad.py', 'Parakeet/pins.json', 'Parakeet/UPSTREAM.json', 'Parakeet/model-manifest.json', 'Cohere/pins.json', 'Cohere/model-manifest.json', 'scripts/fetch-cohere-runtime.py']
 
 
 def digest(path):
@@ -47,8 +47,8 @@ CPU_TYPES = {0x01000007: 'x86_64', 0x0100000c: 'arm64'}
 
 def product_arch():
     """The architecture of this job's SwiftPM products. A rented Apple Silicon Mac builds and
-    runs the x86_64 products too, so the job names it (CASSINI_CI_ARCH), not the machine."""
-    name = os.environ.get('CASSINI_CI_ARCH') or os.uname().machine
+    runs the x86_64 products too, so the job names it (ZIRMETO_CI_ARCH), not the machine."""
+    name = os.environ.get('ZIRMETO_CI_ARCH') or os.uname().machine
     if name not in CPU_TYPES.values():
         raise ValueError('Unsupported product architecture: ' + name)
     return name
@@ -87,7 +87,7 @@ def check_swiftpm_arch(expected):
         raise ValueError('No %s test bundle among the SwiftPM products' % expected)
 
 
-RELEASE_SDK_OBJECTS = ('CassiniSpectrogram', 'CassiniRecording', 'CassiniBrowserControl', 'CassiniLibrary', 'CassiniKit')
+RELEASE_SDK_OBJECTS = ('ZirmetoSpectrogram', 'ZirmetoRecording', 'ZirmetoBrowserControl', 'ZirmetoLibrary', 'ZirmetoKit')
 
 
 def check_release_arch():
@@ -97,7 +97,7 @@ def check_release_arch():
     the actual slices of every Mach-O (frameworks and dSYMs included) and static library.
     """
     folder = ROOT/'build/Build/Products/Release'
-    required = {folder/'Cassini.app/Contents/MacOS/Cassini'} | {folder/(name+'.o') for name in RELEASE_SDK_OBJECTS}
+    required = {folder/'Zirmeto.app/Contents/MacOS/Zirmeto'} | {folder/(name+'.o') for name in RELEASE_SDK_OBJECTS}
     for path in sorted(required):
         if not path.is_file():
             raise ValueError('Missing Release binary: ' + str(path.relative_to(ROOT)))
@@ -172,7 +172,26 @@ class WorkspaceMismatch(ValueError):
 TRANSFER_EXIT = 75  # EX_TEMPFAIL: the action downloads that product once more
 
 
-def unpack(kind, source):
+def small_members(kind, packed):
+    """Bound work outside the compiler lock before extracting anything."""
+    if kind not in ('assets', 'runtime'):
+        raise ValueError('Not a small CI product: '+kind)
+    remaining = 128 * 1024**2
+    members = []
+    for item in packed:
+        remaining -= item.size
+        path = Path(item.name)
+        if (len(members) >= 64 or item.size < 0 or remaining < 0 or item.issparse() or
+                not (item.isfile() or item.isdir()) or '..' in path.parts or
+                not any(path.is_relative_to(name) and (ROOT/path).resolve().is_relative_to(ROOT/name)
+                        for name in PRODUCTS[kind])):
+            raise ValueError('Unexpected small product member: '+item.name)
+        members.append(item)
+    return members
+
+
+def verify_download(kind, source):
+    """Check transfer integrity and identity without unpacking or building anything."""
     if not (source/(kind+'.json')).is_file() or not (source/(kind+'.tar.gz')).is_file():
         raise TransferError('Product download missing: '+kind)
     metadata = json.loads((source/(kind+'.json')).read_text())
@@ -182,9 +201,15 @@ def unpack(kind, source):
     archive = source/(kind+'.tar.gz')
     if digest(archive) != metadata['sha256']:
         raise TransferError('Product archive digest mismatch')
+    return archive, metadata, expected
+
+
+def unpack(kind, source, *, small=False):
+    # Recheck at the point of use, even after a successful download check.
+    archive, metadata, expected = verify_download(kind, source)
     allowed = ['.build'] if kind == 'swiftpm' else ['build']
-    with tarfile.open(archive) as packed:
-        members = packed.getmembers()
+    with tarfile.open(archive, 'r:gz' if small else 'r') as packed:
+        members = small_members(kind, packed) if small else packed.getmembers()
         for item in members:
             path = Path(item.name)
             if path.is_absolute() or '..' in path.parts or path.parts[0] not in allowed:
@@ -229,7 +254,7 @@ def restore(kind, source):
 
 def stage_assets(kind, destination):
     """Only the producer uses this opt-in path; shipped code never uses CI state."""
-    source = Path(os.environ['CASSINI_CI_ASSETS'])/kind
+    source = Path(os.environ['ZIRMETO_CI_ASSETS'])/kind
     hashes = json.loads((source/'unsigned-sha256.json').read_text())
     if kind == 'Opus' and json.loads((source/'pins.json').read_text()) != json.loads((ROOT/'Opus/pins.json').read_text()):
         raise ValueError('Opus pin mismatch')
@@ -240,6 +265,11 @@ def stage_assets(kind, destination):
             if digest(ROOT/name) != expected: raise ValueError('Parakeet header/notice pin mismatch')
             if name.startswith('Parakeet/') and digest(source/Path(name).name) != expected:
                 raise ValueError('Staged Parakeet metadata mismatch: '+name)
+    if kind == 'Cohere':
+        if json.loads((source/'pins.json').read_text()) != json.loads((ROOT/'Cohere/pins.json').read_text()):
+            raise ValueError('Cohere pin mismatch')
+        if digest(source/'model-manifest.json') != digest(ROOT/'Cohere/model-manifest.json'):
+            raise ValueError('Cohere manifest mismatch')
     if kind == 'Whistle':
         if json.loads((source/'pins.json').read_text()) != json.loads((ROOT/'Whistle/pins.json').read_text()):
             raise ValueError('Whistle pin mismatch')
@@ -258,8 +288,8 @@ def stage_assets(kind, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['pack', 'unpack', 'restore', 'stage-assets'])
-    parser.add_argument('kind', choices=list(PRODUCTS)+['Whistle', 'Opus', 'Parakeet'])
+    parser.add_argument('action', choices=['pack', 'verify-download', 'unpack', 'unpack-small', 'restore', 'stage-assets'])
+    parser.add_argument('kind', choices=list(PRODUCTS)+['Whistle', 'Opus', 'Parakeet', 'Cohere'])
     parser.add_argument('directory', type=Path)
     args = parser.parse_args()
     if args.action == 'stage-assets':
@@ -268,7 +298,12 @@ def main():
         pack(args.kind, args.directory)
     else:
         try:
-            (restore if args.action == 'restore' else unpack)(args.kind, args.directory)
+            if args.action == 'verify-download':
+                verify_download(args.kind, args.directory)
+            elif args.action == 'restore':
+                restore(args.kind, args.directory)
+            else:
+                unpack(args.kind, args.directory, small=args.action == 'unpack-small')
         except TransferError as error:
             print(error, file=sys.stderr); sys.exit(TRANSFER_EXIT)
 

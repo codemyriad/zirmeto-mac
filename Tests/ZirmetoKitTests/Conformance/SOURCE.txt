@@ -1,0 +1,1 @@
+Vendored from https://github.com/codemyriad/zirmeto-format/tree/32f37a6200c88bdd4d23c1f44497f1761f3401da/spec/conformance (CC0-1.0).

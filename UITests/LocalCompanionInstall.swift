@@ -8,9 +8,10 @@ import CoreGraphics
 final class LocalCompanionInstall: XCTestCase {
     @MainActor func testFreshBrowserCopyAddressInstallAndNewerAppFolder() throws {
         let env = ProcessInfo.processInfo.environment
-        guard env["CASSINI_LOCAL_GUIDE_GATE"] == "1", let configPath = env["CASSINI_LOCAL_GUIDE_CONFIG"] else {
+        guard env["ZIRMETO_LOCAL_GUIDE_GATE"] == "1", let configPath = env["ZIRMETO_LOCAL_GUIDE_CONFIG"] else {
             throw XCTSkip("Hosted local-companion job only")
         }
+        continueAfterFailure = false // Never send the next HID event after a failed wait.
         let config = try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:configPath))) as! [String:String]
         func value(_ key: String) throws -> String { try XCTUnwrap(config[key],key) }
         let installed = URL(fileURLWithPath:try value("installed")), output = URL(fileURLWithPath:try value("output"))
@@ -22,7 +23,7 @@ final class LocalCompanionInstall: XCTestCase {
         let app = XCUIApplication(url:appURL)
         configure(app)
         defer {
-            for (name,application) in [("cassini",app),("chromium",chrome)] {
+            for (name,application) in [("zirmeto",app),("chromium",chrome)] {
                 let tree = XCTAttachment(string:application.debugDescription); tree.name = name+"-final-tree"; tree.lifetime = .keepAlways; add(tree)
                 if application.state != .notRunning { attach(application,name:name+"-final"); application.terminate() }
             }
@@ -35,13 +36,13 @@ final class LocalCompanionInstall: XCTestCase {
         chrome.launch()
         app.launch()
         openSettings(app,at:appURL)
-        let settings = app.windows["cassini-settings-window"]
+        let settings = app.windows["zirmeto-settings-window"]
         XCTAssertTrue(settings.waitForExistence(timeout:10),app.debugDescription)
         settings.toolbars.buttons["Browser companion"].click()
         let addButton = settings.buttons["browser-add"]
         XCTAssertTrue(addButton.waitForExistence(timeout:15),app.debugDescription)
         wait("Supported browser discovered") { addButton.isEnabled }
-        XCTAssertEqual(addButton.label,"Add from Cassini","D107: until the store listing is public the button reads Add from Cassini: " + addButton.label)
+        XCTAssertEqual(addButton.label,"Add from Zirmeto","D107: until the store listing is public the button reads Add from Zirmeto: " + addButton.label)
         addButton.click()
         let guide = settings.sheets.firstMatch
         XCTAssertTrue(guide.buttons["companion-copy-address"].waitForExistence(timeout:10),app.debugDescription)
@@ -56,9 +57,12 @@ final class LocalCompanionInstall: XCTestCase {
         wait("The actual Copy Address action opens the browser",timeout:10) { chrome.state == .runningForeground }
         XCTAssertFalse(guide.buttons["Try again"].exists,"The guide must open its selected browser successfully")
         let address = chrome.textFields["Address and search bar"]
-        wait("The guide opens its bundled empty page") { (address.value as? String)?.hasSuffix("/Cassini.html") == true }
+        wait("The guide opens its bundled empty page") { (address.value as? String)?.hasSuffix("/Zirmeto.html") == true }
         // Its native address-field value proves the actual page and paste target.
         key(0x25,flags:.maskCommand) // L
+        wait("Chromium address bar has keyboard focus",timeout:10) {
+            (address.value(forKey:"hasKeyboardFocus") as? Bool) == true
+        }
         key(0x09,flags:.maskCommand) // V
         wait("Chromium receives the copied Extensions address") { (address.value as? String)?.hasPrefix("chrome://extensions") == true }
         key(0x24) // Return
@@ -81,8 +85,19 @@ final class LocalCompanionInstall: XCTestCase {
         let choose = chrome.buttons["OKButton"]
         XCTAssertTrue(choose.waitForExistence(timeout:10),chrome.debugDescription)
         key(0x05,flags:[.maskCommand,.maskShift]) // G
+        let goTo = chrome.sheets["GoToWindow"]
+        let pathField = goTo.descendants(matching:.any).matching(identifier:"PathTextField").firstMatch
+        wait("Go to Folder is ready for paste",timeout:10) {
+            goTo.exists && pathField.exists && (pathField.value(forKey:"hasKeyboardFocus") as? Bool) == true
+        }
         key(0x09,flags:.maskCommand)
+        wait("Go to Folder received the copied installation path",timeout:10) {
+            (pathField.value as? String)?.contains(installed.path) == true
+        }
         key(0x24)
+        wait("Go to Folder closed and Select is ready",timeout:10) {
+            !goTo.exists && choose.exists && choose.isEnabled && choose.isHittable
+        }
         choose.click()
         let extensionID = "pcafdaahfhjiolfpfnlhmljfgoabbaij"
         let identity = chrome.staticTexts.matching(NSPredicate(format:"value CONTAINS %@ OR label CONTAINS %@",extensionID,extensionID)).firstMatch
@@ -113,7 +128,7 @@ final class LocalCompanionInstall: XCTestCase {
         // A second actual launch must finish its preparation without rewriting
         // the equal-version copy. Observe the product's real Copy folder state.
         openSettings(next,at:nextURL)
-        let nextSettings = next.windows["cassini-settings-window"]
+        let nextSettings = next.windows["zirmeto-settings-window"]
         XCTAssertTrue(nextSettings.waitForExistence(timeout:10))
         nextSettings.toolbars.buttons["Browser companion"].click()
         let nextAdd = nextSettings.buttons["browser-add"]
@@ -132,17 +147,17 @@ final class LocalCompanionInstall: XCTestCase {
     @MainActor private func openSettings(_ app: XCUIApplication, at url: URL) {
         let path = url.resolvingSymlinksInPath().path
         app.activate()
-        wait("Cassini is foreground before its Settings shortcut") {
+        wait("Zirmeto is foreground before its Settings shortcut") {
             NSWorkspace.shared.frontmostApplication?.bundleURL?.resolvingSymlinksInPath().path == path
         }
-        XCTAssertTrue(app.menuBars.menuBarItems["Cassini talk"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.menuBars.menuBarItems["Zirmeto"].waitForExistence(timeout: 10), app.debugDescription)
         // App-directed XCTest keys can stall before dispatch on hosted VMs.
         // Preserve Cmd-comma through the guide's existing trusted HID helper.
         key(0x2B,flags:.maskCommand)
     }
     @MainActor private func configure(_ app: XCUIApplication) {
-        app.launchEnvironment["CASSINI_HOSTED_SCREENSHOTS"] = "1"
-        app.launchArguments = ["--fixture-library-rename","-CassiniRenameID",UUID().uuidString,
+        app.launchEnvironment["ZIRMETO_HOSTED_SCREENSHOTS"] = "1"
+        app.launchArguments = ["--fixture-library-rename","-ZirmetoRenameID",UUID().uuidString,
             "-ApplePersistenceIgnoreState","YES","-AppleLanguages","(en-GB)","-AppleLocale","en_GB"]
     }
     @MainActor private func wait(_ message: String, timeout: TimeInterval = 25, condition: @escaping () -> Bool) {
@@ -155,7 +170,7 @@ final class LocalCompanionInstall: XCTestCase {
     @MainActor private func key(_ code: CGKeyCode, flags: CGEventFlags = []) {
         // XCTest's app-directed typeKey stalls without delivering keys to this
         // pinned Chromium. Send test-person HID events on the hosted desktop.
-        guard let path = ProcessInfo.processInfo.environment["CASSINI_LOCAL_GUIDE_KEYS"] else { XCTFail("Missing hosted keyboard helper"); return }
+        guard let path = ProcessInfo.processInfo.environment["ZIRMETO_LOCAL_GUIDE_KEYS"] else { XCTFail("Missing hosted keyboard helper"); return }
         let process = Process(); process.executableURL = URL(fileURLWithPath:"/usr/bin/sudo")
         process.arguments = [path,String(code),String(flags.rawValue)]
         do { try process.run(); process.waitUntilExit(); XCTAssertEqual(process.terminationStatus,0) }

@@ -16,7 +16,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && (github.event.action == 'labeled' && format('{0}-label-{1}', github.event.pull_request.number, github.run_id) || github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
 env:
-  CASSINI_PERF_GATE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '' }}
+  ZIRMETO_PERF_GATE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '' }}
 jobs:
   launcher-paths:
     # Light gate for launcher-macos on pull requests: did the PR touch the launcher, the relay,
@@ -50,7 +50,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Live-folder driver and control relay unit tests on macOS
@@ -71,7 +71,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - run: python3 refresh-hashes.py && git diff --exit-code -- SHA256SUMS
@@ -80,6 +80,8 @@ jobs:
       - run: python3 -m unittest discover -s tests -p "test_*.py"
       - run: python3 conformance/check-native-fixture.py
       - run: python3 conformance/check-session-events.py
+      - name: Host and broker lifecycle vectors, literal durations, against the reference launcher (D-1405)
+        run: timeout 300 python3 conformance/control/lifecycle.py conformance/control/lifecycle-fixture.py
       - name: Shared scenario modules parse; live-folder driver and control relay unit tests
         run: |
           for file in scenarios/*.mjs tests/*.mjs; do node --check "$file"; done
@@ -87,18 +89,18 @@ jobs:
       - name: Isolated output device for generated tab tone
         run: |
           sudo bash tests/apt_install_bounded.sh pulseaudio xvfb xauth
-          private=$(mktemp -d /tmp/cassini-audio-ci-XXXXXXXX)
+          private=$(mktemp -d /tmp/zirmeto-audio-ci-XXXXXXXX)
           mkdir -m 700 "$private/daemon"
           cat > "$private/server.pa" <<EOF
           load-module module-native-protocol-unix socket=$private/pulse.sock auth-anonymous=1
-          load-module module-null-sink sink_name=cassini_ci rate=48000 channels=2
-          set-default-sink cassini_ci
-          set-default-source cassini_ci.monitor
+          load-module module-null-sink sink_name=zirmeto_ci rate=48000 channels=2
+          set-default-sink zirmeto_ci
+          set-default-source zirmeto_ci.monitor
           EOF
           PULSE_RUNTIME_PATH="$private/daemon" pulseaudio -n --daemonize --exit-idle-time=-1 --file="$private/server.pa" --log-target="file:$private/server.log"
           for _ in $(seq 1 100); do [ -S "$private/pulse.sock" ] && break; sleep .1; done
           test -S "$private/pulse.sock"
-          echo "CASSINI_ISOLATED_AUDIO=1" >> "$GITHUB_ENV"
+          echo "ZIRMETO_ISOLATED_AUDIO=1" >> "$GITHUB_ENV"
           echo "PULSE_SERVER=unix:$private/pulse.sock" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npx playwright install --with-deps chromium
@@ -107,7 +109,7 @@ jobs:
         run: |
           xvfb-run -a env POPUP_HEADED=1 node tests/popup-toolbar.mjs
           xvfb-run -a env POPUP_HEADED=1 POPUP_ZOOM=3 node tests/popup-toolbar.mjs
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: topology-results
@@ -120,7 +122,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      PROJECT_NAME: cassini-extension-nextcloud-${{ github.run_id }}-${{ github.run_attempt }}
+      PROJECT_NAME: zirmeto-extension-nextcloud-${{ github.run_id }}-${{ github.run_attempt }}
       CASSINI_COMPAT_FIXTURE: '1'
     steps:
       - uses: actions/checkout@v5
@@ -132,10 +134,10 @@ jobs:
           repository: codemyriad/gocassini
           ref: 1111155cb0017b47c072a8662c54f28ad7c44223
           path: talk-harness
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: talk-harness/cassini-go-recorder/go.mod
           cache-dependency-path: talk-harness/cassini-go-recorder/go.sum
@@ -148,7 +150,7 @@ jobs:
           echo "key=$key" >> "$GITHUB_OUTPUT"
       - name: Restore checksum-addressed Talk archives
         id: talk-app-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/locked-talk-apps
           key: locked-talk-apps-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.talk-apps.outputs.key }}
@@ -163,7 +165,7 @@ jobs:
             --report protocol/artifacts/nextcloud-app-cache-offline.json
       - name: Save verified Talk archives
         if: steps.talk-app-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/locked-talk-apps
           key: locked-talk-apps-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.talk-apps.outputs.key }}
@@ -179,30 +181,32 @@ jobs:
       - name: Start a locked Nextcloud 34 and Talk 24 stack
         id: talk-stack
         env:
-          CASSINI_COMPAT_APP_CACHE: ${{ runner.temp }}/locked-talk-apps
+          ZIRMETO_COMPAT_APP_CACHE: ${{ runner.temp }}/locked-talk-apps
         run: |
           set -euo pipefail
           source "$RUNNER_TEMP/nextcloud-lock/env.sh"
           echo "started=true" >> "$GITHUB_OUTPUT"
           timeout 900 talk-harness/bin/cassini dev stack up --services full --recording-backend none --cassini none --debug-skip-storage-scaffold --reset
-          # Cassini mode none skips AppAPI setup; verify/enable its locked bundled bytes
+          # Disabling the recorder skips AppAPI setup; verify/enable its locked bundled bytes
           # explicitly so the stack observation validates every locked app.
           python3 talk-harness/scripts/nextcloud_compatibility.py install-app --stack "$RUNNER_TEMP/nextcloud-lock/stack.json" --project "$PROJECT_NAME" app_api
           mkdir -p protocol/artifacts
           python3 talk-harness/scripts/nextcloud_compatibility.py observe --stack "$RUNNER_TEMP/nextcloud-lock/stack.json" --project "$PROJECT_NAME" --image "$NEXTCLOUD_IMAGE" --out protocol/artifacts/nextcloud-stack.json
-          call_url=$(talk-harness/bin/cassini dev room create --name 'Cassini extension regression' | tail -n1)
+          call_url=$(talk-harness/bin/cassini dev room create --name 'Zirmeto extension regression' | tail -n1)
           echo "NEXTCLOUD_TEST_CALL_URL=$call_url" >> "$GITHUB_ENV"
-          other_call_url=$(talk-harness/bin/cassini dev room create --name 'Cassini separate cohort regression' | tail -n1)
+          other_call_url=$(talk-harness/bin/cassini dev room create --name 'Zirmeto separate cohort regression' | tail -n1)
           echo "NEXTCLOUD_TEST_OTHER_CALL_URL=$other_call_url" >> "$GITHUB_ENV"
+          recovery_call_url=$(talk-harness/bin/cassini dev room create --name 'Zirmeto ongoing recovery regression' | tail -n1)
+          echo "NEXTCLOUD_TEST_RECOVERY_CALL_URL=$recovery_call_url" >> "$GITHUB_ENV"
       - name: Detect the real call and preserve separate incoming PCM
         working-directory: protocol
         run: |
           node --test tests/rtc-topology-probe.test.mjs
           timeout 240 node tests/nextcloud-talk.mjs
           timeout 240 node tests/nextcloud-popup-open.mjs
-      - name: Measure generic RTC positives, negatives and semantic ambiguity
+      - name: Recover the calls-v2 inventory during a five-source Talk call
         working-directory: protocol
-        run: timeout 240 node tests/rtc-evidence-observations.mjs
+        run: NEXTCLOUD_TEST_CALL_URL="$NEXTCLOUD_TEST_RECOVERY_CALL_URL" timeout 360 node tests/nextcloud-talk-recovery.mjs
       - name: Preserve Talk service logs
         if: always()
         run: |
@@ -210,7 +214,7 @@ jobs:
           for service in nextcloud signaling janus; do
             docker compose -p "$PROJECT_NAME" -f talk-harness/harness/compose.yml logs --no-color "$service" > "protocol/artifacts/nextcloud-services/$service.log" 2>&1 || true
           done
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: nextcloud-talk-evidence

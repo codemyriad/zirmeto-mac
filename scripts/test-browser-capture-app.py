@@ -17,22 +17,22 @@ p.add_argument('--output', type=Path, required=True)
 p.add_argument('--headless', action='store_true', help='Exercise models and ownership without presenting app UI')
 a = p.parse_args()
 hosted = os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
-assert hosted or (a.headless and os.environ.get('CASSINI_LOCAL_WORKFLOW_TESTS') == '1'), 'Local runs require --headless and explicit workflow opt-in'
+assert hosted or (a.headless and os.environ.get('ZIRMETO_LOCAL_WORKFLOW_TESTS') == '1'), 'Local runs require --headless and explicit workflow opt-in'
 headless = a.headless or (hosted and platform.machine() == 'x86_64')
 root = Path(__file__).resolve().parent.parent
 profile = plistlib.loads(subprocess.run(['codesign','-d','--entitlements',':-',str(a.app)],check=True,capture_output=True).stdout)
-assert profile == plistlib.loads((root/'Cassini/Cassini.entitlements').read_bytes())
+assert profile == plistlib.loads((root/'Zirmeto/Zirmeto.entitlements').read_bytes())
 subprocess.run(['codesign','--verify','--deep','--strict',str(a.app)],check=True)
 key = str(uuid.uuid4())
-command = [str(a.app.resolve()/'Contents/MacOS/Cassini'), '--browser-capture-self-test', '--fixture-library-recording',
-    '-CassiniCaptureID',key,'-CassiniDiskFree',str(20<<30),'-CassiniDiskTotal',str(100<<30),'-ApplePersistenceIgnoreState','YES']
-environment = dict(os.environ, CASSINI_HOSTED_SCREENSHOTS='1')
+command = [str(a.app.resolve()/'Contents/MacOS/Zirmeto'), '--browser-capture-self-test', '--fixture-library-recording',
+    '-ZirmetoCaptureID',key,'-ZirmetoDiskFree',str(20<<30),'-ZirmetoDiskTotal',str(100<<30),'-ApplePersistenceIgnoreState','YES']
+environment = dict(os.environ, ZIRMETO_HOSTED_SCREENSHOTS='1')
 # Hosted Intel's Metal driver aborts on incidental SwiftUI presentation
 # ("Target device architecture is nil"). Keep every ownership assertion, but
 # drive navigation models without presenting windows or a menu-bar surface.
 # ARM and dedicated UI/spectrogram jobs retain the real native views.
 if headless:
-    environment['CASSINI_SPECTRO'] = '0'
+    environment['ZIRMETO_SPECTRO'] = '0'
     command += ['--fixture-headless-ownership']
 process = subprocess.Popen(command,env=environment,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
 try:
@@ -53,6 +53,7 @@ if headless:
     assert report['disabledSpectrogramHasNoLayers'] is True, report
     assert report['headlessOwnershipNoVisibleWindows'] is True, report
 for name in [
+    'fixtureFrameClock',
     'autoRecordUsesBrowserMicrophone','browserMeNeverAuthorizesHardware','firstRecordingDoesNotWaitForNotifications',
     'firstStartDeliveredWhileAcceptanceGated',
     'twoProfilesSameTabIndependent',

@@ -37,7 +37,7 @@ Surface packing unit tests use ordinary RAM, without creating a window/surface.
 
 `scripts/build-spectrogram-probe.py` links an optimised standalone harness from
 same-build Release SDK objects and the production native renderer source; it
-never rebuilds the app or SDK and is never bundled with Cassini. Debug-only app
+never rebuilds the app or SDK and is never bundled with Zirmeto. Debug-only app
 fixtures are excluded from that tool. `scripts/test-spectrogram-app.py` executes
 it only on disposable GitHub-hosted Macs.
 Its generated PCM uses a strict dispatch timer at the next integer sample boundary,

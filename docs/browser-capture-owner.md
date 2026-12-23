@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # App-owned browser audio backend
 
-Independent-session starts route `cassini-browser-host` to the protected audio
+Independent-session starts route `zirmeto-browser-host` to the protected audio
 FIFO peer. Legacy starts retain their existing host/writer and 88 unchanged
 conformance vectors. Management and PCM have separate connections: closing a
 management peer does not stop audio. The approved shared snapshot is
@@ -32,7 +32,7 @@ a subsequent actual system PCM buffer publishes its system track and
 `system/lost` event together in that same folder. Browser input never resumes
 implicitly. Device frame-count drift cannot move control-event timestamps.
 
-This PR supplies the backend and process/file tests. Cassini.app does not yet
+This PR supplies the backend and process/file tests. Zirmeto.app does not yet
 launch this broker or own native inputs through it. Connect, host registration,
 permission handling, the collection/activity adapter and UX10/11 remain separate
 integration work. No production source chooser or fallback activation is claimed.

@@ -9,6 +9,7 @@ import json
 import plistlib
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 from unittest.mock import Mock
 import xml.etree.ElementTree as ET
@@ -23,7 +24,7 @@ class ReleaseTests(unittest.TestCase):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            args = SimpleNamespace(base_url=release.BASE_URL, version='1.0', build=2,
+            args = SimpleNamespace(base_url=release.BASE_URL, version='1.0', build=16,
                 release_notes=root/'missing.html', output=root/'new-output')
             empty=root/'empty.html'; empty.write_bytes(b'')
             for notes in [None, root/'missing.html', empty]:
@@ -32,16 +33,19 @@ class ReleaseTests(unittest.TestCase):
                     with self.assertRaises(ValueError): release.release(args)
                 credentials.assert_not_called()
             self.assertFalse(args.output.exists())
+            args.build = 15
+            with self.assertRaisesRegex(ValueError, '16 or higher'):
+                release.release(args)
 
     def testApprovedLayoutAndConfigurableBase(self):
-        self.assertEqual(release.PRODUCT_NAME, 'Cassini talk')
+        self.assertEqual(release.PRODUCT_NAME, 'Zirmeto')
         spec = importlib.util.spec_from_file_location('companion_page', ROOT/'scripts/bundle-companion-page.py')
         page = importlib.util.module_from_spec(spec); spec.loader.exec_module(page)
         with tempfile.TemporaryDirectory() as temporary:
-            output = Path(temporary)/'Cassini.html'; page.bundle(output)
+            output = Path(temporary)/'Zirmeto.html'; page.bundle(output)
             body = output.read_text()
             self.assertIn('<title>'+release.PRODUCT_NAME+'</title>', body)
-            entries = json.loads((ROOT/'Cassini/Resources/UX/strings.json').read_text())['entries']
+            entries = json.loads((ROOT/'Zirmeto/Resources/UX/strings.json').read_text())['entries']
             hint = next(e['en'] for e in entries if e['id'] == 'companion.local.extensionsPasteHint')
             subject = next(e['en'] for e in entries if e['id'] == 'companion.local.extensionsCopied')
             self.assertIn('<p class="address"><strong>'+subject+'</strong></p>', body)
@@ -49,16 +53,20 @@ class ReleaseTests(unittest.TestCase):
             self.assertLess(body.index(subject), body.index(hint))
             self.assertNotIn('{{', body)
             self.assertIn("default-src 'none'", body)
+            self.assertIn('viewBox="17 25 66 66"', body)
+            self.assertIn('stroke="currentColor"', body)
+            self.assertIn('M42.48 85.26A8 8 0 0 1 57.52 85.26', body)
+            self.assertNotIn('saturn', body.lower())
             self.assertEqual(page.render('<p>{{app.name}}</p>', [{'id':'app.name','en':'<a>&"'}]), '<p>&lt;a&gt;&amp;&quot;</p>')
-        info = plistlib.loads((ROOT/'Cassini/Info.plist').read_bytes())
+        info = plistlib.loads((ROOT/'Zirmeto/Info.plist').read_bytes())
         self.assertIs(info.get('SUShowReleaseNotes', True), True)
         for key in ['CFBundleName', 'CFBundleDisplayName']:
             self.assertEqual(info[key], release.PRODUCT_NAME)
         self.assertEqual(release.release_urls(release.BASE_URL+'/', '0.1.2'), dict(
-            base='https://cassini.talk/download/mac', feed='https://cassini.talk/download/mac/appcast.xml',
-            download='https://cassini.talk/download/mac/Cassini-talk-0.1.2.dmg', latest='https://cassini.talk/download/mac/Cassini-talk.dmg',
-            notes='https://cassini.talk/download/mac/notes/0.1.2.html'))
-        self.assertEqual(release.release_urls('https://fixture.example/other', '2.0')['feed'], 'https://fixture.example/other/appcast.xml')
+            base='https://zirmeto.talk/download/mac', feed='https://cassini.talk/download/mac/appcast.xml',
+            download='https://zirmeto.talk/download/mac/Zirmeto-0.1.2.dmg', latest='https://zirmeto.talk/download/mac/Zirmeto.dmg',
+            notes='https://zirmeto.talk/download/mac/notes/0.1.2.html'))
+        self.assertEqual(release.release_urls('https://fixture.example/other', '2.0')['feed'], 'https://cassini.talk/download/mac/appcast.xml')
         for base in ['http://example.org/mac', 'https://u:p@example.org/mac', 'https://example.org/mac?x=1', 'https://example.org/../mac']:
             with self.assertRaises(ValueError): release.release_urls(base, '1.0')
         for version in ['../x', '1/2', '1', '1.0-beta', '١.٢']:
@@ -68,46 +76,46 @@ class ReleaseTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('developer_id_check', ROOT/'scripts/check-developer-id.py')
         checker = importlib.util.module_from_spec(spec); spec.loader.exec_module(checker)
         with tempfile.TemporaryDirectory() as temporary:
-            app = Path(temporary)/'Cassini talk.app'
+            app = Path(temporary)/'Zirmeto.app'
             resources = app/'Contents/Resources'; resources.mkdir(parents=True)
             info = app/'Contents/Info.plist'
             info.write_bytes(plistlib.dumps({'SUShowReleaseNotes':False}))
             with self.assertRaisesRegex(AssertionError, 'release notes'):
                 checker.inspect(app)
             info.write_bytes(plistlib.dumps({'SUShowReleaseNotes':True}))
-            (resources/'Cassini.html').write_text('<title>{{app.name}}</title>')
+            (resources/'Zirmeto.html').write_text('<title>{{app.name}}</title>')
             with self.assertRaisesRegex(AssertionError, 'Unrendered companion'):
                 checker.inspect(app)
 
     def testPublicationOrderAndImmutableLocalCopies(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
-            versioned = output/'Cassini-talk-1.0.dmg'; versioned.write_bytes(b'signed archive fixture')
-            release.copy_new(versioned, output/'Cassini-talk.dmg')
-            with self.assertRaises(FileExistsError): release.copy_new(versioned, output/'Cassini-talk.dmg')
+            versioned = output/'Zirmeto-1.0.dmg'; versioned.write_bytes(b'signed archive fixture')
+            release.copy_new(versioned, output/'Zirmeto.dmg')
+            with self.assertRaises(FileExistsError): release.copy_new(versioned, output/'Zirmeto.dmg')
             (output/'notes').mkdir(); (output/'notes/1.0.html').write_text('<p>Notes</p>')
             (output/'appcast.xml').write_bytes(b'<rss/>')
             release.publication_plan(output, release.release_urls(release.BASE_URL, '1.0'), '1.0', 'A'*86+'==', notes=True)
             plan = json.loads((output/'publication.json').read_text())
             self.assertEqual([(s['action'], s.get('file')) for s in plan['steps']], [
-                ('upload','Cassini-talk-1.0.dmg'), ('verifyHTTPS',None), ('upload','Cassini-talk.dmg'),
+                ('upload','Zirmeto-1.0.dmg'), ('verifyHTTPS',None), ('upload','Zirmeto.dmg'),
                 ('upload','notes/1.0.html'), ('upload','appcast.xml')])
             self.assertFalse(plan['steps'][0]['overwrite'])
             self.assertEqual(plan['steps'][1]['bytes'], len(b'signed archive fixture'))
             self.assertEqual(plan['steps'][1]['sha256'], release.sha256_file(versioned))
             sums = dict(line.split('  ', 1)[::-1] for line in (output/'SHA256SUMS').read_text().splitlines())
-            self.assertEqual(sums['Cassini-talk-1.0.dmg'], sums['Cassini-talk.dmg'])
-            (output/'Cassini-talk.dmg').write_bytes(b'other bytes')
+            self.assertEqual(sums['Zirmeto-1.0.dmg'], sums['Zirmeto.dmg'])
+            (output/'Zirmeto.dmg').write_bytes(b'other bytes')
             with self.assertRaises(ValueError):
                 release.publication_plan(output, release.release_urls(release.BASE_URL, '1.0'), '1.0', 'A'*86+'==')
 
     def testOptionalNotesAreLinkedOnlyWhenPresent(self):
         with tempfile.TemporaryDirectory() as temporary:
-            archive = Path(temporary)/'Cassini-talk-1.0.dmg'; archive.write_bytes(b'fixture')
+            archive = Path(temporary)/'Zirmeto-1.0.dmg'; archive.write_bytes(b'fixture')
             args = (archive, 'A'*86+'==', '1.0', 2, release.release_urls(release.BASE_URL, '1.0')['download'])
             tag = 'channel/item/{'+release.SPARKLE+'}releaseNotesLink'
             self.assertIsNone(ET.fromstring(release.appcast(*args)).find(tag))
-            notes = 'https://cassini.talk/download/mac/notes/1.0.html'
+            notes = 'https://zirmeto.talk/download/mac/notes/1.0.html'
             link = ET.fromstring(release.appcast(*args,release_notes_url=notes,release_notes_signature='B'*86+'==',release_notes_length=123)).find(tag)
             self.assertEqual(link.text,notes)
             self.assertEqual(link.attrib,{'{'+release.SPARKLE+'}edSignature':'B'*86+'==','{'+release.SPARKLE+'}length':'123'})
@@ -122,7 +130,7 @@ class ReleaseTests(unittest.TestCase):
             folder=Path(temporary); seed=folder/'test-seed'; public=folder/'test-public'
             seed.write_text(base64.b64encode(bytes.fromhex('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60')).decode()); seed.chmod(0o600)
             public.write_text('11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=')
-            archive=folder/'Cassini-talk-1.0.dmg'; archive.write_bytes(b'signed archive fixture')
+            archive=folder/'Zirmeto-1.0.dmg'; archive.write_bytes(b'signed archive fixture')
             signature=release.run([tools/'sign_update','--ed-key-file',seed,'-p',archive]).decode().strip()
             notes=folder/'notes/1.0.html'; notes.parent.mkdir()
             original='<!doctype html>\r\n<p>Release notes: ✓</p>\r\n'.encode('utf-8'); notes.write_bytes(original)
@@ -148,7 +156,7 @@ class ReleaseTests(unittest.TestCase):
 
     def testHTTPSRedirectCannotDowngrade(self):
         from urllib.request import Request
-        request = Request('https://cassini.talk/download/mac/Cassini-talk-1.0.dmg')
+        request = Request('https://zirmeto.talk/download/mac/Zirmeto-1.0.dmg')
         with self.assertRaises(ValueError):
             release.HTTPSRedirects().redirect_request(request, None, 302, 'Found', {}, 'http://example.org/archive')
         redirected = release.HTTPSRedirects().redirect_request(request, None, 302, 'Found', {}, 'https://cdn.example.org/archive')
@@ -160,10 +168,10 @@ class ReleaseTests(unittest.TestCase):
         if not tools.exists(): self.skipTest('Fetch pinned Sparkle tools before this cryptographic check')
         class Response(io.BytesIO):
             status = 200
-            def geturl(self): return 'https://cassini.talk/download/mac/Cassini-talk-1.0.dmg'
+            def geturl(self): return 'https://zirmeto.talk/download/mac/Zirmeto-1.0.dmg'
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary); data = b'actual signed fixture bytes'
-            archive = folder/'Cassini-talk-1.0.dmg'; archive.write_bytes(data)
+            archive = folder/'Zirmeto-1.0.dmg'; archive.write_bytes(data)
             seed = folder/'seed'; public = folder/'public'
             seed.write_text(base64.b64encode(bytes.fromhex('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60')).decode()); seed.chmod(0o600)
             public.write_text('11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=')
@@ -173,7 +181,7 @@ class ReleaseTests(unittest.TestCase):
             opener = Mock(); opener.open.return_value = Response(data)
             checked = release.verify_uploaded_download(folder, public, opener)
             self.assertTrue(checked['edSignatureVerified'])
-            opener.open.assert_called_once_with('https://cassini.talk/download/mac/Cassini-talk-1.0.dmg', timeout=60)
+            opener.open.assert_called_once_with('https://zirmeto.talk/download/mac/Zirmeto-1.0.dmg', timeout=60)
             # No private seed is needed by either verifier after signing.
             seed.unlink()
             for damaged in [data[:-1], b'x'+data[1:], data+b'extra']:
@@ -189,7 +197,7 @@ class ReleaseTests(unittest.TestCase):
     def testGeneratedScreenshotLibrariesCannotEnterARelease(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for relative in ['UITests/Fixtures/Library', 'Cassini.app/Contents/Resources/Fixtures/Library']:
+            for relative in ['UITests/Fixtures/Library', 'Zirmeto.app/Contents/Resources/Fixtures/Library']:
                 path = root/relative
                 release.reject_generated_library(path)
                 path.mkdir(parents=True)
@@ -202,7 +210,7 @@ class ReleaseTests(unittest.TestCase):
         for url in ['http://example.org/appcast.xml','https://a:b@example.org/x','https://example.org/x#fragment',
                     'https://example.org/PLACEHOLDER/x','https://updates.invalid/x','file:///tmp/x']:
             with self.assertRaises(ValueError):release.https_url(url)
-        self.assertEqual(release.https_url('https://example.org/cassini/appcast.xml'),'https://example.org/cassini/appcast.xml')
+        self.assertEqual(release.https_url('https://example.org/zirmeto/appcast.xml'),'https://example.org/zirmeto/appcast.xml')
     def testNotaryTimeoutRetainsSubmissionIdWithoutReupload(self):
         import subprocess, json
         from unittest.mock import patch
@@ -216,16 +224,24 @@ class ReleaseTests(unittest.TestCase):
 
     def testAppcastUsesActualFileSizeEscapesAndBindsBuild(self):
         with tempfile.TemporaryDirectory() as temporary:
-            archive=Path(temporary)/'Cassini-talk.dmg';archive.write_bytes(b'12345')
-            data=release.appcast(archive,'A'*86+'==','0.1.2',42,'https://example.org/Cassini-talk.dmg?a=1&b=2',datetime(2026,10,30,tzinfo=timezone.utc))
+            archive=Path(temporary)/'Zirmeto.dmg';archive.write_bytes(b'12345')
+            data=release.appcast(archive,'A'*86+'==','0.1.2',42,'https://example.org/Zirmeto.dmg?a=1&b=2',datetime(2026,10,30,tzinfo=timezone.utc))
             root=ET.fromstring(data);item=root.find('channel/item');enclosure=item.find('enclosure')
-            self.assertEqual(root.find('channel/title').text, 'Cassini talk for Mac')
-            self.assertEqual(item.find('title').text, 'Cassini talk 0.1.2')
+            self.assertEqual(root.find('channel/title').text, 'Zirmeto for Mac')
+            self.assertEqual(item.find('title').text, 'Zirmeto 0.1.2')
             self.assertEqual(item.find('{'+release.SPARKLE+'}version').text,'42')
             self.assertEqual(enclosure.attrib['length'],'5')
-            self.assertEqual(enclosure.attrib['url'],'https://example.org/Cassini-talk.dmg?a=1&b=2')
+            self.assertEqual(enclosure.attrib['url'],'https://example.org/Zirmeto.dmg?a=1&b=2')
             self.assertEqual(enclosure.attrib['{'+release.SPARKLE+'}edSignature'],'A'*86+'==')
             self.assertEqual(item.find('{'+release.SPARKLE+'}minimumSystemVersion').text,'15.0')
+            ns = '{'+release.SPARKLE+'}'
+            normal, manual = root.findall('channel/item')
+            self.assertEqual(normal.findtext(ns+'minimumUpdateVersion'), '16')
+            self.assertIsNone(normal.find(ns+'informationalUpdate'))
+            self.assertIsNone(manual.find('enclosure'))
+            self.assertEqual(manual.findtext('link'), 'https://example.org/')
+            self.assertEqual(manual.findtext(ns+'version'), '16')
+            self.assertEqual(manual.findtext(ns+'informationalUpdate/'+ns+'belowVersion'), '16')
     def testMalformedSignatureRejected(self):
         with self.assertRaises(ValueError):release.appcast(Path('/nonexistent'),'bad','1.0',1,'https://example.org/x')
     def testSecretsRejectWorldReadableAndSymlink(self):
@@ -235,6 +251,7 @@ class ReleaseTests(unittest.TestCase):
             path.chmod(0o600);self.assertEqual(release.private_file(path),path)
             link=path.parent/'link';link.symlink_to(path)
             with self.assertRaises(ValueError):release.private_file(link)
+    @unittest.skipUnless(sys.platform == "darwin", "Requires macOS xcrun and CryptoKit")
     def testRFC8032SeedMustMatchEmbeddedPublicKey(self):
         import subprocess
         with tempfile.TemporaryDirectory() as temporary:
@@ -268,11 +285,11 @@ class ReleaseTests(unittest.TestCase):
             command=[str(tools),'--verify','--ed-key-file',str(seed),str(data),signed]
             self.assertEqual(subprocess.run(command,capture_output=True).returncode,0)
             feed=folder/'appcast.xml'
-            feed.write_bytes(release.appcast(data,signed,'1.0',2,'https://example.org/Cassini-talk.dmg'))
+            feed.write_bytes(release.appcast(data,signed,'1.0',2,'https://example.org/Zirmeto.dmg'))
             subprocess.run([str(tools),'--ed-key-file',str(seed),str(feed)],check=True,capture_output=True)
             verify_feed=[str(tools),'--verify','--ed-key-file',str(seed),str(feed)]
             self.assertEqual(subprocess.run(verify_feed,capture_output=True).returncode,0)
-            feed.write_bytes(feed.read_bytes().replace(b'Cassini talk for Mac',b'Tampered title'))
+            feed.write_bytes(feed.read_bytes().replace(b'Zirmeto for Mac',b'Tampered title'))
             self.assertNotEqual(subprocess.run(verify_feed,capture_output=True).returncode,0)
             data.write_bytes(b'tampered bytes');self.assertNotEqual(subprocess.run(command,capture_output=True).returncode,0)
 
@@ -312,11 +329,11 @@ class SecretArgvTests(unittest.TestCase):
         import os, subprocess, sys
         password = 'kc-SENTINEL-'+'y'*40
         with tempfile.TemporaryDirectory() as temporary:
-            home = Path(temporary)/'home'; secrets = home/'.config/cassini/secrets'; secrets.mkdir(parents=True)
+            home = Path(temporary)/'home'; secrets = home/'.config/zirmeto/secrets'; secrets.mkdir(parents=True)
             def private(name, data):
                 path = secrets/name; path.write_text(data); path.chmod(0o600); return path
-            private('cassini-signing-keychain.password', password)
-            private('cassini-signing.keychain-db', '')
+            private('zirmeto-signing-keychain.password', password)
+            private('zirmeto-signing.keychain-db', '')
             private('sparkle-ed25519.key', base64.b64encode(bytes(32)).decode())
             api = private('AuthKey_TEST.p8', 'not a real key')
             notary = private('notary.json', json.dumps({'key': str(api), 'keyId': 'TEST1234', 'issuer': '0'*8+'-'+'0'*4+'-'+'0'*4+'-'+'0'*4+'-'+'0'*12}))
@@ -324,7 +341,7 @@ class SecretArgvTests(unittest.TestCase):
             for mode in ['helper', 'escaped']:
                 with self.subTest(mode=mode):
                     result = subprocess.run([sys.executable, '-c', CTRL_C_CHILD, mode, str(ROOT/'scripts/release.py'),
-                        '--version', '0.1.0', '--build', '9', '--release-notes', str(notes), '--notary-config', str(notary),
+                        '--version', '0.1.0', '--build', '16', '--release-notes', str(notes), '--notary-config', str(notary),
                         '--output', str(Path(temporary)/('out-'+mode))], capture_output=True, text=True, timeout=120,
                         env=dict(os.environ, HOME=str(home)))
                     output = result.stdout+result.stderr
@@ -350,7 +367,7 @@ class SecretArgvTests(unittest.TestCase):
 
 class VerifierAgentTests(unittest.TestCase):
     def testTheHTTPSCheckNamesItselfInsteadOfUrllibsDefaultAgent(self):
-        # cassini.talk's CDN answered 403 to "Python-urllib/3.x" during the 0.1.0 publish.
+        # zirmeto.talk's CDN answered 403 to "Python-urllib/3.x" during the 0.1.0 publish.
         from unittest.mock import patch
         seen = []
         class Opener:
@@ -359,7 +376,7 @@ class VerifierAgentTests(unittest.TestCase):
                 seen.append(dict(self.addheaders)); raise OSError('stop after the request is built')
         with tempfile.TemporaryDirectory() as temporary, patch.object(release.urllib.request, 'build_opener', return_value=Opener()), \
              patch.object(release, 'verify_signature', return_value=None):
-            output = Path(temporary); dmg = output/'Cassini-talk-0.1.0.dmg'; dmg.write_bytes(b'dmg')
+            output = Path(temporary); dmg = output/'Zirmeto-0.1.0.dmg'; dmg.write_bytes(b'dmg')
             import hashlib
             (output/'release.json').write_text(json.dumps(dict(baseURL=release.BASE_URL, version='0.1.0', bytes=3,
                 sha256=hashlib.sha256(b'dmg').hexdigest(), edSignature='sig')))

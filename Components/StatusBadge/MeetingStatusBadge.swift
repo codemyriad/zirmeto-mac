@@ -15,22 +15,22 @@ enum StatusBadgeKind: String, CaseIterable {
         case .received: return .incoming
         }
     }
-    var ink: CassiniTokens.Entry {
+    var ink: ZirmetoTokens.Entry {
         switch self {
-        case .recording: return CassiniTokens.recordInkEntry
-        case .attention, .interrupted: return CassiniTokens.warnInkEntry
-        default: return CassiniTokens.ink2Entry
+        case .recording: return ZirmetoTokens.recordInkEntry
+        case .attention, .interrupted: return ZirmetoTokens.warnInkEntry
+        default: return ZirmetoTokens.ink2Entry
         }
     }
     /// L-45: on all four apps, the transcribing badge's spinner glyph uses accent.
-    var glyphInk: CassiniTokens.Entry {
-        self == .transcribing ? CassiniTokens.accentEntry : ink
+    var glyphInk: ZirmetoTokens.Entry {
+        self == .transcribing ? ZirmetoTokens.accentEntry : ink
     }
-    var fill: CassiniTokens.Entry? {
+    var fill: ZirmetoTokens.Entry? {
         switch self {
-        case .recording: return CassiniTokens.recordTintEntry
-        case .attention, .interrupted: return CassiniTokens.warnTintEntry
-        default: return CassiniTokens.inkEntry
+        case .recording: return ZirmetoTokens.recordTintEntry
+        case .attention, .interrupted: return ZirmetoTokens.warnTintEntry
+        default: return ZirmetoTokens.inkEntry
         }
     }
     /// L-46 / L-54: neutral pills composite ink at 10% over whatever is behind.
@@ -61,7 +61,7 @@ struct MeetingStatusBadge: View {
         static let outlineWidth = 1.0
     }
 
-    private func color(_ entry: CassiniTokens.Entry) -> Color {
+    private func color(_ entry: ZirmetoTokens.Entry) -> Color {
         Color(nsColor: entry.resolvedNSColor(dark: scheme == .dark))
     }
 
@@ -70,11 +70,11 @@ struct MeetingStatusBadge: View {
     }
 
     private var resolvedTextInk: Color {
-        adaptsToAccent ? color(CassiniTokens.onAccentEntry) : color(kind.ink)
+        adaptsToAccent ? color(ZirmetoTokens.onAccentEntry) : color(kind.ink)
     }
 
     private var resolvedGlyphInk: Color {
-        adaptsToAccent ? color(CassiniTokens.onAccentEntry) : color(kind.glyphInk)
+        adaptsToAccent ? color(ZirmetoTokens.onAccentEntry) : color(kind.glyphInk)
     }
 
     var body: some View {
@@ -89,7 +89,7 @@ struct MeetingStatusBadge: View {
         .fixedSize(horizontal: true, vertical: true)
         .background {
             if adaptsToAccent, kind.fill != nil {
-                Capsule().fill(color(CassiniTokens.onAccentEntry).opacity(0.16))
+                Capsule().fill(color(ZirmetoTokens.onAccentEntry).opacity(0.16))
             } else if let fill = kind.fill {
                 Capsule().fill(color(fill).opacity(kind.fillOpacity))
             }

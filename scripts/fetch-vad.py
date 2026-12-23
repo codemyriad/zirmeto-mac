@@ -12,7 +12,7 @@ ORT_SHA = '49ae8e3a66ccb18d98ad3fe7f5906b6d7887df8a5edd40f49eb2b14e20885809'
 # Fallback mirror of the exact SHA-256-pinned archive when upstream GitHub
 # release hosting (microsoft/onnxruntime) is unavailable.
 ORT_MIRRORS = (
- 'https://github.com/codemyriad/cassini-mac/releases/download/deps-mirror/onnxruntime-osx-universal2-1.23.2.tgz',
+ 'https://github.com/codemyriad/zirmeto-mac/releases/download/deps-mirror/onnxruntime-osx-universal2-1.23.2.tgz',
 )
 SILERO_SHA = 'f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31'
 MEMBERS = {

@@ -67,7 +67,7 @@ class B19AcceptanceSummaryTests(unittest.TestCase):
             runner_name='scw32-mac-gui-1',
             artifact_name='b19-acceptance-screenshots-macos27.2.1',
             commit_sha='abcdef1234567890',
-            run_url='https://github.com/codemyriad/cassini-mac/actions/runs/12345',
+            run_url='https://github.com/codemyriad/zirmeto-mac/actions/runs/12345',
             collapsible_table=True,
         )
         self.assertEqual(len(failed), 1)
@@ -113,14 +113,14 @@ class B19AcceptanceSummaryTests(unittest.TestCase):
 
         with mock.patch.object(MOD.urllib.request, 'urlopen', side_effect=fake_urlopen):
             res = MOD.upsert_pr_comment(
-                repo='codemyriad/cassini-mac',
+                repo='codemyriad/zirmeto-mac',
                 pr_number='361',
                 token='tok',
                 body=f'{MOD.COMMENT_MARKER}\nhello',
             )
         self.assertEqual(res, 'created:42')
         self.assertEqual([c[0] for c in calls], ['GET', 'POST'])
-        self.assertTrue(calls[1][1].endswith('/repos/codemyriad/cassini-mac/issues/361/comments'))
+        self.assertTrue(calls[1][1].endswith('/repos/codemyriad/zirmeto-mac/issues/361/comments'))
 
     def test_upsert_updates_existing_sticky_comment_across_pages(self) -> None:
         calls: list[tuple[str, str, dict | None]] = []
@@ -131,7 +131,7 @@ class B19AcceptanceSummaryTests(unittest.TestCase):
             if req.get_method() == 'GET' and 'page=2' not in req.full_url:
                 return FakeHTTPResponse(
                     [{'id': 1, 'body': 'first page'}],
-                    headers={'Link': '<https://api.github.com/repos/codemyriad/cassini-mac/issues/361/comments?page=2>; rel="next"'},
+                    headers={'Link': '<https://api.github.com/repos/codemyriad/zirmeto-mac/issues/361/comments?page=2>; rel="next"'},
                 )
             if req.get_method() == 'GET':
                 return FakeHTTPResponse([{'id': 99, 'body': f'{MOD.COMMENT_MARKER}\nold'}])
@@ -139,14 +139,14 @@ class B19AcceptanceSummaryTests(unittest.TestCase):
 
         with mock.patch.object(MOD.urllib.request, 'urlopen', side_effect=fake_urlopen):
             res = MOD.upsert_pr_comment(
-                repo='codemyriad/cassini-mac',
+                repo='codemyriad/zirmeto-mac',
                 pr_number='361',
                 token='tok',
                 body=f'{MOD.COMMENT_MARKER}\nnew',
             )
         self.assertEqual(res, 'updated:99')
         self.assertEqual([c[0] for c in calls], ['GET', 'GET', 'PATCH'])
-        self.assertTrue(calls[2][1].endswith('/repos/codemyriad/cassini-mac/issues/comments/99'))
+        self.assertTrue(calls[2][1].endswith('/repos/codemyriad/zirmeto-mac/issues/comments/99'))
 
     def test_main_writes_step_summary_and_skips_pr_comment_without_pr_number(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -155,7 +155,7 @@ class B19AcceptanceSummaryTests(unittest.TestCase):
             results_json.write_text(json.dumps(SAMPLE_PAYLOAD), encoding='utf-8')
             env = {
                 'GITHUB_STEP_SUMMARY': str(summary_file),
-                'GITHUB_REPOSITORY': 'codemyriad/cassini-mac',
+                'GITHUB_REPOSITORY': 'codemyriad/zirmeto-mac',
                 'GITHUB_SHA': 'deadbeef1234',
                 'GITHUB_RUN_ID': '9876',
                 'RUNNER_NAME': 'scw32-mac-gui-1',

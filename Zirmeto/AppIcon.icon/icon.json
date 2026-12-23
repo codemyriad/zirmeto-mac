@@ -1,0 +1,28 @@
+{
+  "fill" : {
+    "solid" : "srgb:0.06667,0.04706,0.03137,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "image-name" : "zirmeto-icon-foreground-1024.svg",
+          "name" : "Pinecone"
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.5
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [
+      "macOS"
+    ]
+  }
+}

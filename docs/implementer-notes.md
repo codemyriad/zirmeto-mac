@@ -1,11 +1,11 @@
-# Cassini for Mac — implementer notes
+# Zirmeto for Mac — implementer notes
 
 Source: the design doc of 14 Oct 2026 (Claude Docs) and the companion design canvas. This is the
 reference the app is built against; where the spec and these notes differ, the format spec wins.
 
 ## Scope
 
-Build a native macOS app that opens a Cassini `.opus` file, plays it, and shows its transcript with
+Build a native macOS app that opens a Zirmeto `.opus` file, plays it, and shows its transcript with
 word-by-word highlighting, click-to-seek and follow-along scrolling.
 
 A real build reads per-word `start`/`end` times from the file. Out of scope for v1: recording,
@@ -13,8 +13,8 @@ transcription, editing the transcript, and writing tags back to the file.
 
 ## Reading the file
 
-A Cassini file is an ordinary 48 kHz Ogg Opus file. Everything else rides in its Opus comment tags,
-so there is no sidecar. Follow the Cassini format spec v1 (https://format.gocassini.com/):
+A Zirmeto file is an ordinary 48 kHz Ogg Opus file. Everything else rides in its Opus comment tags,
+so there is no sidecar. Follow the Zirmeto format spec v1 (https://format.gocassini.com/):
 
 1. Read `OpusHead` and `OpusTags`. Keep the standard tags (`TITLE`, `ARTIST`, `DATE`) for fallback display.
 2. Collect the numbered `CASSINI_PAYLOAD_000..N` comments in order and concatenate them.
@@ -33,7 +33,7 @@ on macOS 15+, and `AVAudioFile.length` equals the spec's playable sample count. 
 not usable for this: its Ogg seeks land up to ~2 s off the reported time and its duration is a
 byte estimate, so the app plays through `AVAudioEngine` fed from `AVAudioFile`.)
 
-Failure modes to handle: a plain `.opus` with no Cassini tags (play it, show "No transcript in this
+Failure modes to handle: a plain `.opus` with no Zirmeto tags (play it, show "No transcript in this
 file"); a digest mismatch (play it, show a warning badge instead of the check); a corrupt payload
 (same as no transcript, plus a details line in the inspector).
 
@@ -112,12 +112,12 @@ System Settings. Keep a Space press in the search field from toggling playback.
 
 ## macOS conventions
 
-Build Cassini as a document-based app (`DocumentGroup`), read-only for v1, that opens `.opus` files.
+Build Zirmeto as a document-based app (`DocumentGroup`), read-only for v1, that opens `.opus` files.
 
-- **Files:** register `.opus` as a document type with the Viewer role, so Cassini shows in Finder's Open With. Support recent documents, window restoration and drag-to-open.
+- **Files:** register `.opus` as a document type with the Viewer role, so Zirmeto shows in Finder's Open With. Support recent documents, window restoration and drag-to-open.
 - **Quick Look:** a Quick Look preview extension that shows the title, speakers and the first lines of the transcript.
 - **Controls:** system controls, not custom ones: `NavigationSplitView` with an inspector, a segmented `Picker`, `.searchable` in the toolbar, `Toggle(.switch)` and `Slider` for the scrubber.
-- **Colors:** app surfaces, inks, accents, highlights, status tints, speaker slots and record roles come from `Cassini/Theme/CassiniTokens.swift` (pinned to `Cassini/Resources/Brand/tokens.json`), while sidebars use native macOS sidebar material and native chrome (menus, sheets, alerts, toolbars) remains system-rendered.
+- **Colors:** app surfaces, inks, accents, highlights, status tints, speaker slots and record roles come from `Zirmeto/Theme/ZirmetoTokens.swift` (pinned to `Zirmeto/Resources/Brand/tokens.json`), while sidebars use native macOS sidebar material and native chrome (menus, sheets, alerts, toolbars) remains system-rendered.
 - **Type:** SF Pro through the system font. 15 pt for transcript body, monospaced digits for times.
 - **Now Playing:** register with `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`, so media keys, Control Center and AirPods controls work.
 - **Accessibility:** every word is reachable with VoiceOver, its label giving the speaker and time. Announce turn changes, not every word. With Reduce Motion on, follow-along jumps instead of animating. With Increase Contrast on, use a solid accent outline for the current word.
@@ -126,16 +126,16 @@ Build Cassini as a document-based app (`DocumentGroup`), read-only for v1, that 
 
 - [ ] Where is the summary stored? The spec mentions it but defines no field. (The spec's `summary.md` attachment is used.)
 - [ ] Tags: the spec defines no field for them. Store them in the file, or in an app-side library? (Not implemented in v1.)
-- [ ] Can Cassini write to the file (tags, speaker renames), or does it stay a viewer? A write must leave the audio bytes untouched, or the digest check fails.
+- [ ] Can Zirmeto write to the file (tags, speaker renames), or does it stay a viewer? A write must leave the audio bytes untouched, or the digest check fails.
 - [ ] Which minimum macOS version? (v1 targets macOS 15.)
-- [ ] Should a library window list all meetings, or should Cassini stay a pure document app?
+- [ ] Should a library window list all meetings, or should Zirmeto stay a pure document app?
 - [ ] What should export produce: plain text, SRT/VTT subtitles, or Markdown with timestamps? (v1 offers all four.)
 
 ## Heavy local runs share one host lock (D66, iOS #27)
 
 drmeyers runs the Mac, iOS and other agents' builds side by side. Every heavy local run
 (xcodebuild build, test or UI tests, big `swift test` suites, the Whistle or Parakeet benches)
-goes through `scripts/heavy.sh <command>`. It waits on `~/.cassini-heavy.lock` (`/usr/bin/lockf
+goes through `scripts/heavy.sh <command>`. It waits on `~/.zirmeto-heavy.lock` (`/usr/bin/lockf
 -k`, the same flock the iOS scripts use), writes a holder line naming the run, and sets
-`CASSINI_HEAVY_LOCK_HELD=1` so iOS scripts called inside don't wait for it again. Wait on the
+`ZIRMETO_HEAVY_LOCK_HELD=1` so iOS scripts called inside don't wait for it again. Wait on the
 lock, never on a `pgrep` loop: a loop whose own command line contains the pattern matches itself.

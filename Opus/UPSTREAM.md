@@ -14,7 +14,7 @@ runtime download, network access or audio device is involved.
 The app verifies its containing code signature/resource seal and the shipped
 library hash before dlopen. Only the explicit offline test API accepts the hash
 from a fresh source build. Compiled object/dylib caches are not reused by the build
-script. `CassiniOpus` is an own GPL C ABI bridge using the public libopus API;
+script. `ZirmetoOpus` is an own GPL C ABI bridge using the public libopus API;
 upstream source/headers are not modified or vendored in that target.
 
 New encoding uses mono48kHz, VBR, complexity10, application audio, and D8's chosen

@@ -1,6 +1,6 @@
 # User release-note fragments
 
-A PR with a change someone using Cassini can notice adds one `<short-slug>.md`:
+A PR with a change someone using Zirmeto can notice adds one `<short-slug>.md`:
 
 ```
 kind: new

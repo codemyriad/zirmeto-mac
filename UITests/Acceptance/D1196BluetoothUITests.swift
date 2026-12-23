@@ -6,14 +6,14 @@ final class D1196BluetoothUITests: AcceptanceTestCase {
     @MainActor func testFailedTranscriptionShowsNeedsAttention() throws {
         let extra = [
             "--fixture-library-recording",
-            "-CassiniCaptureID", UUID().uuidString,
-            "-CassiniTranscriptionFixture", "YES",
-            "-CassiniFailTranscriptionOnce", "YES",
+            "-ZirmetoCaptureID", UUID().uuidString,
+            "-ZirmetoTranscriptionFixture", "YES",
+            "-ZirmetoFailTranscriptionOnce", "YES",
         ]
         let app = try launchAcceptance("first-run", fixture: "empty", size: "1120x720", dark: false, extra: extra)
         defer { app.terminate() }
 
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(waitForElement(window.buttons["first-run-record"], timeout: 20), app.debugDescription)
         window.buttons["first-run-record"].click()
         XCTAssertTrue(waitForElement(window.sheets.buttons["record-first-start"], timeout: 10), app.debugDescription)

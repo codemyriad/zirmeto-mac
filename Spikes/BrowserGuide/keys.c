@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Disposable hosted test-person keyboard. Never bundled with Cassini.
+// Disposable hosted test-person keyboard. Never bundled with Zirmeto.
 #include <ApplicationServices/ApplicationServices.h>
 #include <errno.h>
 #include <limits.h>
@@ -26,7 +26,7 @@ static int allowed_key(unsigned long long key, CGEventFlags flags) {
     return key == 0x25 || key == 0x09 || key == 0x24 || key == 0x05;
 }
 
-#ifndef CASSINI_KEY_POLICY_TEST
+#ifndef ZIRMETO_KEY_POLICY_TEST
 int main(int argc, char **argv) {
     if (argc != 3 || geteuid() != 0) return 64;
     unsigned long long key = 0, raw_flags = 0;

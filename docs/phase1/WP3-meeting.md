@@ -14,7 +14,7 @@ The heading scrolls away; its measured height drives the compact toolbar title/d
 
 The player floats in an explicit hit-testable layout with existing seek, skip, rate and listening controls. Its measured height supplies transcript bottom padding. In the narrower pane, listening excerpts reflow below their controls rather than disappearing.
 
-The native scrubber uses its public trackFillColor with CassiniTheme.nsAccent, preserving native thumb, pointer, keyboard and VoiceOver behavior while ignoring the system accent (L-06). The actual native primitive proof requires that role.
+The native scrubber uses its public trackFillColor with ZirmetoTheme.nsAccent, preserving native thumb, pointer, keyboard and VoiceOver behavior while ignoring the system accent (L-06). The actual native primitive proof requires that role.
 
 ## Find
 

@@ -12,12 +12,12 @@ parser.add_argument('app',type=Path)
 parser.add_argument('--output',type=Path,required=True)
 args = parser.parse_args()
 hosted = os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
-assert hosted or os.environ.get('CASSINI_LOCAL_WORKFLOW_TESTS') == '1', 'Explicit workflow opt-in required'
+assert hosted or os.environ.get('ZIRMETO_LOCAL_WORKFLOW_TESTS') == '1', 'Explicit workflow opt-in required'
 app = args.app.resolve()
-result = subprocess.run([str(app/'Contents/MacOS/Cassini'),'--listening-self-test','-CassiniScreenshot','library',
-                         '-CassiniFixture',str(app/'Contents/Resources/Fixtures/Library/main'),
-                         '-AppleLanguages','(en-GB)','-AppleLocale','en_GB','-CassiniNow','2026-10-27T13:18:00Z','-ApplePersistenceIgnoreState','YES'],
-                        env=dict(os.environ,CASSINI_HOSTED_SCREENSHOTS='1'),capture_output=True,text=True,timeout=45)
+result = subprocess.run([str(app/'Contents/MacOS/Zirmeto'),'--listening-self-test','-ZirmetoScreenshot','library',
+                         '-ZirmetoFixture',str(app/'Contents/Resources/Fixtures/Library/main'),
+                         '-AppleLanguages','(en-GB)','-AppleLocale','en_GB','-ZirmetoNow','2026-10-27T13:18:00Z','-ApplePersistenceIgnoreState','YES'],
+                        env=dict(os.environ,ZIRMETO_HOSTED_SCREENSHOTS='1'),capture_output=True,text=True,timeout=45)
 args.output.parent.mkdir(parents=True,exist_ok=True)
 args.output.with_suffix('.stderr.txt').write_text(result.stderr)
 assert result.returncode == 0,(result.returncode,result.stdout,result.stderr)

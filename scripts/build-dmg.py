@@ -42,7 +42,7 @@ def build(application,output):
             bookmark = subprocess.check_output([
                 'xcrun', 'swift', str(ROOT/'scripts/dmg-background-bookmark.swift'), str(picture)])
             store['.']['pBBk'] = FinderBookmark(bookmark)
-    dmgbuild.build_dmg(str(output),'Cassini talk',settings_file=str(ROOT/'Distribution/dmg-settings.py'),
+    dmgbuild.build_dmg(str(output),'Zirmeto',settings_file=str(ROOT/'Distribution/dmg-settings.py'),
         settings={'create_hook':created},defines={'app':str(application),'license':str(ROOT/'COPYING'),
         'background_license':str(ROOT/'Distribution/dmgbuild-LICENSE.txt'),'background':str(ROOT/'Distribution/dmg-background.png')},callback=progress)
 

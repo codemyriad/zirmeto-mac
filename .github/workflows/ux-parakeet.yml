@@ -37,13 +37,13 @@ jobs:
       run:
         shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" arch -${{ matrix.arch }} /bin/bash --noprofile --norc -eo pipefail {0}
     env:
-      CASSINI_CI_ARCH: ${{ matrix.arch }}
+      ZIRMETO_CI_ARCH: ${{ matrix.arch }}
       NEEDLE_TELEMETRY: '0'
       DO_NOT_TRACK: '1'
       ORT_DISABLE_TELEMETRY: '1'
-      CASSINI_PARAKEET_RUNTIME: ${{ github.workspace }}/build/Parakeet
-      CASSINI_PARAKEET_MODEL: ${{ github.workspace }}/build/ParakeetModel/models/parakeet-ultra-0.6b-int8-v2/50c15b94ea9cb1c2f8dbcdcbc0f15b450169154deeb206923cb5388f60892366
-      CASSINI_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
+      ZIRMETO_PARAKEET_RUNTIME: ${{ github.workspace }}/build/Parakeet
+      ZIRMETO_PARAKEET_MODEL: ${{ github.workspace }}/build/ParakeetModel/models/parakeet-ultra-0.6b-int8-v2/50c15b94ea9cb1c2f8dbcdcbc0f15b450169154deeb206923cb5388f60892366
+      ZIRMETO_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/ci-products
@@ -62,7 +62,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/parakeet-python"
           ln -sf "$(xcrun -f python3)" "$RUNNER_TEMP/parakeet-python/python3"
           echo "$RUNNER_TEMP/parakeet-python" >> "$GITHUB_PATH"
-      - run: test "$(python3 -c 'import platform; print(platform.machine())')" = "$CASSINI_CI_ARCH"
+      - run: test "$(python3 -c 'import platform; print(platform.machine())')" = "$ZIRMETO_CI_ARCH"
       - name: Both strict D16 input goldens, token conversion and accepted model leases
         run: |
           set -o pipefail
@@ -70,8 +70,8 @@ jobs:
           swift test --skip-build --filter 'Parakeet|ProgressTests' 2>&1 | tee build/parakeet-reports/goldens.log
       - name: Native runtime privacy, integrity and parent lifetime
         run: |
-          python3 scripts/test-parakeet-worker.py --worker .build/debug/cassini-parakeet-worker \
-            --runtime "$CASSINI_PARAKEET_RUNTIME" --model "$CASSINI_PARAKEET_MODEL" --vad "$CASSINI_PIPELINE_ASSETS" \
+          python3 scripts/test-parakeet-worker.py --worker .build/debug/zirmeto-parakeet-worker \
+            --runtime "$ZIRMETO_PARAKEET_RUNTIME" --model "$ZIRMETO_PARAKEET_MODEL" --vad "$ZIRMETO_PIPELINE_ASSETS" \
             --report build/parakeet-reports/worker.json
       - uses: actions/upload-artifact@v7
         continue-on-error: true
@@ -95,9 +95,9 @@ jobs:
       NEEDLE_TELEMETRY: '0'
       DO_NOT_TRACK: '1'
       ORT_DISABLE_TELEMETRY: '1'
-      CASSINI_PARAKEET_RUNTIME: ${{ github.workspace }}/build/Parakeet
-      CASSINI_PARAKEET_MODEL: ${{ github.workspace }}/build/ParakeetModel/models/parakeet-ultra-0.6b-int8-v2/50c15b94ea9cb1c2f8dbcdcbc0f15b450169154deeb206923cb5388f60892366
-      CASSINI_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
+      ZIRMETO_PARAKEET_RUNTIME: ${{ github.workspace }}/build/Parakeet
+      ZIRMETO_PARAKEET_MODEL: ${{ github.workspace }}/build/ParakeetModel/models/parakeet-ultra-0.6b-int8-v2/50c15b94ea9cb1c2f8dbcdcbc0f15b450169154deeb206923cb5388f60892366
+      ZIRMETO_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/ci-products
@@ -112,13 +112,13 @@ jobs:
       - run: test "$RUNNER_ENVIRONMENT" = github-hosted
       - name: Signed Debug and Release runtimes with no optional model bundled
         run: |
-          python3 scripts/check-parakeet-bundle.py build/Build/Products/Release/Cassini.app
-          codesign --force --sign - --options 0 --timestamp=none --entitlements Cassini/Cassini.entitlements build/Build/Products/Debug/Cassini.app
-          python3 scripts/check-parakeet-bundle.py build/Build/Products/Debug/Cassini.app
+          python3 scripts/check-parakeet-bundle.py build/Build/Products/Release/Zirmeto.app
+          codesign --force --sign - --options 0 --timestamp=none --entitlements Zirmeto/Zirmeto.entitlements build/Build/Products/Debug/Zirmeto.app
+          python3 scripts/check-parakeet-bundle.py build/Build/Products/Debug/Zirmeto.app
       - name: Operating system network denial and scoped download service
-        run: python3 scripts/test-model-network-app.py build/Build/Products/Debug/Cassini.app --output build/parakeet-reports/network.json
+        run: python3 scripts/test-model-network-app.py build/Build/Products/Debug/Zirmeto.app --output build/parakeet-reports/network.json
       - name: Real signed queue, active Remove and invalid-model fallback
-        run: python3 scripts/test-parakeet-app.py build/Build/Products/Debug/Cassini.app --model "$CASSINI_PARAKEET_MODEL" --report build/parakeet-reports/app.json
+        run: python3 scripts/test-parakeet-app.py build/Build/Products/Debug/Zirmeto.app --model "$ZIRMETO_PARAKEET_MODEL" --report build/parakeet-reports/app.json
       - uses: actions/upload-artifact@v7
         continue-on-error: true
         if: always()

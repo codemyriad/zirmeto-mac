@@ -1,4 +1,4 @@
-# Release notes for people using Cassini
+# Release notes for people using Zirmeto
 
 User notes and the developer changelog have different readers. Follow the
 [fragment rules](../release-notes.d/README.md) in every user-visible PR; internal
@@ -54,3 +54,16 @@ have another person read it. Pass it explicitly as `scripts/release.py
 before reading credentials or building. It signs those HTML bytes for Sparkle;
 never pass the developer changelog. Stable publication still needs Silvio’s
 approval. The writing method follows [gocassini’s two-reader approach](https://github.com/codemyriad/gocassini/pull/420).
+
+## Stable 0.1.3 handoff
+
+The curated source for the next stable release is
+[`Distribution/release-notes/0.1.3.html`](../Distribution/release-notes/0.1.3.html),
+covering changes since `v0.1.2`. The development marketing version is `0.1.3`;
+`scripts/release.py` overrides both version fields from its required `--version`
+and `--build` arguments. The coordinator must use `--version 0.1.3`, a build
+number higher than the deployed appcast, and
+`--release-notes Distribution/release-notes/0.1.3.html` on `drmeyers` after this
+preparation merges green. Build-number selection, signing, notarization,
+clean-VM QA, tagging and publication remain with the coordinator. Preparing
+these sources does not publish a release or change the deployed feed.

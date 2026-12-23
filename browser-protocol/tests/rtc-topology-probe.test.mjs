@@ -7,6 +7,8 @@ import vm from 'node:vm';
 import {
   installRtcTopologyProbe,
   summarizeRtcCohortComparison,
+  summarizeRtcTopology,
+  waitRtcTopology,
   validatePlatformTopologyFixture,
   parseProbeCliArgs
 } from './rtc-topology-probe.mjs';
@@ -37,7 +39,7 @@ function realm(room) {
 
 test('one private table distinguishes same-backend room-specific fields across realms',()=>{
   const first=realm('generated-room-a'),second=realm('generated-room-b'),groups=new Map();
-  const factsA=first.cassiniRtcCohortFacts(groups),factsB=second.cassiniRtcCohortFacts(groups);
+  const factsA=first.zirmetoRtcCohortFacts(groups),factsB=second.zirmetoRtcCohortFacts(groups);
   const report=summarizeRtcCohortComparison(factsA,factsB);
   assert.equal(report.notAdmissionRule,true);
   assert.deepEqual(report.sharedRemoteGroups.fingerprint,[0],'the backend fingerprint is deliberately shared');
@@ -52,7 +54,7 @@ test('one private table distinguishes same-backend room-specific fields across r
 
 test('common backend placeholders are reported as cross-room ambiguity, never admission',()=>{
   const first=realm('generated-common-placeholder'),second=realm('generated-common-placeholder'),groups=new Map();
-  const report=summarizeRtcCohortComparison(first.cassiniRtcCohortFacts(groups),second.cassiniRtcCohortFacts(groups));
+  const report=summarizeRtcCohortComparison(first.zirmetoRtcCohortFacts(groups),second.zirmetoRtcCohortFacts(groups));
   assert.equal(report.notAdmissionRule,true);
   for(const field of ['fingerprint','rtcpCname','streamId'])assert.deepEqual(report.sharedRemoteGroups[field],[0]);
   assert.equal('callEvidence' in report,false);
@@ -231,9 +233,9 @@ test('probe dumps sanitized WebAudio lineage, AudioParam non-propagation, CSRC t
     });
 
     setCsrcBatch([{source:40001,timestamp:100,audioLevel:0.4},{source:40002,timestamp:120,audioLevel:0.6}]);
-    await cassiniSampleRtcTopology();
+    await zirmetoSampleRtcTopology();
     setCsrcBatch([{source:40001,timestamp:350,audioLevel:0.5},{source:40002,timestamp:120,audioLevel:0.6}]);
-    return cassiniRtcPlatformFixture({platform:'ms-teams',capturedOn:'2026-11-12',provenance:'synthetic-probe'});
+    return zirmetoRtcPlatformFixture({platform:'ms-teams',capturedOn:'2026-11-12',provenance:'synthetic-probe'});
   })()`,context)));
 
   validatePlatformTopologyFixture(dumped);
@@ -306,9 +308,9 @@ test('WebAudio lineage walk scales linearly by counted steps (2N vs N) and valid
       for(let i=0;i<chainLength;i++){const g=ctx.createGain();cur.connect(g);cur=g;}
       const dst=ctx.createMediaStreamDestination();
       cur.connect(dst);
-      const before=cassiniRtcProbeStats().lineageSteps;
-      await cassiniRtcPlatformFixture({platform:'ms-teams',capturedOn:'2026-11-12',provenance:'synthetic-probe'});
-      return cassiniRtcProbeStats().lineageSteps-before;
+      const before=zirmetoRtcProbeStats().lineageSteps;
+      await zirmetoRtcPlatformFixture({platform:'ms-teams',capturedOn:'2026-11-12',provenance:'synthetic-probe'});
+      return zirmetoRtcProbeStats().lineageSteps-before;
     })()`,context);
   }
   const steps30=await measureSteps(30);
@@ -319,7 +321,7 @@ test('WebAudio lineage walk scales linearly by counted steps (2N vs N) and valid
   let deep={leaf:1};
   for(let i=0;i<20;i++) deep={nested:deep};
   assert.throws(()=>validatePlatformTopologyFixture({
-    schema:'cassini-platform-topology/v1',platform:'ms-teams',capturedOn:'2026-11-12',
+    schema:'zirmeto-platform-topology/v1',platform:'ms-teams',capturedOn:'2026-11-12',
     provenance:'synthetic-probe',call:{localSpeakers:1,remoteSpeakers:1},
     runtime:{usesWebAudio:false,usesAudioWorklet:false,usesWasm:false},
     webAudioGraphs:[],peers:[deep]
@@ -437,11 +439,11 @@ test('probe distinguishes multiple destinations in one context, preserves port i
     pc.addSlot({direction:'sendonly',currentDirection:'sendonly',sender:makeSender(dstMic.stream.getAudioTracks()[0]),receiver:null});
     pc.addSlot({direction:'sendonly',currentDirection:'sendonly',sender:makeSender(dst1.stream.getAudioTracks()[0]),receiver:null});
 
-    await cassiniSampleRtcTopology();
-    const beforeDisconnect=await cassiniRtcPlatformFixture({platform:'ms-teams',capturedOn:'2026-11-12',provenance:'synthetic-probe'});
+    await zirmetoSampleRtcTopology();
+    const beforeDisconnect=await zirmetoRtcPlatformFixture({platform:'ms-teams',capturedOn:'2026-11-12',provenance:'synthetic-probe'});
 
     src1.disconnect(merger1,0,0);
-    const afterDisconnect=await cassiniRtcPlatformFixture({platform:'ms-teams',capturedOn:'2026-11-12',provenance:'synthetic-probe'});
+    const afterDisconnect=await zirmetoRtcPlatformFixture({platform:'ms-teams',capturedOn:'2026-11-12',provenance:'synthetic-probe'});
     return {beforeDisconnect,afterDisconnect};
   })()`,context)));
 
@@ -472,4 +474,33 @@ test('probe distinguishes multiple destinations in one context, preserves port i
       {from:'n2',to:'n3',kind:'audio',output:0,input:0}
     ]
   );
+});
+
+// D-1246: nightly run 46800352778 sampled right after one remote peer's
+// getStats counter advanced, before the other two had, and failed the
+// 3-receiving-peer gate although all three were live. Replay that sequence.
+test('waitRtcTopology waits until the requested number of peers receive',async()=>{
+  const row=(peer,inboundPackets,outboundPackets=0,liveCapturedSenders=0)=>
+    ({peer,connected:true,liveCapturedSenders,liveReceivers:1,outboundPackets,inboundPackets});
+  const before=[row(0,0,3,1),row(1,1000),row(2,640),row(3,90)];
+  const samples=[
+    [row(0,0,4,1),row(1,1063),row(2,640),row(3,90)],
+    [row(0,0,5,1),row(1,1070),row(2,645),row(3,90)],
+    [row(0,0,6,1),row(1,1080),row(2,650),row(3,95)],
+  ];
+  const saved={sample:globalThis.zirmetoRtcTopology,frame:globalThis.requestAnimationFrame};
+  const page={bringToFront(){},evaluate:(fn,arg)=>fn(arg)};
+  try{
+    globalThis.requestAnimationFrame=resolve=>setImmediate(resolve);
+    let next=0;globalThis.zirmetoRtcTopology=async()=>structuredClone(samples[Math.min(next++,samples.length-1)]);
+    const first=await waitRtcTopology(page,{previous:before,sending:'captured'});
+    assert.equal(summarizeRtcTopology(before,first).receivingPeers,1,'the default still returns on the first progressing peer');
+    next=0;
+    const all=await waitRtcTopology(page,{previous:before,sending:'captured',receivingPeers:3});
+    assert.equal(next,3,'two premature samples are skipped');
+    const summary=summarizeRtcTopology(before,all);
+    assert.equal(summary.receivingPeers,3);assert.equal(summary.sendingPeers,1);assert.equal(summary.samePeerConnection,false);
+  }finally{
+    globalThis.zirmetoRtcTopology=saved.sample;globalThis.requestAnimationFrame=saved.frame;
+  }
 });

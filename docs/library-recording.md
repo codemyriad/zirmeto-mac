@@ -5,7 +5,7 @@ platform captions and a persisted Don't show again choice. Native input checks
 microphone authorization and requests it only when undetermined; the process-tap
 API uses macOS's system-audio consent. Opening RecordFirst itself starts no device.
 
-After authorization the controller creates Music/Cassini/Recording-<lowercase UUID>
+After authorization the controller creates Music/Zirmeto/Recording-<lowercase UUID>
 and app-owned meeting.json. There is no folder chooser or separate recording
 window. Session/audio are owned by RecordingSession/RecordingSink; the metadata
 writer changes only meeting.json, validates the shared schema, locks transactions
@@ -17,6 +17,20 @@ down inputs, finalizes WAVs/manifest off the UI thread, and reports Saving activ
 until completion. The Library supplies both recording and saving activity (D2).
 Stop-and-keep and Quit wait for finalization; cancelling a pending permission start
 cannot create a late recording. The saved hook is ready for W3-3's serial queue.
+
+## Recognition during recording
+
+The Mac follower and the final pass share a private cache in the recording’s work directory. The first closed segment creates a regular v2 `.recognition-cache.json` snapshot. The Library can still recognize paused work from this file. Further segments append to `.recognition-cache.journal`. Each frame contains a four-byte little-endian length, a JSON object with one segment and a SHA-256 checksum over the snapshot digest and the object’s bytes. The two files share the 16 MiB and 100,000-entry limits.
+
+On reopen, read only the complete, valid prefix. The next cache miss after a torn frame compacts that prefix and the new entry into an atomic snapshot. A stale journal cannot be applied to a different snapshot. The journal uses ordinary writes so a system power loss can cost recent cache hits. The original audio stays authoritative. Stop reruns placement, speaker assignment, language and formatting and decodes each miss. Completion removes both work files.
+
+Run `swift test --filter HeadStartVectorTests` and `swift test --filter HeadStartPrecomputeEquivalenceTests` to check recovery and final output. The fixed-size two-word fixture produced these cumulative file payload sizes with Swift 6.0.3 on Linux. The original counting sink encoded the entire v2 map after each insertion. The incremental path wrote one snapshot and one frame per subsequent segment.
+
+| Segments | Previous bytes | Current bytes | Previous snapshot encodes | Current snapshot encodes |
+|---:|---:|---:|---:|---:|
+| 100 | 1,169,200 | 26,740 | 100 | 1 |
+| 500 | 28,846,000 | 133,540 | 500 | 1 |
+| 1,000 | 115,192,000 | 267,040 | 1,000 | 1 |
 
 ## Verification
 
@@ -42,6 +56,27 @@ At the reserve, capture stops and finalizes, retaining the audio and showing the
 catalog's stopped-to-keep-space line. The hosted fixture can inject free/total bytes
 only while the existing hosted-only RAM-input mode is enabled; it never fills a disk.
 
+## Live transcription when the worker falls behind
+
+The worker checks the readable audio on every track before spending time on
+speaker matching. It runs one optional speaker operation at a time. When the
+queue grows it can show the track label first, then update the same line when
+the name becomes available. The final pass checks any interrupted speaker work.
+
+The follower measures pending speech, lag behind the last readable sample and
+the last eight recognition calls made within five active seconds. A deliberate
+pause stops this clock. The resampler's lookahead stays outside the lag
+measurement. A slow short answer only limits speaker work when speech is
+waiting. After a pause, the worker applies completed speaker results to the
+waiting lines using current saved names. Power, memory and thermal limits
+still apply.
+
+A failed live call can retry once after a normal poll. The second failure leaves
+that span for Stop. After three consecutive failed spans the follower waits
+five seconds before trying another span. Further failures double the wait up to
+one minute. A successful call or a real pause and resume resets the wait. Stop
+wakes the worker immediately and checks each saved result against the recording.
+
 ## Recording comfort (W4-1)
 
 The pushed Recording page uses the sink's real source peaks and a monotonic clock.
@@ -58,7 +93,7 @@ reader's 1 MiB metadata limit leaves the previous file intact.
 
 An app-lifetime watcher keeps captures/transcription discoverable with the window
 closed. MenuBarExtra exposes the timer, real meters, Stop Recording, Add a Note…
-and Open Cassini. The no-sleep caption appears only while the actual IOPM idle-sleep
+and Open Zirmeto. The no-sleep caption appears only while the actual IOPM idle-sleep
 assertion is held. RegisterEventHotKey owns only Option-Command-R, without keyboard
 monitoring/Accessibility permission. Shortcut registration is released on shutdown;
 the power lease is released when capture stops. A label task updates the menu-bar
@@ -71,7 +106,7 @@ silent-mic detection and Stop/Saving. It does not claim Finder keystroke deliver
 XCTest separately covers the real menu actions and global start/stop from Finder,
 and exports recording.png plus recording-menu.json in ux-boards.
 
-With `CASSINI_LOCAL_WORKFLOW_TESTS=1` and the existing screenshot fixture flags,
+With `ZIRMETO_LOCAL_WORKFLOW_TESTS=1` and the existing screenshot fixture flags,
 the recording board can render its own NSView to PNG on stdout as JSON. It reads
 only the shared fixture and captures no desktop pixels; this is a local layout
 render, separate from XCTest's actual-window screenshot.

@@ -1,9 +1,9 @@
 # The app's own namespace in exported files (R65, D55)
 
-An exported Cassini file carries the app's private copy of the meeting in
+An exported Zirmeto file carries the app's private copy of the meeting in
 `x["codemyriad.io"]` (schema 1), as defined by cassini-coordination
 `ux-draft/library-v2/MAPPING.md` and `x-schema.json` (verbatim copies under
-`Tests/CassiniLibraryTests/Golden/library-v2/`). The Mac Library itself stays on
+`Tests/ZirmetoLibraryTests/Golden/library-v2/`). The Mac Library itself stays on
 meeting.json; this is only the file's copy, written by `CodemyriadNamespace`.
 
 - `sessionId`, `revision`: meeting.json `id` and `revision`, verbatim.
@@ -49,7 +49,7 @@ so a revision never names two contents. It is never exported, not even in
 metadata) cannot change on Mac either, so it is decided without saving. A revision
 at or past 2^53-1 is never advanced: the original namespace is kept.
 
-A plain Opus file (no manifest) is trusted like a Cassini file for its DATE and
+A plain Opus file (no manifest) is trusted like a Zirmeto file for its DATE and
 TITLE tags: they choose the namePrefix (`date-tag`) and `automaticTitle` (TITLE
 trimmed, a blank one skipped, as the import does).
 
@@ -128,9 +128,9 @@ failed, nothing in the file's transcripts changes.
 The file's other top-level members, the meeting's and audio's unknown members, its
 speaker entries (with the user's names from meeting.json; Mac's speakers follow
 only with Mac's own words), and its tags Mac doesn't write (DATE, ARTIST,
-DESCRIPTION, ENCODER, unknown `CASSINI_` facts, also from a plain Opus file) are
+DESCRIPTION, ENCODER, unknown `ZIRMETO_` facts, also from a plain Opus file) are
 carried too. `CASSINI_TRANSCRIPT_IDS` lists the ids sorted. `createdAtUtc` is the
-meeting's own (D65): a received Cassini file keeps its manifest's, any other
+meeting's own (D65): a received Zirmeto file keeps its manifest's, any other
 received file takes its trusted DATE tag, else its import time, and a Mac
 recording takes its recording start, also written as its DATE tag
 (`YYYY-MM-DDTHH:MM:SS±HH:MM`, seconds floored). Only a recording whose start is

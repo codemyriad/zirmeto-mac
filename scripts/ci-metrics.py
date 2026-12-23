@@ -38,7 +38,7 @@ def summarize(runs, jobs):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--repo',default='codemyriad/cassini-mac');p.add_argument('--sha');p.add_argument('--run',type=int,action='append');p.add_argument('--event',default='pull_request');p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--repo',default='codemyriad/zirmeto-mac');p.add_argument('--sha');p.add_argument('--run',type=int,action='append');p.add_argument('--event',default='pull_request');p.add_argument('--output',type=Path,required=True)
     a=p.parse_args();prefix='repos/'+a.repo+'/actions'
     if a.run:
         runs=[api(prefix+'/runs/'+str(run)) for run in a.run]

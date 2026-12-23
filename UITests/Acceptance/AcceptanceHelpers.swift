@@ -258,32 +258,32 @@ class AcceptanceTestCase: XCTestCase {
     ) throws -> XCUIApplication {
         let app = XCUIApplication()
         let root = try fixtureDirectory().appendingPathComponent("Library/" + fixture)
-        app.launchEnvironment["CASSINI_HOSTED_SCREENSHOTS"] = "1"
+        app.launchEnvironment["ZIRMETO_HOSTED_SCREENSHOTS"] = "1"
         app.launchArguments = [
-            "-CassiniScreenshot", name,
-            "-CassiniFixture", root.path,
-            "-CassiniScreenshotSize", size,
-            "-CassiniNow", "2026-10-27T13:18:00Z",
+            "-ZirmetoScreenshot", name,
+            "-ZirmetoFixture", root.path,
+            "-ZirmetoScreenshotSize", size,
+            "-ZirmetoNow", "2026-10-27T13:18:00Z",
             "-ApplePersistenceIgnoreState", "YES",
             "-AppleLanguages", "(en-GB)",
             "-AppleLocale", "en_GB",
             "-AppleInterfaceStyle", dark ? "Dark" : "Light",
         ]
         if dark {
-            app.launchArguments += ["-CassiniScreenshotScheme", "dark"]
+            app.launchArguments += ["-ZirmetoScreenshotScheme", "dark"]
         }
-        if !extra.contains("-CassiniSettingsID") && !extra.contains("-CassiniCaptureID") && !extra.contains("-CassiniDefaultsID") {
-            app.launchArguments += ["-CassiniDefaultsID", UUID().uuidString]
+        if !extra.contains("-ZirmetoSettingsID") && !extra.contains("-ZirmetoCaptureID") && !extra.contains("-ZirmetoDefaultsID") {
+            app.launchArguments += ["-ZirmetoDefaultsID", UUID().uuidString]
         }
         app.launchArguments += extra
-        if extra.contains("--fixture-library-recording"), !extra.contains("-CassiniDiskFree") {
-            app.launchArguments += ["-CassiniDiskFree", String(20 << 30), "-CassiniDiskTotal", String(100 << 30)]
+        if extra.contains("--fixture-library-recording"), !extra.contains("-ZirmetoDiskFree") {
+            app.launchArguments += ["-ZirmetoDiskFree", String(20 << 30), "-ZirmetoDiskTotal", String(100 << 30)]
         }
         app.launch()
         if extra.contains("--fixture-library-recording") || extra.contains("--fixture-library-rename"),
            !waitForElement(app.windows.firstMatch, timeout: 2) {
             app.menuBars.menuBarItems["Window"].click()
-            app.menuBars.menuBarItems["Window"].menus.menuItems["Cassini talk"].click()
+            app.menuBars.menuBarItems["Window"].menus.menuItems["Zirmeto"].click()
         }
         return app
     }
@@ -381,9 +381,9 @@ class AcceptanceTestCase: XCTestCase {
     func seededRecordingArgs(extra: [String] = []) -> [String] {
         [
             "--fixture-library-recording",
-            "-CassiniCaptureID", UUID().uuidString,
-            "-CassiniSeedRecordingFixture", "YES",
-            "-CassiniFixtureActivity", "none",
+            "-ZirmetoCaptureID", UUID().uuidString,
+            "-ZirmetoSeedRecordingFixture", "YES",
+            "-ZirmetoFixtureActivity", "none",
         ] + extra
     }
 
@@ -417,12 +417,12 @@ class AcceptanceTestCase: XCTestCase {
     func fixtureDirectory() throws -> URL {
         var ancestor = Bundle(for: Self.self).bundleURL
         for _ in 0..<8 {
-            let directory = ancestor.appendingPathComponent("Cassini.app/Contents/Resources/Fixtures")
+            let directory = ancestor.appendingPathComponent("Zirmeto.app/Contents/Resources/Fixtures")
             if FileManager.default.fileExists(atPath: directory.appendingPathComponent("Library/main/activity.json").path) {
                 return directory
             }
             ancestor.deleteLastPathComponent()
         }
-        throw NSError(domain: "CassiniAcceptance", code: 1, userInfo: [NSLocalizedDescriptionKey: "Fixtures/Library/main not found"])
+        throw NSError(domain: "ZirmetoAcceptance", code: 1, userInfo: [NSLocalizedDescriptionKey: "Fixtures/Library/main not found"])
     }
 }

@@ -34,7 +34,7 @@ uses the production bundler and installer for 0.2.3. It checks all 17 files
 (15 runtime resources plus licence and pin), changed background/control bytes,
 the new commit marker and unchanged inodes/dates after repeated preparation.
 Fixture provenance and archive SHA256 are under
-Tests/CassiniBrowserSetupTests/Fixtures/Companion022. No browser profile is used.
+Tests/ZirmetoBrowserSetupTests/Fixtures/Companion022. No browser profile is used.
 
 Git archive modes and permissive build umasks can otherwise leave group-writable
 resources, which the native installer correctly refuses. The bundler now emits

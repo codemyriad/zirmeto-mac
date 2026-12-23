@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess,secrets,os,json,re,sys,tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import safe_process  # noqa: E402
-FOLDER=Path.home()/'.config/cassini/secrets'
+FOLDER=Path.home()/'.config/zirmeto/secrets'
 IDENTITY='Developer ID Application: Codemyriad OU (4LS8W738Y3)'
 
 class SetupError(safe_process.CommandError):
@@ -27,7 +27,7 @@ def check(condition,message):
  if not condition:raise SetupError(message)
 
 def main(folder=FOLDER,runner=None):
- kc=folder/'cassini-signing.keychain-db';pwfile=folder/'cassini-signing-keychain.password'
+ kc=folder/'zirmeto-signing.keychain-db';pwfile=folder/'zirmeto-signing-keychain.password'
  run_=lambda command,timeout=30:run(command,runner,timeout)
  if not pwfile.exists():
   fd=os.open(pwfile,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
@@ -55,10 +55,10 @@ def main(folder=FOLDER,runner=None):
  identities=run_(['security','find-identity','-v','-p','codesigning']).decode()
  match=re.search(r'([0-9A-F]{40}) "Developer ID Application: Codemyriad OU \(4LS8W738Y3\)"',identities)
  check(match,'Developer ID unavailable after import')
- with tempfile.TemporaryDirectory(prefix='cassini-signing-probe-') as t:
+ with tempfile.TemporaryDirectory(prefix='zirmeto-signing-probe-') as t:
   p=Path(t);src=p/'probe.c';src.write_text('int main(void){return 0;}\n');binary=p/'probe'
   run_(['xcrun','clang',str(src),'-o',str(binary)])
-  run_(['codesign','--force','--sign',match.group(1),'--keychain',str(kc),'--options','runtime','--timestamp=none','-i','io.codemyriad.cassini.signing-probe',str(binary)])
+  run_(['codesign','--force','--sign',match.group(1),'--keychain',str(kc),'--options','runtime','--timestamp=none','-i','io.codemyriad.zirmeto.signing-probe',str(binary)])
   run_(['codesign','--verify','--strict',str(binary)])
   details=call(['codesign','-d','--verbose=4',str(binary)],runner,20).stderr
   check(b'TeamIdentifier=4LS8W738Y3' in details and b'runtime' in details,'Probe signature lacks the team or hardened runtime')

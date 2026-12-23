@@ -26,7 +26,7 @@ jobs:
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_RUNNER || matrix.runner }}
     timeout-minutes: 66
     env:
-      CASSINI_CI_ARCH: ${{ matrix.arch }}
+      ZIRMETO_CI_ARCH: ${{ matrix.arch }}
     # On a rented Apple Silicon Mac the Intel row runs its x86_64 products through Rosetta 2;
     # on a machine of that architecture `arch` changes nothing.
     defaults:
@@ -53,7 +53,7 @@ jobs:
         echo "$RUNNER_TEMP/python" >> "$GITHUB_PATH"
     # The interpreter compiles and loads the constructor fixture below, so it has the
     # architecture of the worker it tests.
-    - run: test "$(python3 -c 'import platform; print(platform.machine())')" = "$CASSINI_CI_ARCH"
+    - run: test "$(python3 -c 'import platform; print(platform.machine())')" = "$ZIRMETO_CI_ARCH"
     - name: Build worker and Whistle regressions
       run: |
         swift test --skip-build --filter Whistle
@@ -63,21 +63,21 @@ jobs:
       run: python3 scripts/test-whistle-fetch.py
     - name: Verified model memory and process ownership
       env:
-        CASSINI_WHISTLE_TEST_ASSETS: ${{ github.workspace }}/build/Whistle
+        ZIRMETO_WHISTLE_TEST_ASSETS: ${{ github.workspace }}/build/Whistle
         NEEDLE_TELEMETRY: '0'
         DO_NOT_TRACK: '1'
         ORT_DISABLE_TELEMETRY: '1'
       run: swift test --skip-build --filter WhistleAssetIntegrationTests
     - name: Shared FIR, segmentation and strict Whistle goldens
       env:
-        CASSINI_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
-        CASSINI_PIPELINE_REPORT_DIR: ${{ github.workspace }}/build/pipeline
+        ZIRMETO_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
+        ZIRMETO_PIPELINE_REPORT_DIR: ${{ github.workspace }}/build/pipeline
         NEEDLE_TELEMETRY: '0'
         DO_NOT_TRACK: '1'
         ORT_DISABLE_TELEMETRY: '1'
       run: swift test --skip-build --filter 'PipelineTests|TranscriptionMeetingTests|SampleRateAcceptanceTests'
     - name: Constructor privacy guard and persistent worker JFK golden
-      run: python3 scripts/test-whistle-worker.py --worker .build/debug/cassini-whistle-worker --bundle build/Whistle
+      run: python3 scripts/test-whistle-worker.py --worker .build/debug/zirmeto-whistle-worker --bundle build/Whistle
         --report build/whistle-${{ matrix.runner }}.json
     - name: Preserve worker crash diagnostics
       if: failure()
@@ -87,7 +87,7 @@ jobs:
         import shutil
         # Best-effort diagnostics: never delay a failed job for crash reporting.
         output = Path('build/whistle-crashes'); output.mkdir(parents=True,exist_ok=True)
-        for report in (Path.home()/'Library/Logs/DiagnosticReports').glob('cassini-whistle-worker*'):
+        for report in (Path.home()/'Library/Logs/DiagnosticReports').glob('zirmeto-whistle-worker*'):
             if report.is_file(): shutil.copy2(report,output/report.name)
         PY
     - uses: actions/upload-artifact@v7
@@ -116,19 +116,19 @@ jobs:
     - run: test "$RUNNER_ENVIRONMENT" = github-hosted
     - name: Verify universal app with signed engine and inheriting helper
       run: |
-        codesign --force --sign - --entitlements Cassini/Cassini.entitlements build/Build/Products/Debug/Cassini.app
-        codesign --verify --deep --strict build/Build/Products/Debug/Cassini.app
+        codesign --force --sign - --entitlements Zirmeto/Zirmeto.entitlements build/Build/Products/Debug/Zirmeto.app
+        codesign --verify --deep --strict build/Build/Products/Debug/Zirmeto.app
     - name: Verify sealed Opus encoder and sandbox export round trip
-      run: python3 scripts/test-export-sandbox.py build/Build/Products/Debug/Cassini.app --output build/export-sandbox.json
+      run: python3 scripts/test-export-sandbox.py build/Build/Products/Debug/Zirmeto.app --output build/export-sandbox.json
     - name: Verify packaged app starts its sandbox-inheriting worker
       env:
-        CASSINI_HOSTED_WHISTLE: '1'
+        ZIRMETO_HOSTED_WHISTLE: '1'
       run: |
-        python3 scripts/check-whistle-bundle.py build/Build/Products/Debug/Cassini.app
+        python3 scripts/check-whistle-bundle.py build/Build/Products/Debug/Zirmeto.app
         python3 - <<'PY'
         import os,subprocess
         from pathlib import Path
-        result=subprocess.run(['build/Build/Products/Debug/Cassini.app/Contents/MacOS/Cassini','--whistle-self-test'],env=os.environ,capture_output=True,text=True,timeout=60)
+        result=subprocess.run(['build/Build/Products/Debug/Zirmeto.app/Contents/MacOS/Zirmeto','--whistle-self-test'],env=os.environ,capture_output=True,text=True,timeout=60)
         Path('build/whistle-sandbox.json').write_text(result.stdout)
         Path('build/whistle-sandbox-stderr.txt').write_text(result.stderr)
         print(result.stdout);print(result.stderr)
@@ -143,7 +143,7 @@ jobs:
         path: |
           build/whistle-*
           build/export-sandbox*
-          build/Build/Products/Debug/Cassini.app/Contents/Resources/Whistle/bundle-sha256.json
+          build/Build/Products/Debug/Zirmeto.app/Contents/Resources/Whistle/bundle-sha256.json
     needs:
     - build
     if: ${{ always() && !cancelled() && (inputs.products_ready || needs.build.result == 'success') }}

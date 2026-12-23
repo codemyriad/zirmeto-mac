@@ -1,0 +1,918 @@
+{
+  "version": 1,
+  "note": "Mac-only copy. Shared copy remains in the unchanged coordinator catalog.",
+  "entries": [
+    {
+      "id": "mac.menu.open",
+      "en": "Open…",
+      "l10n": {
+        "it": {
+          "text": "Apri…"
+        },
+        "fr": {
+          "text": "Ouvrir…"
+        },
+        "es": {
+          "text": "Abrir…"
+        },
+        "pt-BR": {
+          "text": "Abrir…"
+        },
+        "pt-PT": {
+          "text": "Abrir…"
+        }
+      }
+    },
+    {
+      "id": "mac.menu.playback",
+      "en": "Playback",
+      "l10n": {
+        "it": {
+          "text": "Riproduzione"
+        },
+        "fr": {
+          "text": "Lecture"
+        },
+        "es": {
+          "text": "Reproducción"
+        },
+        "pt-BR": {
+          "text": "Reprodução"
+        },
+        "pt-PT": {
+          "text": "Reprodução"
+        }
+      }
+    },
+    {
+      "id": "mac.recording.outputChanged",
+      "en": "The output audio format changed. Start a new recording with the current device.",
+      "l10n": {
+        "it": {
+          "text": "Il formato dell’audio in uscita è cambiato. Avvia una nuova registrazione con il dispositivo attuale."
+        },
+        "fr": {
+          "text": "Le format du son en sortie a changé. Démarrez un nouvel enregistrement avec le périphérique actuel."
+        },
+        "es": {
+          "text": "El formato del audio de salida cambió. Empieza una nueva grabación con el dispositivo actual."
+        },
+        "pt-BR": {
+          "text": "O formato do áudio de saída mudou. Inicie uma nova gravação com o dispositivo atual."
+        },
+        "pt-PT": {
+          "text": "O formato do áudio de saída mudou. Inicie uma nova gravação com o dispositivo atual."
+        }
+      }
+    },
+    {
+      "id": "mac.recording.micMissing",
+      "en": "No supported microphone is available. Choose an input in Sound settings. Multichannel inputs record channels 1 and 2.",
+      "l10n": {
+        "it": {
+          "text": "Nessun microfono supportato disponibile. Scegli un ingresso nelle impostazioni Suono. Gli ingressi multicanale registrano i canali 1 e 2."
+        },
+        "fr": {
+          "text": "Aucun microphone compatible n’est disponible. Choisissez une entrée dans les réglages Son. Les entrées multicanales enregistrent les canaux 1 et 2."
+        },
+        "es": {
+          "text": "No hay ningún micrófono compatible disponible. Elige una entrada en los ajustes de Sonido. Las entradas multicanal graban los canales 1 y 2."
+        },
+        "pt-BR": {
+          "text": "Nenhum microfone compatível está disponível. Escolha uma entrada nos ajustes de Som. Entradas multicanal gravam os canais 1 e 2."
+        },
+        "pt-PT": {
+          "text": "Não está disponível nenhum microfone compatível. Escolha uma entrada nas definições de Som. As entradas multicanal gravam os canais 1 e 2."
+        }
+      }
+    },
+    {
+      "id": "mac.recording.micChanged",
+      "en": "The microphone configuration changed. Start a new recording with the current input.",
+      "l10n": {
+        "it": {
+          "text": "La configurazione del microfono è cambiata. Avvia una nuova registrazione con l’ingresso attuale."
+        },
+        "fr": {
+          "text": "La configuration du microphone a changé. Démarrez un nouvel enregistrement avec l’entrée actuelle."
+        },
+        "es": {
+          "text": "La configuración del micrófono cambió. Empieza una nueva grabación con la entrada actual."
+        },
+        "pt-BR": {
+          "text": "A configuração do microfone mudou. Inicie uma nova gravação com a entrada atual."
+        },
+        "pt-PT": {
+          "text": "A configuração do microfone mudou. Inicie uma nova gravação com a entrada atual."
+        }
+      }
+    },
+    {
+      "id": "mac.audio.unsupported",
+      "en": "The audio device uses an unsupported tap format.",
+      "l10n": {
+        "it": {
+          "text": "Il dispositivo audio usa un formato di acquisizione non supportato."
+        },
+        "fr": {
+          "text": "Le périphérique audio utilise un format de capture non pris en charge."
+        },
+        "es": {
+          "text": "El dispositivo de audio usa un formato de captura no compatible."
+        },
+        "pt-BR": {
+          "text": "O dispositivo de áudio usa um formato de captura incompatível."
+        },
+        "pt-PT": {
+          "text": "O dispositivo de áudio utiliza um formato de captura incompatível."
+        }
+      }
+    },
+    {
+      "id": "mac.audio.failed",
+      "en": "{operation} failed ({status}). Check System Settings → Privacy & Security → Screen & System Audio Recording, then try again.",
+      "l10n": {
+        "it": {
+          "text": "Operazione non riuscita: {operation} ({status}). Controlla Impostazioni di Sistema → Privacy e sicurezza → Registrazione schermo e audio di sistema, poi riprova."
+        },
+        "fr": {
+          "text": "Échec de l’opération « {operation} » ({status}). Vérifiez Réglages Système → Confidentialité et sécurité → Enregistrement de l’écran et de l’audio système, puis réessayez."
+        },
+        "es": {
+          "text": "Falló la operación “{operation}” ({status}). Revisa Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y del audio del sistema e inténtalo de nuevo."
+        },
+        "pt-BR": {
+          "text": "A operação “{operation}” falhou ({status}). Verifique Ajustes do Sistema → Privacidade e Segurança → Gravação de Tela e Áudio do Sistema e tente novamente."
+        },
+        "pt-PT": {
+          "text": "A operação «{operation}» falhou ({status}). Verifique Definições do Sistema → Privacidade e segurança → Gravação do ecrã e áudio do sistema e tente novamente."
+        }
+      }
+    },
+    {
+      "id": "mac.audio.operation.list",
+      "en": "Listing audio processes",
+      "l10n": {
+        "it": {
+          "text": "Elenco dei processi audio"
+        },
+        "fr": {
+          "text": "Liste des processus audio"
+        },
+        "es": {
+          "text": "Lista de procesos de audio"
+        },
+        "pt-BR": {
+          "text": "Listagem de processos de áudio"
+        },
+        "pt-PT": {
+          "text": "Listagem de processos de áudio"
+        }
+      }
+    },
+    {
+      "id": "mac.audio.operation.read",
+      "en": "Reading audio processes",
+      "l10n": {
+        "it": {
+          "text": "Lettura dei processi audio"
+        },
+        "fr": {
+          "text": "Lecture des processus audio"
+        },
+        "es": {
+          "text": "Lectura de procesos de audio"
+        },
+        "pt-BR": {
+          "text": "Leitura de processos de áudio"
+        },
+        "pt-PT": {
+          "text": "Leitura de processos de áudio"
+        }
+      }
+    },
+    {
+      "id": "mac.audio.operation.tap",
+      "en": "Creating audio tap",
+      "l10n": {
+        "it": {
+          "text": "Creazione dell’acquisizione audio"
+        },
+        "fr": {
+          "text": "Création de la capture audio"
+        },
+        "es": {
+          "text": "Creación de la captura de audio"
+        },
+        "pt-BR": {
+          "text": "Criação da captura de áudio"
+        },
+        "pt-PT": {
+          "text": "Criação da captura de áudio"
+        }
+      }
+    },
+    {
+      "id": "mac.audio.operation.format",
+      "en": "Reading tap format",
+      "l10n": {
+        "it": {
+          "text": "Lettura del formato audio"
+        },
+        "fr": {
+          "text": "Lecture du format de capture"
+        },
+        "es": {
+          "text": "Lectura del formato de captura"
+        },
+        "pt-BR": {
+          "text": "Leitura do formato de captura"
+        },
+        "pt-PT": {
+          "text": "Leitura do formato de captura"
+        }
+      }
+    },
+    {
+      "id": "mac.audio.operation.monitor",
+      "en": "Monitoring the audio format",
+      "l10n": {
+        "it": {
+          "text": "Controllo del formato audio"
+        },
+        "fr": {
+          "text": "Surveillance du format audio"
+        },
+        "es": {
+          "text": "Supervisión del formato de audio"
+        },
+        "pt-BR": {
+          "text": "Monitoramento do formato de áudio"
+        },
+        "pt-PT": {
+          "text": "Monitorização do formato de áudio"
+        }
+      }
+    },
+    {
+      "id": "mac.audio.operation.device",
+      "en": "Creating capture device",
+      "l10n": {
+        "it": {
+          "text": "Creazione del dispositivo di acquisizione"
+        },
+        "fr": {
+          "text": "Création du périphérique de capture"
+        },
+        "es": {
+          "text": "Creación del dispositivo de captura"
+        },
+        "pt-BR": {
+          "text": "Criação do dispositivo de captura"
+        },
+        "pt-PT": {
+          "text": "Criação do dispositivo de captura"
+        }
+      }
+    },
+    {
+      "id": "mac.audio.operation.callback",
+      "en": "Installing audio callback",
+      "l10n": {
+        "it": {
+          "text": "Preparazione dell’acquisizione audio"
+        },
+        "fr": {
+          "text": "Préparation de la capture audio"
+        },
+        "es": {
+          "text": "Preparación de la captura de audio"
+        },
+        "pt-BR": {
+          "text": "Preparação da captura de áudio"
+        },
+        "pt-PT": {
+          "text": "Preparação da captura de áudio"
+        }
+      }
+    },
+    {
+      "id": "mac.audio.operation.start",
+      "en": "Starting system audio",
+      "l10n": {
+        "it": {
+          "text": "Avvio dell’audio di sistema"
+        },
+        "fr": {
+          "text": "Démarrage du son du système"
+        },
+        "es": {
+          "text": "Inicio del audio del sistema"
+        },
+        "pt-BR": {
+          "text": "Início do áudio do sistema"
+        },
+        "pt-PT": {
+          "text": "Início do áudio do sistema"
+        }
+      }
+    },
+    {
+      "id": "mac.speakers.speakingNow",
+      "en": "Speaking now",
+      "l10n": {
+        "it": {
+          "text": "Sta parlando"
+        },
+        "fr": {
+          "text": "Parle en ce moment"
+        },
+        "es": {
+          "text": "Hablando ahora"
+        },
+        "pt-BR": {
+          "text": "Falando agora"
+        },
+        "pt-PT": {
+          "text": "A falar agora"
+        }
+      }
+    },
+    {
+      "id": "mac.import.drop.formats",
+      "en": "Zirmeto files, Opus, MP3, M4A, WAV, FLAC, and ZIP",
+      "l10n": {
+        "it": {
+          "text": "File Zirmeto, Opus, MP3, M4A, WAV, FLAC e ZIP"
+        },
+        "fr": {
+          "text": "Fichiers Zirmeto, Opus, MP3, M4A, WAV, FLAC et ZIP"
+        },
+        "es": {
+          "text": "Archivos Zirmeto, Opus, MP3, M4A, WAV, FLAC y ZIP"
+        },
+        "pt-BR": {
+          "text": "Arquivos Zirmeto, Opus, MP3, M4A, WAV, FLAC e ZIP"
+        },
+        "pt-PT": {
+          "text": "Ficheiros Zirmeto, Opus, MP3, M4A, WAV, FLAC e ZIP"
+        }
+      }
+    },
+    {
+      "id": "mac.import.error.decodeFailed",
+      "en": "This audio file couldn’t be imported.",
+      "l10n": {
+        "it": {
+          "text": "Impossibile importare questo file audio."
+        },
+        "fr": {
+          "text": "Impossible d’importer ce fichier audio."
+        },
+        "es": {
+          "text": "No se pudo importar este archivo de audio."
+        },
+        "pt-BR": {
+          "text": "Não foi possível importar este arquivo de áudio."
+        },
+        "pt-PT": {
+          "text": "Não foi possível importar este ficheiro de áudio."
+        }
+      }
+    },
+    {
+      "id": "mac.details.source.recorded",
+      "en": "{duration} recorded",
+      "l10n": {
+        "it": {
+          "text": "{duration} registrati"
+        },
+        "fr": {
+          "text": "{duration} enregistrés"
+        },
+        "es": {
+          "text": "{duration} grabados"
+        },
+        "pt-BR": {
+          "text": "{duration} gravados"
+        },
+        "pt-PT": {
+          "text": "{duration} gravados"
+        }
+      }
+    },
+    {
+      "id": "mac.details.source.silent",
+      "en": "No speech heard.",
+      "l10n": {
+        "it": {
+          "text": "Nessuna voce rilevata."
+        },
+        "fr": {
+          "text": "Aucune voix détectée."
+        },
+        "es": {
+          "text": "No se detectó voz."
+        },
+        "pt-BR": {
+          "text": "Nenhuma fala ouvida."
+        },
+        "pt-PT": {
+          "text": "Nenhuma fala ouvida."
+        }
+      }
+    },
+    {
+      "id": "mac.details.source.gap",
+      "en": "{duration} of audio is missing.",
+      "l10n": {
+        "it": {
+          "text": "Mancano {duration} di audio."
+        },
+        "fr": {
+          "text": "{duration} d’audio manquent."
+        },
+        "es": {
+          "text": "Faltan {duration} de audio."
+        },
+        "pt-BR": {
+          "text": "Faltam {duration} de áudio."
+        },
+        "pt-PT": {
+          "text": "Faltam {duration} de áudio."
+        }
+      }
+    },
+    {
+      "id": "mac.details.source.computerBusy",
+      "en": "About {duration} is missing because the computer was too busy. That part is silent.",
+      "l10n": {
+        "it": {
+          "text": "Mancano circa {duration} perché il computer era troppo occupato. Quella parte è silenziosa."
+        },
+        "fr": {
+          "text": "Environ {duration} manquent car l’ordinateur était trop occupé. Cette partie est silencieuse."
+        },
+        "es": {
+          "text": "Faltan unos {duration} porque el ordenador estaba demasiado ocupado. Esa parte está en silencio."
+        },
+        "pt-BR": {
+          "text": "Faltam cerca de {duration} porque o computador estava muito ocupado. Essa parte ficou em silêncio."
+        },
+        "pt-PT": {
+          "text": "Faltam cerca de {duration} porque o computador estava demasiado ocupado. Essa parte ficou em silêncio."
+        }
+      }
+    },
+    {
+      "id": "mac.details.source.neverAudio",
+      "en": "No audio was received.",
+      "l10n": {
+        "it": {
+          "text": "Nessun audio ricevuto."
+        },
+        "fr": {
+          "text": "Aucun audio reçu."
+        },
+        "es": {
+          "text": "No se recibió audio."
+        },
+        "pt-BR": {
+          "text": "Nenhum áudio foi recebido."
+        },
+        "pt-PT": {
+          "text": "Nenhum áudio foi recebido."
+        }
+      }
+    },
+    {
+      "id": "mac.details.source.lowAudio",
+      "en": "Only {duration} of audio was received.",
+      "l10n": {
+        "it": {
+          "text": "Ricevuti solo {duration} di audio."
+        },
+        "fr": {
+          "text": "Seulement {duration} d’audio reçus."
+        },
+        "es": {
+          "text": "Solo se recibieron {duration} de audio."
+        },
+        "pt-BR": {
+          "text": "Apenas {duration} de áudio foram recebidos."
+        },
+        "pt-PT": {
+          "text": "Apenas {duration} de áudio foram recebidos."
+        }
+      }
+    },
+    {
+      "id": "mac.details.source.lowAudio.underSecond",
+      "en": "Less than a second of audio was received.",
+      "l10n": {
+        "it": {
+          "text": "Ricevuto meno di un secondo di audio."
+        },
+        "fr": {
+          "text": "Moins d’une seconde d’audio reçue."
+        },
+        "es": {
+          "text": "Se recibió menos de un segundo de audio."
+        },
+        "pt-BR": {
+          "text": "Menos de um segundo de áudio foi recebido."
+        },
+        "pt-PT": {
+          "text": "Menos de um segundo de áudio foi recebido."
+        }
+      }
+    },
+    {
+      "id": "mac.details.source.failed",
+      "en": "Audio couldn’t be recorded.",
+      "l10n": {
+        "it": {
+          "text": "Impossibile registrare l’audio."
+        },
+        "fr": {
+          "text": "Impossible d’enregistrer l’audio."
+        },
+        "es": {
+          "text": "No se pudo grabar el audio."
+        },
+        "pt-BR": {
+          "text": "Não foi possível gravar o áudio."
+        },
+        "pt-PT": {
+          "text": "Não foi possível gravar o áudio."
+        }
+      }
+    },
+    {
+      "id": "mac.details.source.notSelected",
+      "en": "Not selected for recording.",
+      "l10n": {
+        "it": {
+          "text": "Non selezionato per la registrazione."
+        },
+        "fr": {
+          "text": "Non sélectionné pour l’enregistrement."
+        },
+        "es": {
+          "text": "No seleccionado para grabar."
+        },
+        "pt-BR": {
+          "text": "Não selecionado para gravação."
+        },
+        "pt-PT": {
+          "text": "Não selecionado para gravação."
+        }
+      }
+    },
+    {
+      "id": "mac.speakers.underSecond",
+      "en": "under 1 s",
+      "l10n": {
+        "it": {
+          "text": "meno di 1 s"
+        },
+        "fr": {
+          "text": "moins d’1 s"
+        },
+        "es": {
+          "text": "menos de 1 s"
+        },
+        "pt-BR": {
+          "text": "menos de 1 s"
+        },
+        "pt-PT": {
+          "text": "menos de 1 s"
+        }
+      }
+    },
+    {
+      "id": "mac.imported.notTranscribed",
+      "en": "Not transcribed yet.",
+      "l10n": {
+        "it": {
+          "text": "Non ancora trascritto."
+        },
+        "fr": {
+          "text": "Pas encore transcrit."
+        },
+        "es": {
+          "text": "Aún no transcrito."
+        },
+        "pt-BR": {
+          "text": "Ainda não transcrito."
+        },
+        "pt-PT": {
+          "text": "Ainda não transcrito."
+        }
+      }
+    },
+    {
+      "id": "mac.library.starred.empty",
+      "en": "No starred meetings",
+      "l10n": {
+        "it": {
+          "text": "Nessuna riunione con stella"
+        },
+        "fr": {
+          "text": "Aucune réunion favorite"
+        },
+        "es": {
+          "text": "No hay reuniones destacadas"
+        },
+        "pt-BR": {
+          "text": "Nenhuma reunião com estrela"
+        },
+        "pt-PT": {
+          "text": "Sem reuniões com estrela"
+        }
+      }
+    },
+    {
+      "id": "mac.meeting.showMeetings",
+      "en": "Show Meetings",
+      "l10n": {
+        "it": {
+          "text": "Mostra riunioni"
+        },
+        "fr": {
+          "text": "Afficher les réunions"
+        },
+        "es": {
+          "text": "Mostrar reuniones"
+        },
+        "pt-BR": {
+          "text": "Mostrar reuniões"
+        },
+        "pt-PT": {
+          "text": "Mostrar reuniões"
+        }
+      }
+    },
+    {
+      "id": "mac.sidebar.show",
+      "en": "Show Sidebar",
+      "l10n": {
+        "it": {
+          "text": "Mostra barra laterale"
+        },
+        "fr": {
+          "text": "Afficher la barre latérale"
+        },
+        "es": {
+          "text": "Mostrar barra lateral"
+        },
+        "pt-BR": {
+          "text": "Mostrar barra lateral"
+        },
+        "pt-PT": {
+          "text": "Mostrar barra lateral"
+        }
+      }
+    },
+    {
+      "id": "mac.sidebar.hide",
+      "en": "Hide Sidebar",
+      "l10n": {
+        "it": {
+          "text": "Nascondi barra laterale"
+        },
+        "fr": {
+          "text": "Masquer la barre latérale"
+        },
+        "es": {
+          "text": "Ocultar barra lateral"
+        },
+        "pt-BR": {
+          "text": "Ocultar barra lateral"
+        },
+        "pt-PT": {
+          "text": "Ocultar barra lateral"
+        }
+      }
+    },
+    {
+      "id": "mac.search.searching",
+      "en": "Searching…",
+      "l10n": {
+        "it": {
+          "text": "Ricerca…"
+        },
+        "fr": {
+          "text": "Recherche…"
+        },
+        "es": {
+          "text": "Buscando…"
+        },
+        "pt-BR": {
+          "text": "Buscando…"
+        },
+        "pt-PT": {
+          "text": "A pesquisar…"
+        }
+      }
+    },
+    {
+      "id": "mac.setup.title",
+      "en": "Set up offline transcription",
+      "l10n": {
+        "it": { "text": "Configura la trascrizione offline" },
+        "fr": { "text": "Configurer la transcription hors ligne" },
+        "es": { "text": "Configurar la transcripción sin conexión" },
+        "pt-BR": { "text": "Configurar transcrição offline" },
+        "pt-PT": { "text": "Configurar transcrição offline" }
+      }
+    },
+    {
+      "id": "mac.setup.body",
+      "en": "Download speech recognition, speaker separation, and saved-voice recognition together. Everything runs on this Mac, even offline.",
+      "l10n": {
+        "it": { "text": "Scarica insieme riconoscimento vocale, separazione dei parlanti e riconoscimento delle voci salvate. Tutto funziona su questo Mac, anche offline." },
+        "fr": { "text": "Téléchargez ensemble la reconnaissance vocale, la séparation des locuteurs et la reconnaissance des voix enregistrées. Tout fonctionne sur ce Mac, même hors ligne." },
+        "es": { "text": "Descarga juntos el reconocimiento de voz, la separación de hablantes y el reconocimiento de voces guardadas. Todo funciona en este Mac, incluso sin conexión." },
+        "pt-BR": { "text": "Baixe juntos o reconhecimento de fala, a separação de participantes e o reconhecimento de vozes salvas. Tudo funciona neste Mac, mesmo offline." },
+        "pt-PT": { "text": "Transfira em conjunto o reconhecimento de fala, a separação de oradores e o reconhecimento de vozes guardadas. Tudo funciona neste Mac, mesmo offline." }
+      }
+    },
+    {
+      "id": "mac.setup.downloadButton",
+      "en": "Download {size}",
+      "l10n": {
+        "it": { "text": "Scarica {size}" },
+        "fr": { "text": "Télécharger {size}" },
+        "es": { "text": "Descargar {size}" },
+        "pt-BR": { "text": "Baixar {size}" },
+        "pt-PT": { "text": "Transferir {size}" }
+      }
+    },
+    {
+      "id": "mac.setup.retryButton",
+      "en": "Retry missing ({size})",
+      "l10n": {
+        "it": { "text": "Riprova i file mancanti ({size})" },
+        "fr": { "text": "Réessayer les éléments manquants ({size})" },
+        "es": { "text": "Reintentar los faltantes ({size})" },
+        "pt-BR": { "text": "Tentar novamente o que falta ({size})" },
+        "pt-PT": { "text": "Tentar novamente o que falta ({size})" }
+      }
+    },
+    {
+      "id": "mac.setup.notNow",
+      "en": "Not now",
+      "l10n": {
+        "it": { "text": "Non ora" },
+        "fr": { "text": "Pas maintenant" },
+        "es": { "text": "Ahora no" },
+        "pt-BR": { "text": "Agora não" },
+        "pt-PT": { "text": "Agora não" }
+      }
+    },
+    {
+      "id": "mac.setup.breakdown.toggle",
+      "en": "What’s included",
+      "l10n": {
+        "it": { "text": "Cosa include" },
+        "fr": { "text": "Contenu du téléchargement" },
+        "es": { "text": "Qué incluye" },
+        "pt-BR": { "text": "O que está incluído" },
+        "pt-PT": { "text": "O que está incluído" }
+      }
+    },
+    {
+      "id": "mac.setup.spaceNeeded",
+      "en": "Needs about {size} free to install. Each file is checked before it’s used.",
+      "l10n": {
+        "it": { "text": "Richiede circa {size} liberi per l’installazione. Ogni file viene verificato prima dell’uso." },
+        "fr": { "text": "Nécessite environ {size} d’espace libre pour l’installation. Chaque fichier est vérifié avant utilisation." },
+        "es": { "text": "Necesita unos {size} libres para instalarse. Cada archivo se verifica antes de usarlo." },
+        "pt-BR": { "text": "Precisa de cerca de {size} livres para instalar. Cada arquivo é verificado antes de ser usado." },
+        "pt-PT": { "text": "Precisa de cerca de {size} livres para instalar. Cada ficheiro é verificado antes de ser usado." }
+      }
+    },
+    {
+      "id": "mac.setup.recordingKept",
+      "en": "You can record, save, and play audio without setup, and transcribe it later.",
+      "l10n": {
+        "it": { "text": "Puoi registrare, salvare e riprodurre l’audio senza configurazione e trascriverlo più tardi." },
+        "fr": { "text": "Vous pouvez enregistrer, sauvegarder et lire l’audio sans configuration, puis le transcrire plus tard." },
+        "es": { "text": "Puedes grabar, guardar y reproducir audio sin configurar nada y transcribirlo más tarde." },
+        "pt-BR": { "text": "Você pode gravar, salvar e reproduzir áudio sem configurar e transcrever depois." },
+        "pt-PT": { "text": "Pode gravar, guardar e reproduzir áudio sem configuração e transcrever mais tarde." }
+      }
+    },
+    {
+      "id": "mac.setup.partialFailure",
+      "en": "Could not finish downloading {model}. Already downloaded components are kept.",
+      "l10n": {
+        "it": { "text": "Impossibile completare il download di {model}. I componenti già scaricati vengono conservati." },
+        "fr": { "text": "Impossible de terminer le téléchargement de {model}. Les composants déjà téléchargés sont conservés." },
+        "es": { "text": "No se pudo completar la descarga de {model}. Los componentes ya descargados se conservan." },
+        "pt-BR": { "text": "Não foi possível concluir o download de {model}. Os componentes já baixados foram mantidos." },
+        "pt-PT": { "text": "Não foi possível concluir a transferência de {model}. Os componentes já transferidos são mantidos." }
+      }
+    },
+    {
+      "id": "mac.setup.noAutoRouting",
+      "en": "Zirmeto doesn’t switch speech models automatically by language.",
+      "l10n": {
+        "it": { "text": "Zirmeto non cambia automaticamente il modello vocale in base alla lingua." },
+        "fr": { "text": "Zirmeto ne change pas automatiquement de modèle vocal selon la langue." },
+        "es": { "text": "Zirmeto no cambia automáticamente de modelo de voz según el idioma." },
+        "pt-BR": { "text": "O Zirmeto não troca o modelo de fala automaticamente por idioma." },
+        "pt-PT": { "text": "O Zirmeto não muda automaticamente o modelo de fala conforme o idioma." }
+      }
+    },
+    {
+      "id": "mac.models.cohereNano.removedFallback",
+      "en": "Cohere Transcribe 2 Nano was removed. Download a speech model to transcribe new meetings.",
+      "l10n": {
+        "it": { "text": "Cohere Transcribe 2 Nano è stato rimosso. Scarica un modello vocale per trascrivere le nuove riunioni." },
+        "fr": { "text": "Cohere Transcribe 2 Nano a été supprimé. Téléchargez un modèle vocal pour transcrire les nouvelles réunions." },
+        "es": { "text": "Se eliminó Cohere Transcribe 2 Nano. Descarga un modelo de voz para transcribir nuevas reuniones." },
+        "pt-BR": { "text": "O Cohere Transcribe 2 Nano foi removido. Baixe um modelo de fala para transcrever novas reuniões." },
+        "pt-PT": { "text": "O Cohere Transcribe 2 Nano foi removido. Transfira um modelo de fala para transcrever novas reuniões." }
+      }
+    },
+    {
+      "id": "mac.models.cohereNano.invalidFallback",
+      "en": "Cohere Transcribe 2 Nano needs to be downloaded again. Your recordings are kept.",
+      "l10n": {
+        "it": { "text": "Cohere Transcribe 2 Nano deve essere scaricato di nuovo. Le tue registrazioni vengono conservate." },
+        "fr": { "text": "Cohere Transcribe 2 Nano doit être téléchargé à nouveau. Vos enregistrements sont conservés." },
+        "es": { "text": "Cohere Transcribe 2 Nano debe descargarse de nuevo. Tus grabaciones se conservan." },
+        "pt-BR": { "text": "O Cohere Transcribe 2 Nano precisa ser baixado novamente. Suas gravações são mantidas." },
+        "pt-PT": { "text": "O Cohere Transcribe 2 Nano precisa de ser transferido novamente. As suas gravações são mantidas." }
+      }
+    },
+    {
+      "id": "mac.models.parakeetUltra.removedFallback.cohere",
+      "en": "Parakeet Ultra was removed. New meetings use Cohere Transcribe 2 Nano.",
+      "l10n": {
+        "it": { "text": "Parakeet Ultra è stato rimosso. Le nuove riunioni usano Cohere Transcribe 2 Nano." },
+        "fr": { "text": "Parakeet Ultra a été supprimé. Les nouvelles réunions utilisent Cohere Transcribe 2 Nano." },
+        "es": { "text": "Se eliminó Parakeet Ultra. Las nuevas reuniones usan Cohere Transcribe 2 Nano." },
+        "pt-BR": { "text": "O Parakeet Ultra foi removido. Novas reuniões usam o Cohere Transcribe 2 Nano." },
+        "pt-PT": { "text": "O Parakeet Ultra foi removido. As novas reuniões usam o Cohere Transcribe 2 Nano." }
+      }
+    },
+    {
+      "id": "mac.models.parakeetUltra.removedFallback.none",
+      "en": "Parakeet Ultra was removed. Download a speech model to transcribe new meetings.",
+      "l10n": {
+        "it": { "text": "Parakeet Ultra è stato rimosso. Scarica un modello vocale per trascrivere le nuove riunioni." },
+        "fr": { "text": "Parakeet Ultra a été supprimé. Téléchargez un modèle vocal pour transcrire les nouvelles réunions." },
+        "es": { "text": "Se eliminó Parakeet Ultra. Descarga un modelo de voz para transcribir nuevas reuniones." },
+        "pt-BR": { "text": "O Parakeet Ultra foi removido. Baixe um modelo de fala para transcrever novas reuniões." },
+        "pt-PT": { "text": "O Parakeet Ultra foi removido. Transfira um modelo de fala para transcrever novas reuniões." }
+      }
+    },
+    {
+      "id": "mac.models.parakeetUltra.invalidFallback.cohere",
+      "en": "Parakeet Ultra needs to be downloaded again. New meetings use Cohere Transcribe 2 Nano until then.",
+      "l10n": {
+        "it": { "text": "Parakeet Ultra deve essere scaricato di nuovo. Fino ad allora le nuove riunioni usano Cohere Transcribe 2 Nano." },
+        "fr": { "text": "Parakeet Ultra doit être téléchargé à nouveau. Les nouvelles réunions utilisent Cohere Transcribe 2 Nano en attendant." },
+        "es": { "text": "Parakeet Ultra debe descargarse de nuevo. Hasta entonces, las nuevas reuniones usan Cohere Transcribe 2 Nano." },
+        "pt-BR": { "text": "O Parakeet Ultra precisa ser baixado novamente. Até lá, novas reuniões usam o Cohere Transcribe 2 Nano." },
+        "pt-PT": { "text": "O Parakeet Ultra precisa de ser transferido novamente. Até lá, as novas reuniões usam o Cohere Transcribe 2 Nano." }
+      }
+    },
+    {
+      "id": "mac.models.parakeetUltra.invalidFallback.none",
+      "en": "Parakeet Ultra needs to be downloaded again. Your recordings are kept.",
+      "l10n": {
+        "it": { "text": "Parakeet Ultra deve essere scaricato di nuovo. Le tue registrazioni vengono conservate." },
+        "fr": { "text": "Parakeet Ultra doit être téléchargé à nouveau. Vos enregistrements sont conservés." },
+        "es": { "text": "Parakeet Ultra debe descargarse de nuevo. Tus grabaciones se conservan." },
+        "pt-BR": { "text": "O Parakeet Ultra precisa ser baixado novamente. Suas gravações são mantidas." },
+        "pt-PT": { "text": "O Parakeet Ultra precisa de ser transferido novamente. As suas gravações são mantidas." }
+      }
+    },
+    {
+      "id": "mac.models.downloadFailed",
+      "en": "Could not download {model}. Your recordings are kept.",
+      "l10n": {
+        "it": { "text": "Impossibile scaricare {model}. Le tue registrazioni vengono conservate." },
+        "fr": { "text": "Impossible de télécharger {model}. Vos enregistrements sont conservés." },
+        "es": { "text": "No se pudo descargar {model}. Tus grabaciones se conservan." },
+        "pt-BR": { "text": "Não foi possível baixar {model}. Suas gravações são mantidas." },
+        "pt-PT": { "text": "Não foi possível transferir {model}. As suas gravações são mantidas." }
+      }
+    },
+    {
+      "id": "mac.speakers.rememberVoice.thisRecordingOnly",
+      "en": "Turn off to name this person for this recording only.",
+      "l10n": {
+        "it": { "text": "Disattiva per nominare questa persona solo per questa registrazione." },
+        "fr": { "text": "Désactivez pour nommer cette personne uniquement pour cet enregistrement." },
+        "es": { "text": "Desactívalo para nombrar a esta persona solo en esta grabación." },
+        "pt-BR": { "text": "Desative para nomear esta pessoa apenas nesta gravação." },
+        "pt-PT": { "text": "Desative para nomear esta pessoa apenas nesta gravação." }
+      }
+    }
+  ]
+}

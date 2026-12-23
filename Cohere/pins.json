@@ -1,0 +1,50 @@
+{
+  "version": "0.6.0",
+  "license": "MIT",
+  "source": {
+    "repo": "handy-computer/transcribe.cpp",
+    "commit": "fcdf11ce393741db1bf7a84c9d3b6d74c6684866",
+    "name": "transcribe.cpp-fcdf11ce393741db1bf7a84c9d3b6d74c6684866.tar.gz",
+    "url": "https://codeload.github.com/handy-computer/transcribe.cpp/tar.gz/fcdf11ce393741db1bf7a84c9d3b6d74c6684866",
+    "sha256": "2549f11a50447b95db742844b0c1f7c9eb4a9fa9408aa23ff800e34aa7a1a8a2"
+  },
+  "patches": [
+    {
+      "name": "transcribe-auto-cjk.patch",
+      "sha256": "04119f1b41e0629a9872b724080c2f8470c9ccac3e14be702b3b05d64df662c0"
+    },
+    {
+      "name": "transcribe-metal.patch",
+      "sha256": "2d71aeef62e304f3ed35acb8bcd648da9ffa12af86dce350204bcde96b41e161"
+    },
+    {
+      "name": "transcribe-cpu-pool.patch",
+      "sha256": "0fb1eca4643ef7a9df724b6e51003daef831147b4fde94628368fe732f57ef0e"
+    },
+    {
+      "name": "transcribe-arm64.patch",
+      "sha256": "16b0cf0892f35fbabf9ac33da4df65dacc05fd820c313a2a173c45026e351ef7"
+    },
+    {
+      "name": "transcribe-x86_64.patch",
+      "sha256": "87f4832db788c95010384d444d09fead68a87644bb4de27f6cc1945e30f711c0"
+    }
+  ],
+  "architectures": [
+    "arm64",
+    "x86_64",
+    "x86_64h"
+  ],
+  "deploymentTarget": "15.0",
+  "metalArm64": true,
+  "metalX86_64": false,
+  "model": {
+    "id": "cohere-transcribe-2-nano-q4km-v1",
+    "source_sha256": "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
+    "filename": "cohere-transcribe-2.0-nano-Q4_K_M.gguf",
+    "compressed_bytes": 297453684,
+    "compressed_sha256": "6cd765b832c189f93eedbc28c309ec7e38c057d359ca43e955660237a2848ef7",
+    "raw_bytes": 334728224,
+    "raw_sha256": "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81"
+  }
+}

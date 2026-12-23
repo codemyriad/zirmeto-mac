@@ -49,11 +49,11 @@ def install(python=None,derived_root=None,aqua=None):
     if sys.platform!='darwin' or socket.gethostname().split('.')[0].lower()!='drmeyers':
         raise SystemExit('Install the test-release scheduler only on drmeyers')
     python=installed_python(python)
-    label='io.codemyriad.cassini.daily-test-release'
+    label='io.codemyriad.zirmeto.daily-test-release'
     domain='gui/'+str(os.getuid())
     loaded=subprocess.run(['launchctl','print',domain+'/'+label],capture_output=True)
     if loaded.returncode==0:raise SystemExit('Agent already loaded; unload only after its current job finishes')
-    base=Path.home()/'.local/share/cassini-mac-test-releases'
+    base=Path.home()/'.local/share/zirmeto-mac-test-releases'
     if base.resolve()!=base:raise SystemExit('Dedicated release storage must not follow symlinks')
     base.mkdir(parents=True,exist_ok=True);os.chmod(base,0o700)
     source=base/'source'
@@ -61,9 +61,9 @@ def install(python=None,derived_root=None,aqua=None):
     marker=base/'owned-checkout'
     if source.exists() and not marker.is_file():raise SystemExit('Refusing an existing unowned checkout')
     if not source.exists():
-        subprocess.run(['git','clone','--branch','main','https://github.com/codemyriad/cassini-mac',str(source)],check=True)
-        marker.write_text('cassini-mac-test-releases\n')
-    if subprocess.check_output(['git','-C',str(source),'remote','get-url','origin'],text=True).strip()!='https://github.com/codemyriad/cassini-mac':
+        subprocess.run(['git','clone','--branch','main','https://github.com/codemyriad/zirmeto-mac',str(source)],check=True)
+        marker.write_text('zirmeto-mac-test-releases\n')
+    if subprocess.check_output(['git','-C',str(source),'remote','get-url','origin'],text=True).strip()!='https://github.com/codemyriad/zirmeto-mac':
         raise SystemExit('Unexpected dedicated source origin')
     subprocess.run(['git','-C',str(source),'fetch','origin','main'],check=True)
     subprocess.run(['git','-C',str(source),'checkout','--detach','--force','origin/main'],check=True)
@@ -78,7 +78,7 @@ def install(python=None,derived_root=None,aqua=None):
         # DerivedData on an external volume, built through the logged-in session (scripts/daily-test-release.py
         # `external_build`). The scheduler checks both values again at every build.
         if not derived_root or not aqua:raise SystemExit('--derived-root and --aqua go together')
-        environment.update(CASSINI_MAC_TEST_RELEASE_DERIVED_ROOT=str(derived_root),CASSINI_MAC_TEST_RELEASE_AQUA=str(aqua))
+        environment.update(ZIRMETO_MAC_TEST_RELEASE_DERIVED_ROOT=str(derived_root),ZIRMETO_MAC_TEST_RELEASE_AQUA=str(aqua))
     agent.write_bytes(plistlib.dumps(dict(Label=label,ProgramArguments=[str(python),str(script)],
         RunAtLoad=True,StartInterval=60,
         EnvironmentVariables=environment,

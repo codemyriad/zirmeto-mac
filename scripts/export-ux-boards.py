@@ -186,7 +186,7 @@ def export_boards(source: Path, target: Path, dark_source: Path | None = None) -
     payload = (source.resolve() / payloads[0]['exportedFileName']).resolve()
     assert payload.is_relative_to(source.resolve()), payloads[0]
     value = json.loads(payload.read_text())
-    assert value['assertionHeld'] is True and [a['id'] for a in value['actions']] == ['stop', 'open', 'settings', 'quit']
+    assert value['assertionHeld'] is True and [a['id'] for a in value['actions']] == ['markMoment', 'stop', 'open', 'settings', 'quit']
     shutil.copyfile(payload, target / 'recording-menu.json')
     return shots_doc
 

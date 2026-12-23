@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Per-user Connect implementation
 
-The separately sandboxed `CassiniBrowserSetup.xpc` registers the two bundled
+The separately sandboxed `ZirmetoBrowserSetup.xpc` registers the two bundled
 native hosts in Chrome, Chromium, Edge and Brave. Its only write exceptions are
 four home-relative `NativeMessagingHosts/` leaves. It has no network, inheritance,
 Downloads, arbitrary home-directory or administrator entitlement. The app's own
@@ -50,4 +50,4 @@ Transient service or I/O failures retry after `min(300, 5 * 2^n)` seconds with a
 
 Settings > Browser and the Library show the connection state. Try again is available only after a setup failure; waiting for the extension offers Add. The existing companion explanation remains available from a saved meeting.
 
-`CassiniBrowserSetupTests` covers fake-clock retry/reset/cancellation, serial off-main work, permanent errors, missing manifests, mtime/inode preservation and changed paths/origins. The hosted browser setup workflow also stages the signed app at a changed path and launches it beside a real extension in a fresh disposable Chromium profile; it requires a reconciled native management connection with no click and no audio capture. `scripts/test-browser-background.mjs` refuses to run outside GitHub-hosted CI.
+`ZirmetoBrowserSetupTests` covers fake-clock retry/reset/cancellation, serial off-main work, permanent errors, missing manifests, mtime/inode preservation and changed paths/origins. The hosted browser setup workflow also stages the signed app at a changed path and launches it beside a real extension in a fresh disposable Chromium profile; it requires a reconciled native management connection with no click and no audio capture. `scripts/test-browser-background.mjs` refuses to run outside GitHub-hosted CI.

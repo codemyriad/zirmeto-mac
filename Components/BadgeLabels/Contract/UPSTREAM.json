@@ -1,11 +1,11 @@
 {
   "repository": "codemyriad/cassini-ux",
-  "commit": "dd06a62dc881034fed417b000f47004e577a3fb0",
-  "scope": "Phase 1 WP1: Foundations; catalog and matching vectors re-pinned for D-1075 to codemyriad/cassini-ux dd06a62dc881034fed417b000f47004e577a3fb0",
+  "commit": "aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7",
+  "scope": "D124 badge catalog and matching vectors",
   "files": {
     "strings.json": {
       "path": "strings/strings.json",
-      "sha256": "37be394321da842424ad25402c864ee1221db87821972dede85eaf916b4ce260"
+      "sha256": "0e29554ac503e4afaab7de9e14c4dde2ad403f1315e7b1e0e298b542114c91fe"
     },
     "states-vectors.json": {
       "path": "vectors/states/states-vectors.json",
@@ -17,7 +17,7 @@
     },
     "STATUS-BADGES.md": {
       "path": "contract/STATUS-BADGES.md",
-      "sha256": "ea4ff3050d91db4dd1e3297c3f49ce2df7741e980e29be58e824ef113f04c405"
+      "sha256": "983ddff821902b8741d85e8f9fa3edfe870247d18ce19bb9b71b073436736de2"
     },
     "library-expected/empty.json": {
       "path": "vectors/library-vectors/expected/empty.json",
@@ -29,7 +29,7 @@
     },
     "library-expected/main.json": {
       "path": "vectors/library-vectors/expected/main.json",
-      "sha256": "d179f5f123092051e5126d7189aa257d2454cd9a1b12b205fc17f408360b013b"
+      "sha256": "c0102da6121a449cb44ae4360dbdd7cd6921835a5e85f463cad42cf953d2dc35"
     },
     "library-expected/r1-discovery.json": {
       "path": "vectors/library-vectors/expected/r1-discovery.json",
@@ -65,11 +65,11 @@
     },
     "library-expected/r9-received-once.json": {
       "path": "vectors/library-vectors/expected/r9-received-once.json",
-      "sha256": "281e184f9cb930307950dac90625eff0f9aa47588763ff16021f52f798ea8a12"
+      "sha256": "9b68b458d920a166c28abb64fef03ab2133d113e73c7425cd3dcabfde7ab5d90"
     },
     "library-expected/received-only.json": {
       "path": "vectors/library-vectors/expected/received-only.json",
-      "sha256": "ee8286857d33b8355d5a700909b08262777eff8ac395dac36c3463344b515ab7"
+      "sha256": "114d990f010841f96d7ced7eb9a068b4d378303f191424114380551a5829cdce"
     },
     "library-expected/t8-control-others-spoke.json": {
       "path": "vectors/library-vectors/expected/t8-control-others-spoke.json",

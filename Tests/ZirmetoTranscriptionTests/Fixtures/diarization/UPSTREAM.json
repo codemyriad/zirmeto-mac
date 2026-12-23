@@ -1,0 +1,9 @@
+{
+  "repository": "codemyriad/cassini-ux",
+  "commit": "cb8422f96da0fe3aef73f1a3ac3976af9deaf954",
+  "path": "vectors/diarization",
+  "files": {
+    "assign-vectors.json": "6471156f020ed5302ee12f84a0a4ea0f6d201a265efd3f835c171d81d065b76f",
+    "SHA256SUMS": "f512b09e6d66615c338d2dea0493a612f46ad863ca401c08bb5c9d4a0e6d956f"
+  }
+}

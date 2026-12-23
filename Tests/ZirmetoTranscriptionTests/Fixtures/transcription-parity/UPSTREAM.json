@@ -1,0 +1,14 @@
+{
+  "repository": "codemyriad/cassini-ux",
+  "commit": "45b5447b1305f7ff95e815d641eb8743a5a83745",
+  "path": "vectors/transcription-parity",
+  "files": {
+    "README.md": "b6fe22d2427ae713627d024d3babefa715eb90143ebe4a44b257fd1fb2b2fd8d",
+    "SHA256SUMS": "bb7a1c71086d94564bbe92e85c2dd1354e78fc138211b136a2b7aa542df29c00",
+    "vad-and-silence-vectors.json": "6cb73d6d4d06d0fe72800aef5f8c9b1e957e71c84c624e21f69764bf89ce5e6b",
+    "whistle-policy-vectors.json": "9787be9f7be64cc92a4e9f0e9749a32df6e579e19a9528932a2e457c6029aa5f",
+    "parakeet-policy-vectors.json": "97f4e8e9b361f4903ef50ccd5b18e613dc51500cfff63dbe29563eac00da0516",
+    "cohere-policy-vectors.json": "0e97fea104d5a0d91e4c108aca99d71343a9bef128dc0e60197b027236cbc702",
+    "formatting-and-language-vectors.json": "8f68e0c0e322766819ae12351e5e8b28bbd64fb6f525271bda0038f5c04977f3"
+  }
+}

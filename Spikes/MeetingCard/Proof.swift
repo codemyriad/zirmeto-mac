@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 import Darwin
 
-private func color(_ entry: CassiniTokens.Entry, _ dark: Bool) -> Color {
+private func color(_ entry: ZirmetoTokens.Entry, _ dark: Bool) -> Color {
     Color(nsColor: entry.resolvedNSColor(dark: dark))
 }
 
@@ -15,12 +15,12 @@ private struct RowContent: View {
                 Text("Budget review").font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 2)
                 Text("09:00").font(.system(size: 11.5)).monospacedDigit()
-                    .foregroundStyle(color(CassiniTokens.ink2Entry,dark))
+                    .foregroundStyle(color(ZirmetoTokens.ink2Entry,dark))
             }
             Text("52 min · Marta, Dario, Speaker 3").font(.system(size: 11.5))
-                .foregroundStyle(color(CassiniTokens.ink2Entry,dark)).lineLimit(1)
+                .foregroundStyle(color(ZirmetoTokens.ink2Entry,dark)).lineLimit(1)
             Text("“We can keep the pilot small.”").font(.system(size: 11.5))
-                .foregroundStyle(color(CassiniTokens.ink2Entry,dark)).lineLimit(1)
+                .foregroundStyle(color(ZirmetoTokens.ink2Entry,dark)).lineLimit(1)
         }.frame(minHeight: 50, alignment: .top)
     }
 }
@@ -33,12 +33,12 @@ private struct Board: View {
             Text(after ? "W2.3 · meeting card component" : "Before · extracted Library row renderer")
                 .font(.system(size: 18, weight: .semibold))
             Text("Standalone proof · \(dark ? "dark" : "light") · same caller content")
-                .font(.system(size: 12)).foregroundStyle(color(CassiniTokens.ink2Entry,dark))
+                .font(.system(size: 12)).foregroundStyle(color(ZirmetoTokens.ink2Entry,dark))
             VStack(alignment: .leading, spacing: MeetingCard<EmptyView>.Metrics.interCardGap) {
                 ForEach([false,true],id: \.self) { selected in
                     HStack(spacing: 16) {
                         Text(selected ? "Selected" : "Rest").font(.system(size: 11)).frame(width: 62,alignment: .leading)
-                            .foregroundStyle(color(CassiniTokens.ink2Entry,dark))
+                            .foregroundStyle(color(ZirmetoTokens.ink2Entry,dark))
                         if after {
                             MeetingCard(isSelected: selected) { RowContent(dark: dark) }.frame(width: 384)
                         } else {
@@ -49,10 +49,10 @@ private struct Board: View {
                 }
             }.padding(.vertical,12)
             Text("Surface only. No Library wiring, keyboard test or row-anatomy change.")
-                .font(.system(size:11)).foregroundStyle(color(CassiniTokens.ink2Entry,dark))
+                .font(.system(size:11)).foregroundStyle(color(ZirmetoTokens.ink2Entry,dark))
         }.padding(24).frame(width:560,alignment:.leading)
-            .foregroundStyle(color(CassiniTokens.inkEntry,dark))
-            .background(color(CassiniTokens.sunkenEntry,dark))
+            .foregroundStyle(color(ZirmetoTokens.inkEntry,dark))
+            .background(color(ZirmetoTokens.sunkenEntry,dark))
     }
 }
 
@@ -71,7 +71,7 @@ private struct Board: View {
             context.draw(image,in:CGRect(x:0,y:0,width:image.width,height:image.height))
         };return bytes
     }
-    private static func rgb(_ entry:CassiniTokens.Entry,_ dark:Bool) -> [Double] {
+    private static func rgb(_ entry:ZirmetoTokens.Entry,_ dark:Bool) -> [Double] {
         let value=dark ? entry.darkRGB : entry.lightRGB
         return [Double((value>>16)&255),Double((value>>8)&255),Double(value&255)]
     }
@@ -87,12 +87,12 @@ private struct Board: View {
             NSAppearance(named:dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
                 do {
                     for selected in [false,true] {
-                        let blank=MeetingCard(isSelected:selected) { Rectangle().fill(color(CassiniTokens.surfaceEntry,dark).opacity(0)).frame(height:50) }.frame(width:300).padding(14)
+                        let blank=MeetingCard(isSelected:selected) { Rectangle().fill(color(ZirmetoTokens.surfaceEntry,dark).opacity(0)).frame(height:50) }.frame(width:300).padding(14)
                         let cg=try image(blank,dark);let rgba=pixels(cg)
                         try require(cg.width==656 && cg.height==192,"Card padding or border geometry changed")
-                        let surface=rgb(CassiniTokens.surfaceEntry,dark),ink=rgb(CassiniTokens.inkEntry,dark)
-                        let fill=selected ? (dark ? mix(ink,0.06,surface) : surface) : rgb(CassiniTokens.cardRestEntry,dark)
-                        let border=selected ? mix(ink,dark ? 0.5 : 0.55,surface) : rgb(CassiniTokens.lineEntry,dark)
+                        let surface=rgb(ZirmetoTokens.surfaceEntry,dark),ink=rgb(ZirmetoTokens.inkEntry,dark)
+                        let fill=selected ? (dark ? mix(ink,0.06,surface) : surface) : rgb(ZirmetoTokens.cardRestEntry,dark)
+                        let border=selected ? mix(ink,dark ? 0.5 : 0.55,surface) : rgb(ZirmetoTokens.lineEntry,dark)
                         func pixel(_ x:Int,_ y:Int) -> [UInt8] { let i=(y*cg.width+x)*4;return Array(rgba[i..<i+4]) }
                         func matches(_ pixel:[UInt8],_ expected:[Double]) -> Bool {
                             pixel[3]==255 && (0..<3).allSatisfy { abs(Double(pixel[$0])-expected[$0])<=1 }
@@ -101,7 +101,7 @@ private struct Board: View {
                         try require(matches(pixel(328,28),border),"Wrong card border")
                         try require(matches(pixel(328,30),selected ? border : fill),"Selected inset stroke is missing")
                         let insetProbe=MeetingCard(isSelected:selected) {
-                            Rectangle().fill(color(CassiniTokens.inkEntry,dark)).frame(width:100,height:50)
+                            Rectangle().fill(color(ZirmetoTokens.inkEntry,dark)).frame(width:100,height:50)
                         }.frame(width:300).padding(14)
                         let insetImage=try image(insetProbe,dark,"inset"),insetBytes=pixels(insetImage)
                         func insetPixel(_ x:Int,_ y:Int) -> [UInt8] {
@@ -121,8 +121,8 @@ private struct Board: View {
                         try require(outside == (selected && !dark),"Wrong card shadow state")
                         if !selected || dark { try require(pixel(28,28)[3]==0,"Card corner is not rounded") }
                         let content=MeetingCard(isSelected:selected) { Text("Budget review").font(.system(size:13)) }.frame(width:300).padding(14)
-                        let ordinary=try image(content.foregroundStyle(color(CassiniTokens.inkEntry,dark)),dark)
-                        let inherited=try image(content.foregroundStyle(color(CassiniTokens.onAccentEntry,dark)),dark)
+                        let ordinary=try image(content.foregroundStyle(color(ZirmetoTokens.inkEntry,dark)),dark)
+                        let inherited=try image(content.foregroundStyle(color(ZirmetoTokens.onAccentEntry,dark)),dark)
                         try require(pixels(ordinary)==pixels(inherited),"Card inherited selection ink")
                         results.append(["dark":dark,"selected":selected,"fillPixels":true,"borderPixels":true,"insetPixels":true,"shadowPixels":true,"foregroundInvariant":true])
                     }

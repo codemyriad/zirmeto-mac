@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Render the offline browser-opening page from the shared copy catalog, brand tokens, and Saturn mark."""
+"""Render the offline browser-opening page from the shared copy catalog, brand tokens, and Pinecone mark."""
 import argparse
 import html
 import json
@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def token_values(tokens_doc=None):
     if tokens_doc is None:
-        tokens_doc = json.loads((ROOT/'Cassini/Resources/Brand/tokens.json').read_text())
+        tokens_doc = json.loads((ROOT/'Zirmeto/Resources/Brand/tokens.json').read_text())
     out = {}
     for name, spec in tokens_doc.get('tokens', {}).items():
         if spec.get('status') in ('decided', 'placeholder'):
@@ -21,9 +21,22 @@ def token_values(tokens_doc=None):
     return out
 
 
+PINECONE_MARK_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="17 25 66 66" fill="none" '
+    'stroke="currentColor" stroke-width="5.4" stroke-linecap="round">'
+    '<path d="M42.48 85.26A8 8 0 0 1 57.52 85.26 '
+    'M35.87 80.49A16 16 0 0 1 64.13 80.49 '
+    'M30.58 73.89A24 24 0 0 1 69.42 73.89 '
+    'M27.77 64.98A32 32 0 0 1 72.23 64.98 '
+    'M28.80 54.08A40 40 0 0 1 71.20 54.08 '
+    'M36.77 41.86A48 48 0 0 1 63.23 41.86 '
+    'M50 38L50 31"/></svg>'
+)
+
+
 def mark_values():
     return {
-        'mark.saturnNav': (ROOT/'Cassini/Resources/Brand/saturn-nav.svg').read_text().strip(),
+        'mark.pinecone': PINECONE_MARK_SVG,
     }
 
 
@@ -43,9 +56,9 @@ def render(template, entries, tokens_doc=None, raw_marks=None):
 
 
 def bundle(output):
-    template = (ROOT/'Cassini/Resources/Cassini.html').read_text()
-    entries = json.loads((ROOT/'Cassini/Resources/UX/strings.json').read_text())['entries']
-    tokens_doc = json.loads((ROOT/'Cassini/Resources/Brand/tokens.json').read_text())
+    template = (ROOT/'Zirmeto/Resources/Zirmeto.html').read_text()
+    entries = json.loads((ROOT/'Zirmeto/Resources/UX/strings.json').read_text())['entries']
+    tokens_doc = json.loads((ROOT/'Zirmeto/Resources/Brand/tokens.json').read_text())
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(render(template, entries, tokens_doc, mark_values()))
 

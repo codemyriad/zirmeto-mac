@@ -11,7 +11,7 @@ final class D1197FocusAndControlsTests: AcceptanceTestCase {
         do {
             let app = try launchAcceptance("meeting", fixture: "main", size: "1120x720", dark: false)
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
 
             let field = sidebarSearchField(in: window)
@@ -36,7 +36,7 @@ final class D1197FocusAndControlsTests: AcceptanceTestCase {
         do {
             let narrow = try launchAcceptance("meeting", fixture: "main", size: "900x720", dark: false)
             defer { narrow.terminate() }
-            let narrowWin = narrow.windows["cassini-library-window"]
+            let narrowWin = narrow.windows["zirmeto-library-window"]
             XCTAssertTrue(narrowWin.waitForExistence(timeout: 20), narrow.debugDescription)
             openFloatingSidebar(in: narrow, window: narrowWin)
             let floatingField = sidebarSearchField(in: narrowWin)
@@ -69,7 +69,7 @@ final class D1197FocusAndControlsTests: AcceptanceTestCase {
             let scheme = dark ? "dark" : "light"
             let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark)
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let filters = window.descendants(matching: .any)["library-filters"].firstMatch
             XCTAssertTrue(filters.waitForExistence(timeout: 20), app.debugDescription)
 
@@ -133,9 +133,9 @@ final class D1197FocusAndControlsTests: AcceptanceTestCase {
 
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
-            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-CassiniNoSpeechFixture", "YES"])
+            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-ZirmetoNoSpeechFixture", "YES"])
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let writeAgain = window.buttons["transcript-write-down-again"].firstMatch
             XCTAssertTrue(writeAgain.waitForExistence(timeout: 20), app.debugDescription)
             let openSettings = window.buttons["transcript-no-speech-permission-settings"].firstMatch
@@ -170,10 +170,10 @@ final class D1197FocusAndControlsTests: AcceptanceTestCase {
             fixture: "main",
             size: "1120x720",
             dark: false,
-            extra: ["--fixture-library-rename", "-CassiniRenameID", UUID().uuidString]
+            extra: ["--fixture-library-rename", "-ZirmetoRenameID", UUID().uuidString]
         )
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
 
         let field = sidebarSearchField(in: window)

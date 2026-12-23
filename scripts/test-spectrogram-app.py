@@ -18,7 +18,7 @@ from gui_session import check
 
 def relay_motion_ack(line: str, request: Path) -> bool:
     """Forward only the current real-driver completion, never stale log output."""
-    marker = 'CASSINI_SPECTRO_MOTION_ACK:'
+    marker = 'ZIRMETO_SPECTRO_MOTION_ACK:'
     if marker not in line:
         return False
     try:
@@ -57,7 +57,7 @@ def probe_command(app: Path, case: str, output: Path, allocations: bool = False,
 def motion_driver_ready(line: str) -> bool:
     # The current driver's explicit post-setup, post-Settings/AX initialization
     # event. XCTest's "started" line still overlaps automation startup with B.
-    return line.strip() == 'CASSINI_SPECTRO_MOTION_READY'
+    return line.strip() == 'ZIRMETO_SPECTRO_MOTION_READY'
 
 
 @contextmanager
@@ -68,7 +68,7 @@ def tracing_started():
                                                        ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
     notify.notify_register_file_descriptor.restype = ctypes.c_uint32
     notify.notify_cancel.argtypes = [ctypes.c_int]
-    name = 'io.codemyriad.cassini.profiler.' + uuid.uuid4().hex
+    name = 'io.codemyriad.zirmeto.profiler.' + uuid.uuid4().hex
     fd, token = ctypes.c_int(-1), ctypes.c_int()
     status = notify.notify_register_file_descriptor(name.encode(), ctypes.byref(fd), 0, ctypes.byref(token))
     if status != 0:
@@ -92,7 +92,7 @@ def record_profile(app: Path, output: Path):
         try:
             with tracing_started() as (notification, wait_started):
                 process = subprocess.Popen(probe_command(app, 'B', output, profile=True),
-                    env=dict(os.environ,CASSINI_SPECTRO='1',CASSINI_SPECTRO_PROFILE_GATE='1'),
+                    env=dict(os.environ,ZIRMETO_SPECTRO='1',ZIRMETO_SPECTRO_PROFILE_GATE='1'),
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True)
                 trace = subprocess.Popen(['xcrun', 'xctrace', 'record', '--template', 'Time Profiler',
                     '--attach', str(process.pid), '--output', str(output/'B-TimeProfiler.trace'),
@@ -137,13 +137,13 @@ def record_motion(app: Path, output: Path):
     request = output.resolve()/'motion-request.json'
     request.unlink(missing_ok=True)
     spec, = Path('build/Build/Products').glob('*.xctestrun')
-    motion_env = dict(os.environ, TEST_RUNNER_CASSINI_SPECTRO_MOTION_GATE='1',
-                      TEST_RUNNER_CASSINI_SPECTRO_MOTION_REQUEST=str(request))
+    motion_env = dict(os.environ, TEST_RUNNER_ZIRMETO_SPECTRO_MOTION_GATE='1',
+                      TEST_RUNNER_ZIRMETO_SPECTRO_MOTION_REQUEST=str(request))
     motion_log = (output/'motion-xctest.log').open('w')
     motion_driver = subprocess.Popen(['xcodebuild', 'test-without-building', '-xctestrun', str(spec),
         '-destination', 'platform=macOS', '-parallel-testing-enabled', 'NO',
-                '-derivedDataPath', os.environ.get('CASSINI_SPECTRO_DERIVED_DATA',str(output/'DerivedData')),
-        '-only-testing:CassiniWindowScreenshots/SpectrogramMotion',
+                '-derivedDataPath', os.environ.get('ZIRMETO_SPECTRO_DERIVED_DATA',str(output/'DerivedData')),
+        '-only-testing:ZirmetoWindowScreenshots/SpectrogramMotion',
         '-resultBundlePath', str(output/'Motion.xcresult')],
         env=motion_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     def relay_motion_events(driver=motion_driver,log=motion_log,current=request,ready=motion_ready):
@@ -161,7 +161,7 @@ def record_motion(app: Path, output: Path):
             return False
         with (output/'motion.stderr.txt').open('w') as stderr:
             process = subprocess.Popen(probe_command(app,'B',output,motion=True),
-                env=dict(os.environ,CASSINI_SPECTRO='1'),stdout=subprocess.PIPE,stderr=stderr,text=True)
+                env=dict(os.environ,ZIRMETO_SPECTRO='1'),stdout=subprocess.PIPE,stderr=stderr,text=True)
             stdout,_ = process.communicate(timeout=100)
         (output/'motion.stdout.txt').write_text(stdout)
         report = json.loads(stdout)
@@ -215,7 +215,7 @@ def measure(app: Path, output: Path, scheduling_checker: Path):
     for case in 'ABCDE':
         if host == 'hosted':
             subprocess.run(['defaults', 'write', 'com.apple.universalaccess', 'reduceMotion', '-bool', 'false'], check=True)
-        env = dict(os.environ, CASSINI_SPECTRO='0' if case == 'E' else '1')
+        env = dict(os.environ, ZIRMETO_SPECTRO='0' if case == 'E' else '1')
         command = probe_command(app, case, output)
         with (output/f'{case}.stderr.txt').open('w') as stderr, (output/f'{case}.top.txt').open('w') as top_log:
             process = top = None
@@ -287,7 +287,7 @@ def diagnose(app: Path, output: Path):
     # Backtraces contain symbols and sizes only, never heap contents or a raw
     # memory graph (which could include inherited runner credentials).
     allocation = subprocess.run(probe_command(app, 'B', output, allocations=True),
-        env=dict(os.environ, CASSINI_SPECTRO='1', MallocStackLogging='1'),
+        env=dict(os.environ, ZIRMETO_SPECTRO='1', MallocStackLogging='1'),
         capture_output=True, text=True, timeout=120)
     (output/'allocations.stderr.txt').write_text(allocation.stderr)
     (output/'allocations.stdout.txt').write_text(allocation.stdout)

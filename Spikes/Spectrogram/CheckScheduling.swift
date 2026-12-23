@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import Darwin
-import CassiniRecording
-import CassiniSpectrogram
+import ZirmetoRecording
+import ZirmetoSpectrogram
 
 /// Real SDK input/analysis/display ordering with a virtual media clock. Host
 /// descheduling never changes the timestamps or satisfies an assertion.

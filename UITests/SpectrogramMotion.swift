@@ -29,8 +29,8 @@ final class SpectrogramMotion: XCTestCase {
     }
     @MainActor func testRealSystemSettingsMotionTransitions() async throws {
         let environment=ProcessInfo.processInfo.environment
-        guard environment["CASSINI_SPECTRO_MOTION_GATE"] == "1",
-              let path=environment["CASSINI_SPECTRO_MOTION_REQUEST"] else {
+        guard environment["ZIRMETO_SPECTRO_MOTION_GATE"] == "1",
+              let path=environment["ZIRMETO_SPECTRO_MOTION_REQUEST"] else {
             throw XCTSkip("Disposable spectrogram measurement only")
         }
         let requestURL=URL(fileURLWithPath:path)
@@ -46,7 +46,7 @@ final class SpectrogramMotion: XCTestCase {
         XCTAssertEqual(ready,.completed)
         guard ready == .completed else { return }
         settings.terminate()
-        FileHandle.standardOutput.write(Data("CASSINI_SPECTRO_MOTION_READY\n".utf8))
+        FileHandle.standardOutput.write(Data("ZIRMETO_SPECTRO_MOTION_READY\n".utf8))
         for expected in [true,false] {
             var request:[String:Any]?
             let arrived=NSPredicate { _,_ in
@@ -84,7 +84,7 @@ final class SpectrogramMotion: XCTestCase {
             // The UI runner may read project inputs without permission to
             // atomically write beside them. Its trusted orchestrator relays
             // this completion event into the probe's private handshake file.
-            FileHandle.standardOutput.write(Data("CASSINI_SPECTRO_MOTION_ACK:".utf8)+response+Data([10]))
+            FileHandle.standardOutput.write(Data("ZIRMETO_SPECTRO_MOTION_ACK:".utf8)+response+Data([10]))
         }
     }
 }

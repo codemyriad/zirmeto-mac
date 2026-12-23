@@ -20,16 +20,16 @@ with DSStore.open(sys.argv[1], 'r') as store:
     assert store['.']['icvp']['backgroundType'] == 2
     assert store['.']['icvp']['backgroundImageAlias']
     Path(sys.argv[2]).write_bytes(store['.']['pBBk'].to_bytes())
-    assert store['Cassini talk.app']['Iloc'] == (140, 120)
+    assert store['Zirmeto.app']['Iloc'] == (140, 120)
     assert store['Applications']['Iloc'] == (500, 120)
     assert store['COPYING']['Iloc'] == (320, 280)
     assert store['.']['bwsp']['WindowBounds'] == '{{100, 300}, {640, 400}}'
     options=store['.']['icvp']
-    for name in ['Cassini talk.app','Applications','COPYING']:
+    for name in ['Zirmeto.app','Applications','COPYING']:
         x,y=store[name]['Iloc']
         assert x-options['iconSize']/2 >= 0 and x+options['iconSize']/2 <= 640
         assert y+options['iconSize']/2+2*options['textSize']+22 <= 400
-    print(json.dumps(dict(backgroundMetadata=True, applicationPosition=store['Cassini talk.app']['Iloc'],
+    print(json.dumps(dict(backgroundMetadata=True, applicationPosition=store['Zirmeto.app']['Iloc'],
                          applicationsPosition=store['Applications']['Iloc'])))
 '''
 
@@ -46,12 +46,12 @@ print("PASS Foundation bookmark resolves after a fresh read-only mount")
 
 def main():
     python = release.dmg_tools()
-    with tempfile.TemporaryDirectory(prefix='cassini-d34-dmg-fixture-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='zirmeto-d34-dmg-fixture-') as temporary:
         root = Path(temporary)
-        app = root/'Cassini talk.app'
+        app = root/'Zirmeto.app'
         (app/'Contents').mkdir(parents=True)
         info = app/'Contents/Info.plist'
-        info.write_bytes(plistlib.dumps(dict(CFBundleName='Cassini talk', CFBundleIdentifier='io.codemyriad.cassini')))
+        info.write_bytes(plistlib.dumps(dict(CFBundleName='Zirmeto', CFBundleIdentifier='io.codemyriad.zirmeto')))
         image = root/'fixture.dmg'
         release.build_dmg(python, app, image)
         mount = root/'mount'

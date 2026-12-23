@@ -30,7 +30,7 @@ jobs:
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_RUNNER || matrix.runner }}
     timeout-minutes: 66
     env:
-      CASSINI_CI_ARCH: ${{ matrix.arch }}
+      ZIRMETO_CI_ARCH: ${{ matrix.arch }}
     defaults:
       run:
         shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" arch -${{ matrix.arch }} /bin/bash --noprofile --norc -eo pipefail {0}
@@ -49,11 +49,11 @@ jobs:
           "$RUNNER_TEMP/control-python/bin/python3" -m pip install -r browser-protocol/requirements-test.txt
           echo "$RUNNER_TEMP/control-python/bin" >> "$GITHUB_PATH"
       - name: Native control lifecycle and shared spectrogram goldens
-        run: swift test --skip-build --filter 'CassiniBrowserControlTests|CassiniBrowserSetupTests|CassiniSpectrogramTests'
+        run: swift test --skip-build --filter 'ZirmetoBrowserControlTests|ZirmetoBrowserSetupTests|ZirmetoSpectrogramTests'
       - name: Shared control-host vectors
         run: |
           python3 browser-protocol/conformance/check-call-lifecycle.py
-          python3 browser-protocol/conformance/control/run.py .build/debug/cassini-control-host
+          python3 browser-protocol/conformance/control/run.py .build/debug/zirmeto-control-host
   setup:
     name: Browser setup (${{ matrix.runner }})
     needs: [build]
@@ -87,7 +87,7 @@ jobs:
       - name: Scoped XPC registration without touching browser profiles
         run: python3 scripts/test-browser-setup-spike.py --skip-build --output build/browser-setup-report.json
       - name: Production setup service with exact bundled host grants
-        run: python3 scripts/test-browser-connect.py --skip-build --app build/Build/Products/Debug/Cassini.app --output build/browser-connect-report.json
+        run: python3 scripts/test-browser-connect.py --skip-build --app build/Build/Products/Debug/Zirmeto.app --output build/browser-connect-report.json
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
@@ -95,29 +95,29 @@ jobs:
         run: |
           npm ci --prefix BrowserExtension/tests
           BrowserExtension/tests/node_modules/.bin/playwright install chromium
-      - name: Fresh browser follows the real Add from Cassini guide
+      - name: Fresh browser follows the real Add from Zirmeto guide
         if: matrix.runner == 'macos-15'
         run: |
           brew install displayplacer
           python3 scripts/hosted-display.py
-          python3 scripts/test-local-companion.py build/Build/Products/Debug/Cassini.app --output build/local-companion
+          python3 scripts/test-local-companion.py build/Build/Products/Debug/Zirmeto.app --output build/local-companion
       - name: Installed app connects to fresh browser without a click
         id: browser_background
-        run: node scripts/test-browser-background.mjs build/Build/Products/Debug/Cassini.app build/browser-background-report.json
+        run: node scripts/test-browser-background.mjs build/Build/Products/Debug/Zirmeto.app build/browser-background-report.json
       - name: Product app capture ownership without devices
         if: ${{ !cancelled() && steps.browser_background.outcome == 'success' }}
-        run: python3 scripts/test-browser-capture-app.py build/Build/Products/Debug/Cassini.app --output build/browser-capture-app.json
+        run: python3 scripts/test-browser-capture-app.py build/Build/Products/Debug/Zirmeto.app --output build/browser-capture-app.json
       - name: Real Chromium navigation and app-owned source restoration
         if: ${{ !cancelled() && steps.browser_background.outcome == 'success' }}
         run: |
           node --test scripts/test-wait-for-change.mjs
-          node scripts/test-browser-return.mjs build/Build/Products/Debug/Cassini.app build/browser-return-report.json
+          node scripts/test-browser-return.mjs build/Build/Products/Debug/Zirmeto.app build/browser-return-report.json
       # D68 item 7: shared test 2 runs once on browser-path PRs (this job's area) and nightly
       # (ci.yml's schedule selects every area). One runner: the scenario is ~2 minutes of real call.
       - name: Shared test 2, live folder (protocol driver and oracle on the real app)
         if: ${{ !cancelled() && matrix.runner == 'macos-15' && steps.browser_background.outcome == 'success' }}
         timeout-minutes: 8
-        run: node scripts/test-live-folder.mjs build/Build/Products/Debug/Cassini.app build/live-folder
+        run: node scripts/test-live-folder.mjs build/Build/Products/Debug/Zirmeto.app build/live-folder
       - uses: actions/upload-artifact@v7
         continue-on-error: true
         if: always()

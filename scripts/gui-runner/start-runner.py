@@ -2,7 +2,7 @@
 """Launch one runner only after its Aqua virtual display is active."""
 import ctypes,json,os,select,subprocess,time
 from pathlib import Path
-home=Path.home();ready=home/'Library/Caches/cassini-gui/display.json'
+home=Path.home();ready=home/'Library/Caches/zirmeto-gui/display.json'
 assert os.getuid()==503 and os.stat('/dev/console').st_uid==503
 cg=ctypes.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
 cg.CGDisplayIsActive.argtypes=[ctypes.c_uint32];cg.CGDisplayIsActive.restype=ctypes.c_uint32

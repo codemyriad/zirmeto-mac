@@ -1,7 +1,7 @@
 # Shared transcript rendering (D84)
 
 The reference is `codemyriad/gocassini` at
-`1111155cb0017b47c072a8662c54f28ad7c44223`. `TranscriptRendering` in CassiniKit
+`1111155cb0017b47c072a8662c54f28ad7c44223`. `TranscriptRendering` in ZirmetoKit
 is a pure word-only port of its viewer pipeline:
 
 1. `portable.ts`: `groupTranscriptSegmentsAsReadable`, then
@@ -28,7 +28,7 @@ words directly, so the viewer's display-token cleanup and source-reference
 rejection paths have no separate representation to validate.
 
 The six canonical fixtures and expected rows are copied unchanged into
-`Tests/CassiniLibraryTests/Golden/interjections/`, including their reference
+`Tests/ZirmetoLibraryTests/Golden/interjections/`, including their reference
 README and commit pins. `D84InterjectionFixtureTests` compares every row field,
 member text, source word index and chip, and checks every atom appears exactly
 once. Supplemental tests cover attested timing, stored quotes, overlap ordering,
@@ -56,7 +56,7 @@ that case two readable rows. The other seven source-gap cases and gap mutants
 retain their old assertions. D84 also supersedes D38.5 quote pairing: stored
 quotes stay unchanged on all transcript surfaces, including search offsets.
 
-The Cassini-file timing attestation reaches every adapter, Search fingerprints
+The Zirmeto-file timing attestation reaches every adapter, Search fingerprints
 and asynchronous preparation. Canonical word order is retained until readable
 blocks have been built; sorting words first changes paragraph boundaries. D70
 listening spans remain separate from reading paragraphs, and matching listening

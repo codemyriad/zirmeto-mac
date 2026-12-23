@@ -15,7 +15,7 @@ import subprocess
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--output', required=True, type=Path)
-parser.add_argument('--tokens-ref', required=True, help='Commit/ref containing CassiniTokens.swift from #270')
+parser.add_argument('--tokens-ref', required=True, help='Commit/ref containing ZirmetoTokens.swift from #270')
 parser.add_argument('--baseline-ref', default='origin/main')
 args = parser.parse_args()
 output = args.output.expanduser().resolve()
@@ -37,14 +37,14 @@ def extract(source, marker):
     return source[start:end]
 token_ref = git('rev-parse', args.tokens_ref + '^{commit}').strip()
 baseline_ref = git('rev-parse', args.baseline_ref + '^{commit}').strip()
-tokens = git('show', token_ref + ':Cassini/Theme/CassiniTokens.swift')
-baseline = git('show', baseline_ref + ':Cassini/Library/LibraryView.swift')
+tokens = git('show', token_ref + ':Zirmeto/Theme/ZirmetoTokens.swift')
+baseline = git('show', baseline_ref + ':Zirmeto/Library/LibraryView.swift')
 theme = extract(baseline, 'enum LibraryTheme {')
 pill = extract(baseline, 'private func badgePill(')
 legacy = ('import AppKit\nimport SwiftUI\nstruct MeetingBadge { let text:String;let tint:String;let dot:Bool? }\n'
           + theme + '\nstruct LegacyBadge:View { let badge:MeetingBadge;var selected=false\n'
           + 'var body:some View { badgePill(badge,selected:selected) }\n' + pill + '\n}\n')
-(inputs / 'CassiniTokens.swift').write_text(tokens)
+(inputs / 'ZirmetoTokens.swift').write_text(tokens)
 (inputs / 'LegacyBadge.swift').write_text(legacy)
 component = root / 'Components/StatusBadge/MeetingStatusBadge.swift'
 proof = root / 'Spikes/StatusBadge/Proof.swift'
@@ -54,7 +54,7 @@ architecture = platform.machine()
 if architecture not in ('arm64', 'x86_64'):
     parser.error('Native proof supports Apple Silicon and Intel Macs')
 subprocess.run(['xcrun', 'swiftc', '-parse-as-library', '-sdk', sdk, '-target', architecture + '-apple-macosx15.0',
-                str(inputs / 'CassiniTokens.swift'), str(inputs / 'LegacyBadge.swift'), str(component), str(proof),
+                str(inputs / 'ZirmetoTokens.swift'), str(inputs / 'LegacyBadge.swift'), str(component), str(proof),
                 '-o', str(binary)], cwd=root, check=True)
 subprocess.run([str(binary), str(output)], cwd=root, check=True, timeout=60)
 receipt = {'architecture': architecture, 'proofSHA256': hashlib.sha256(proof.read_bytes()).hexdigest(),

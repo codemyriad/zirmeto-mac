@@ -5,7 +5,7 @@ The app and native browser host share a Mac-local version 1 pointer at
 `~/Music/.cassini-library-location.json`. It contains `primaryPath`,
 `previousPaths`, app-scoped `bookmarks`, and a per-folder `pendingMoves` journal.
 The fixed Music anchor remains accessible after the Library moves. Absence means
-Music/Cassini; malformed data fails closed. A missing configured primary is never
+Music/Zirmeto; malformed data fails closed. A missing configured primary is never
 silently recreated by recording/import. The GUI resolves its security bookmarks;
 the unsandboxed browser host uses the GUI's published path instead of resolving
 bookmarks belonging to another signing identity.

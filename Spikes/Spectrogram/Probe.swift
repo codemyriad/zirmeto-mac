@@ -2,10 +2,10 @@
 #if DEBUG
 import AppKit
 import AVFoundation
-import CassiniRecording
-import CassiniBrowserControl
-import CassiniSpectrogram
-import CassiniKit
+import ZirmetoRecording
+import ZirmetoBrowserControl
+import ZirmetoSpectrogram
+import ZirmetoKit
 import Darwin
 import ScreenCaptureKit
 
@@ -20,11 +20,11 @@ import ScreenCaptureKit
         let e = ProcessInfo.processInfo.environment
         guard SpectrogramFixtureHost.current,
               let mode = argument("-SpectrogramCase"), ["A","B","C","D","E"].contains(mode) else { exit(78) }
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("CassiniSpectrogram-"+UUID().uuidString)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ZirmetoSpectrogram-"+UUID().uuidString)
         var report: [String:Any] = [:]
         var driver: SpectrogramProbeInputs?
         do {
-            if argument("-SpectrogramProfileOnly") == "1", e["CASSINI_SPECTRO_PROFILE_GATE"] == "1" {
+            if argument("-SpectrogramProfileOnly") == "1", e["ZIRMETO_SPECTRO_PROFILE_GATE"] == "1" {
                 // Subscribe/attach before creating the fixture and its origin clock.
                 // EOF cancels the diagnostic; it must never start an unprofiled run.
                 let start = await Task.detached { FileHandle.standardInput.readData(ofLength:1) }.value
@@ -34,12 +34,12 @@ import ScreenCaptureKit
             driver = input
             let controller = RecordingSpectrogram(originUptime:input.origin,observers:input.observers)
             let window = NSWindow(contentRect:.init(x:50,y:50,width:1120,height:720),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
-            window.title = "Cassini spectrogram — private generated input"
+            window.title = "Zirmeto spectrogram — private generated input"
             window.appearance = NSAppearance(named:.aqua)
             let content = NSView(frame:.init(x:0,y:0,width:1120,height:720)); content.wantsLayer = true
             window.contentView = content
             var strips: [RecordingSpectrogramView] = []
-            func add(_ style: CassiniSpectrogram.SpectrogramStripStyle, _ lane: CassiniSpectrogram.SpectrogramLane, _ frame: NSRect) {
+            func add(_ style: ZirmetoSpectrogram.SpectrogramStripStyle, _ lane: ZirmetoSpectrogram.SpectrogramLane, _ frame: NSRect) {
                 let view = RecordingSpectrogramView(style:style,lane:lane); view.frame = frame
                 content.addSubview(view); view.configure(controller,dark:false,silent:false); strips.append(view)
             }
@@ -384,7 +384,7 @@ import ScreenCaptureKit
 private final class SpectrogramProbeInputs: @unchecked Sendable {
     let observers: RecordedPCMObservers, origin = ProcessInfo.processInfo.systemUptime
     private let sink: RecordingSink, owner: OwnedBrowserCapture?
-    private let queue = DispatchQueue(label:"io.codemyriad.cassini.spectro-probe")
+    private let queue = DispatchQueue(label:"io.codemyriad.zirmeto.spectro-probe")
     private let errorLock = NSLock()
     private var failure: String?
     private var timer: DispatchSourceTimer?

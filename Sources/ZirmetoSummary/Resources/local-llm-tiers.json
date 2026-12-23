@@ -1,0 +1,124 @@
+{
+  "schema_version": "cassini-local-llm-tiers-v1",
+  "updated_at": "2026-12-15",
+  "tiers": [
+    {
+      "id": "quality",
+      "rank": 3,
+      "label": "Tier 3 — Quality (Desktop / Workstation)",
+      "min_free_ram_gib": 14.5,
+      "min_vram_gib": 12.0,
+      "min_disk_gib": 12.0,
+      "default_model": {
+        "id": "gemma-4-26b-a4b-it-thinking-ud-iq2_m",
+        "family": "gemma4",
+        "quant": "UD-IQ2_M",
+        "disk_gib": 10.0,
+        "peak_rss_gib": 13.7,
+        "ctx_size": 24576,
+        "kv_cache": "q8_0",
+        "flash_attn": true,
+        "thinking_budget": 1536,
+        "temperature": 0.0,
+        "summary_score": 3.93
+      }
+    },
+    {
+      "id": "balanced",
+      "rank": 2,
+      "label": "Tier 2 — Balanced Default (16 GB Laptops / 8 GB GPUs)",
+      "min_free_ram_gib": 7.5,
+      "min_vram_gib": 7.0,
+      "min_disk_gib": 6.0,
+      "default_model": {
+        "id": "gemma-4-e4b-it-q4_k_m",
+        "family": "gemma4",
+        "quant": "Q4_K_M",
+        "disk_gib": 4.7,
+        "peak_rss_gib": 7.3,
+        "ctx_size": 24576,
+        "kv_cache": "q4_0",
+        "flash_attn": true,
+        "thinking_budget": 1024,
+        "temperature": 0.0,
+        "summary_score": 3.47,
+        "title_score": 4.4
+      },
+      "alternatives": [
+        {
+          "quant": "IQ4_XS",
+          "disk_gib": 4.4,
+          "id": "gemma-4-e4b-it-iq4_xs"
+        }
+      ],
+      "runtime_options": [
+        {
+          "thinking_budget": 0,
+          "summary_score": 3.37
+        }
+      ]
+    },
+    {
+      "id": "low-ram",
+      "rank": 1,
+      "label": "Tier 1 — Low-RAM (Phones & 8 GB Laptops)",
+      "min_free_ram_gib": 3.5,
+      "min_vram_gib": null,
+      "min_disk_gib": 3.5,
+      "default_model": {
+        "id": "gemma-4-e2b-it-iq4_xs",
+        "family": "gemma4",
+        "quant": "IQ4_XS",
+        "disk_gib": 2.78,
+        "peak_rss_gib": 3.3,
+        "ctx_size": 16384,
+        "kv_cache": "q8_0",
+        "flash_attn": true,
+        "thinking_budget": 512,
+        "temperature": 0.0,
+        "summary_score": 3.15,
+        "title_score": 4.31
+      },
+      "alternatives": [
+        {
+          "quant": "Q4_K_M",
+          "disk_gib": 2.9,
+          "id": "gemma-4-e2b-it-q4_k_m"
+        },
+        {
+          "id": "qwen3.5-4b-q4_k_m",
+          "family": "qwen3.5",
+          "quant": "Q4_K_M",
+          "disk_gib": 2.6,
+          "kv_cache": "q4_0",
+          "thinking_budget": 0,
+          "min_free_ram_gib": 5.5,
+          "summary_score": 3.16
+        }
+      ]
+    }
+  ],
+  "summary_prompt": "strict-v3-act",
+  "title_prompt": "title-v2-hybrid",
+  "title_prompt_standalone": "title-v2-standalone",
+  "title_anchor_max_chars": 1200,
+  "title_only_model": {
+    "id": "qwen3.5-0.8b-q4_k_m",
+    "family": "qwen3.5",
+    "quant": "Q4_K_M",
+    "thinking_budget": 0,
+    "mmproj": null,
+    "download_enabled": true,
+    "auto_install": false,
+    "cloud_fallback": false,
+    "requires_memory_check": true,
+    "requires_disk_check": true,
+    "validate_titles": true,
+    "filename": "qwen3.5-0.8b-q4_k_m.gguf",
+    "url": "https://dist.gocassini.com/models/files/9f4064917fca2efcf8741db875a9c0ff0920264200dbd8dbd27e3ff63df79a28/qwen3.5-0.8b-q4_k_m.gguf.zst",
+    "compressed_bytes": 519806807,
+    "compressed_sha256": "9f4064917fca2efcf8741db875a9c0ff0920264200dbd8dbd27e3ff63df79a28",
+    "decoded_bytes": 532517120,
+    "source_sha256": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517"
+  }
+}

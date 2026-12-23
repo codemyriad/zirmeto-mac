@@ -11,7 +11,7 @@ final class D1198MeetingListTests: AcceptanceTestCase {
             let scheme = dark ? "dark" : "light"
             let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark)
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let headers = window.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-day-header-"))
             XCTAssertTrue(waitFor({ headers.count >= 2 }, timeout: 20), app.debugDescription)
 
@@ -51,7 +51,7 @@ final class D1198MeetingListTests: AcceptanceTestCase {
     @MainActor func testCardsLineUpWithSearchField() throws {
         let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false)
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let searchField = sidebarSearchField(in: window)
         XCTAssertTrue(searchField.waitForExistence(timeout: 20), app.debugDescription)
 
@@ -91,7 +91,7 @@ final class D1198MeetingListTests: AcceptanceTestCase {
         XCTAssertTrue(failures.isEmpty, "[D-1198-item3] \(failures.joined(separator: "; "))")
     }
 
-    /// Item 12: Context-menu ring only wraps the card (grown by 4 pt) and clears on Esc / click away / action.
+    /// Item 12: The context-menu ring stays within the card plus 4 pt and clears on Escape.
     @MainActor func testContextMenuRingOnlyOnCard() throws {
         var failures: [String] = []
 
@@ -99,7 +99,7 @@ final class D1198MeetingListTests: AcceptanceTestCase {
             let scheme = dark ? "dark" : "light"
             let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark)
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let cards = meetingCardRows(in: window)
             XCTAssertTrue(waitFor({ cards.count >= 2 }, timeout: 20), app.debugDescription)
 
@@ -110,66 +110,51 @@ final class D1198MeetingListTests: AcceptanceTestCase {
             let rowRect = beforeImg.windowRect(for: unselected.frame)
             let scanRect = rowRect.insetBy(dx: 4, dy: 0)
             let sidebarGround = beforeImg.color(atPoint: CGPoint(x: 4, y: rowRect.midY))
-            let drawnX = beforeImg.drawnHorizontalBounds(inPointRect: scanRect, against: sidebarGround, threshold: 6)
-            print("[D-1198-item12] drawnX=\(drawnX.map { "\($0.left)..\($0.right)" } ?? "nil") (\(scheme))")
+            let drawnX = try XCTUnwrap(beforeImg.drawnHorizontalBounds(
+                inPointRect: scanRect, against: sidebarGround, threshold: 6
+            ), "Missing card bounds (\(scheme))")
             let cardRect = CGRect(
-                x: drawnX?.left ?? rowRect.minX,
+                x: drawnX.left,
                 y: rowRect.minY + 3,
-                width: (drawnX.map { $0.right - $0.left }) ?? rowRect.width,
-                height: max(1, rowRect.height - 6)
+                width: drawnX.right - drawnX.left,
+                height: rowRect.height - 6
             )
-            let ringBands: [CGRect] = [
-                CGRect(x: cardRect.minX - 6, y: cardRect.minY - 6, width: 8, height: cardRect.height + 12),
-                CGRect(x: cardRect.maxX - 2, y: cardRect.minY - 6, width: 8, height: cardRect.height + 12),
-                CGRect(x: cardRect.minX - 6, y: cardRect.minY - 6, width: cardRect.width + 12, height: 8),
-                CGRect(x: cardRect.minX - 6, y: cardRect.maxY - 2, width: cardRect.width + 12, height: 8),
-            ]
+            func ring(in image: PixelImage) -> CardMenuRing {
+                CardMenuRing.measure(image, row: rowRect, card: cardRect, dark: dark)
+            }
+            let before = ring(in: beforeImg)
+            if before != .clear {
+                failures.append("Expected clear unselected card, found \(before) (\(scheme))")
+            }
 
             unselected.rightClick()
             let openShot = attachWindowScreenshot(window, name: "b19-item12-menu-open-\(scheme)")
             let openImg = try PixelImage(screenshot: openShot, windowFrame: windowFrame)
-            let leftMargin = CGRect(x: 0, y: cardRect.minY, width: max(0, cardRect.minX - 4), height: cardRect.height)
-            if openImg.containsAccentBlue(inPointRect: leftMargin) {
-                failures.append("Accent blue bled outside card left +4 pt (\(scheme))")
-            }
-            if !ringBands.contains(where: { openImg.containsAccentBlue(inPointRect: $0) }) {
-                failures.append("Context menu ring did not appear around card (\(scheme))")
+            let open = ring(in: openImg)
+            if open != .outlined {
+                failures.append("Expected theme-ink ring within card +4 pt, found \(open) (\(scheme))")
             }
 
             window.typeKey(.escape, modifierFlags: [])
-            // NSMenu runs a ~150 ms AppKit fade-out animation before menuDidClose fires.
-            // Wait for that fade before the first capture so we do not burn the 600 ms
-            // budget on a mid-fade screenshot. Measure elapsed time at capture start (and
-            // reuse the cached windowFrame) so slow XCUITest screenshot/AX IPC on hosted
-            // macOS VMs (~300–600 ms) is not charged against the 600 ms settle cap.
-            let settleCapMs = 600
-            let settleCapSeconds = Double(settleCapMs) / 1000.0
-            let escStart = Date()
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
-            var captureStart = Date()
+            // NSMenu dismisses asynchronously. Keep polling the actual stroke (D88).
             var escShot = window.screenshot()
-            var escImg = try PixelImage(screenshot: escShot, windowFrame: windowFrame)
-            var ringCleared = !ringBands.contains(where: { escImg.containsAccentBlue(inPointRect: $0) })
-            while !ringCleared {
-                let remaining = settleCapSeconds - Date().timeIntervalSince(escStart)
-                guard remaining > 0 else { break }
-                if remaining > 0.02 {
-                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
-                }
-                captureStart = Date()
-                escShot = window.screenshot()
-                escImg = try PixelImage(screenshot: escShot, windowFrame: windowFrame)
-                ringCleared = !ringBands.contains(where: { escImg.containsAccentBlue(inPointRect: $0) })
+            var after = ring(in: try PixelImage(screenshot: escShot, windowFrame: windowFrame))
+            var ringCleared = after == .clear
+            if !ringCleared {
+                ringCleared = waitFor({
+                    escShot = window.screenshot()
+                    guard let image = try? PixelImage(screenshot: escShot, windowFrame: windowFrame) else { return false }
+                    after = ring(in: image)
+                    return after == .clear
+                }, timeout: 10)
             }
-            let elapsedMs = Int((captureStart.timeIntervalSince(escStart) * 1000).rounded())
-            let totalMs = Int((Date().timeIntervalSince(escStart) * 1000).rounded())
-            print("[D-1198-item12] Post-Esc ring cleared=\(ringCleared) at \(elapsedMs) ms (capture finished \(totalMs) ms, \(scheme))")
+            print("[D-1198-item12] \(scheme) card=\(cardRect) before=\(before) open=\(open) after-esc=\(after)")
             let escAttachment = XCTAttachment(screenshot: escShot)
             escAttachment.name = "b19-item12-after-esc-\(scheme)"
             escAttachment.lifetime = .keepAlways
             add(escAttachment)
-            if !ringCleared || elapsedMs > settleCapMs {
-                failures.append("Context menu ring did not clear after Esc within \(settleCapMs) ms (cleared=\(ringCleared), \(elapsedMs) ms, \(scheme))")
+            if !ringCleared {
+                failures.append("Context menu ring did not clear after Esc (\(scheme))")
             }
         }
 
@@ -183,9 +168,9 @@ final class D1198MeetingListTests: AcceptanceTestCase {
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
             for size in ["1120x720", "900x720"] {
-                let app = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: ["-CassiniLongLibraryFixture", "YES"])
+                let app = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: ["-ZirmetoLongLibraryFixture", "YES"])
                 defer { app.terminate() }
-                let window = app.windows["cassini-library-window"]
+                let window = app.windows["zirmeto-library-window"]
                 XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
                 if size == "900x720" {
                     openFloatingSidebar(in: app, window: window)
@@ -219,7 +204,7 @@ final class D1198MeetingListTests: AcceptanceTestCase {
     @MainActor func testListSelectionKeyboardAndVoiceOverGuards() throws {
         let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false)
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let cards = meetingCardRows(in: window)
         XCTAssertTrue(waitFor({ cards.count >= 2 }, timeout: 20), app.debugDescription)
 
@@ -234,5 +219,69 @@ final class D1198MeetingListTests: AcceptanceTestCase {
         window.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(window.descendants(matching: .any)["meeting-page"].waitForExistence(timeout: 10), app.debugDescription)
         _ = attachWindowScreenshot(window, name: "b19-item-list-guard-light")
+    }
+}
+
+/// Item 12 measures the outline painted by LibraryRowOpenAnchor. The fixture opens
+/// the menu at the middle of the row. Its highlighted item can cover the right
+/// half of the horizontal edges but is unrelated to the card's outline.
+private enum CardMenuRing: String {
+    case clear, outlined, incomplete, outsideCard, unmeasurable
+
+    static func measure(_ image: PixelImage, row: CGRect, card: CGRect, dark: Bool) -> CardMenuRing {
+        // D125 ink in sRGB. Allow two channel levels for screenshot color conversion.
+        let ink = dark ? PixelImage.RGB(r: 238, g: 232, b: 221) : PixelImage.RGB(r: 35, g: 28, b: 21)
+        func isInk(_ color: PixelImage.RGB) -> Bool {
+            color.maxChannelDiff(to: ink) <= 2
+        }
+        func pixels(_ start: CGFloat, _ end: CGFloat) -> Range<Int> {
+            Int((start * image.scale).rounded())..<Int((end * image.scale).rounded())
+        }
+        let allowed = card.insetBy(dx: -4, dy: -4)
+        let inset: CGFloat = 16
+        guard allowed.minX >= 0, allowed.maxX <= row.maxX,
+              card.width / 3 > inset, card.height > 2 * inset else { return .unmeasurable }
+
+        // The system can draw a second, blue outline around the whole row.
+        // Reject either color outside the allowed card bounds on both sides.
+        let margins = [pixels(0, allowed.minX), pixels(allowed.maxX, row.maxX)]
+        for y in pixels(row.minY, row.maxY) {
+            for margin in margins {
+                for x in margin {
+                    let color = image.pixelColor(px: x, py: y)
+                    if color.isAccentBlue || isInk(color) { return .outsideCard }
+                }
+            }
+        }
+
+        // Probe straight segments away from the rounded corners, text and menu.
+        // Opening requires a continuous stroke on every edge. Even a partial
+        // stroke must disappear before Escape can pass.
+        let columns = pixels(card.minX + inset, card.minX + card.width / 3)
+        let rows = pixels(card.minY + inset, card.maxY - inset)
+        func edge(_ band: Range<Int>, along span: Range<Int>, vertical: Bool) -> CardMenuRing {
+            guard !span.isEmpty, !band.isEmpty else { return .unmeasurable }
+            var result = CardMenuRing.clear
+            for offset in band {
+                var hits = 0
+                for position in span {
+                    let color = vertical ? image.pixelColor(px: offset, py: position)
+                                         : image.pixelColor(px: position, py: offset)
+                    if isInk(color) { hits += 1 }
+                }
+                if hits == span.count { return .outlined }
+                if hits > 0 { result = .incomplete }
+            }
+            return result
+        }
+        let edges = [
+            edge(pixels(allowed.minX, card.minX + 2), along: rows, vertical: true),
+            edge(pixels(card.maxX - 2, allowed.maxX), along: rows, vertical: true),
+            edge(pixels(allowed.minY, card.minY + 2), along: columns, vertical: false),
+            edge(pixels(card.maxY - 2, allowed.maxY), along: columns, vertical: false),
+        ]
+        if edges.allSatisfy({ $0 == .outlined }) { return .outlined }
+        if edges.allSatisfy({ $0 == .clear }) { return .clear }
+        return .incomplete
     }
 }

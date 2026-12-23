@@ -8,7 +8,7 @@
     "sha256": "7a4e1ed0ff3640d25de56c4366c0a2c6cd6f6555a415617c6b847e5736d5cbc0"
   },
   "sha256": {
-    "Sources/CassiniSherpaBridge/vendor/c-api.h": "426db2c6acfb51e02143aece67c45779fae699d961c7c26ccf6f1388fdeaa2df",
+    "Sources/ZirmetoSherpaBridge/vendor/c-api.h": "426db2c6acfb51e02143aece67c45779fae699d961c7c26ccf6f1388fdeaa2df",
     "Parakeet/Sherpa-LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "Parakeet/ONNXRuntime-LICENSE": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
     "Parakeet/ONNXRuntime-ThirdPartyNotices.txt": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2",

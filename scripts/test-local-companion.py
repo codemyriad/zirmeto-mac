@@ -19,7 +19,7 @@ def private_driver(spec, base):
     driver = base/'GuideDriver.app'
     subprocess.run(['ditto',source,driver],check=True)
     profile = plistlib.loads(subprocess.run(['codesign','-d','--entitlements',':-',source],check=True,capture_output=True).stdout)
-    # This is the cross-application test person, never the tested Cassini app.
+    # This is the cross-application test person, never the tested Zirmeto app.
     # Stage it privately so signed build artifacts and all app/helper profiles
     # remain unchanged while the driver can use the hosted keyboard helper.
     profile['com.apple.security.app-sandbox'] = False
@@ -51,10 +51,10 @@ def main():
     subprocess.run([key_policy],check=True)
     keys = output.parent/'local-companion-keys'
     subprocess.run(['clang',ROOT/'Spikes/BrowserGuide/keys.c','-framework','ApplicationServices','-o',keys],check=True)
-    subprocess.run(['codesign','--force','--sign','-','--identifier','io.codemyriad.cassini.tests.keyboard',keys],check=True)
+    subprocess.run(['codesign','--force','--sign','-','--identifier','io.codemyriad.zirmeto.tests.keyboard',keys],check=True)
     home = Path.home()
     profile = home/'Library/Application Support/Google/Chrome for Testing'
-    companion = home/'Library/Application Support/Cassini/BrowserCompanion'
+    companion = home/'Library/Application Support/Zirmeto/BrowserCompanion'
     assert not profile.exists() and not profile.is_symlink(), 'Fresh browser account required'
     assert not companion.exists() and not companion.is_symlink(), 'Fresh local companion required'
     browser = Path(subprocess.check_output(['node', '--input-type=module', '-e',
@@ -63,7 +63,7 @@ def main():
     subprocess.run(['/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', '-f', browser], check=True)
     with tempfile.TemporaryDirectory(prefix='local-companion-gate-', dir=ROOT/'build') as temporary:
         base = Path(temporary)
-        app, next_app = base/'N/Cassini.app', base/'N-plus-1/Cassini.app'
+        app, next_app = base/'N/Zirmeto.app', base/'N-plus-1/Zirmeto.app'
         for target in [app, next_app]:
             target.parent.mkdir()
             subprocess.run(['ditto', source, target], check=True)
@@ -79,19 +79,19 @@ def main():
         info = plistlib.loads(info_file.read_bytes())
         info['CFBundleVersion'] = str(int(info['CFBundleVersion'])+1)
         info_file.write_bytes(plistlib.dumps(info))
-        subprocess.run(['codesign', '--force', '--sign', '-', '--options', '0', '--timestamp=none', '--entitlements', ROOT/'Cassini/Cassini.entitlements', next_app], check=True)
+        subprocess.run(['codesign', '--force', '--sign', '-', '--options', '0', '--timestamp=none', '--entitlements', ROOT/'Zirmeto/Zirmeto.entitlements', next_app], check=True)
         for target in [source, app, next_app]:
             subprocess.run(['codesign', '--verify', '--deep', '--strict', target], check=True)
         config = base/'config.json'
         config.write_text(json.dumps(dict(app=str(app), nextApp=str(next_app), browser=str(browser), profile=str(profile),
             installed=str(companion/'extension'), newVersion=newer, output=str(output/'report.json'))))
-        env = dict(os.environ, TEST_RUNNER_CASSINI_LOCAL_GUIDE_GATE='1', TEST_RUNNER_CASSINI_LOCAL_GUIDE_CONFIG=str(config),
-            TEST_RUNNER_CASSINI_LOCAL_GUIDE_KEYS=str(keys))
+        env = dict(os.environ, TEST_RUNNER_ZIRMETO_LOCAL_GUIDE_GATE='1', TEST_RUNNER_ZIRMETO_LOCAL_GUIDE_CONFIG=str(config),
+            TEST_RUNNER_ZIRMETO_LOCAL_GUIDE_KEYS=str(keys))
         test_run = private_driver(next((ROOT/'build/Build/Products').glob('*.xctestrun')),base)
         # TCC attributes synthetic events to the responsible test driver, not
         # its keyboard child. Authorize only this private hosted test person.
         driver_id = plistlib.loads((base/'GuideDriver.app/Contents/Info.plist').read_bytes())['CFBundleIdentifier']
-        assert driver_id in {'io.codemyriad.cassini.screenshots.xctrunner', 'io.codemyriad.cassini.screenshots-Runner'}, driver_id
+        assert driver_id in {'io.codemyriad.zirmeto.screenshots.xctrunner', 'io.codemyriad.zirmeto.screenshots-Runner'}, driver_id
         print('Hosted guide-driver authorization:', driver_id, flush=True)
         client = driver_id.replace("'","''")
         for service in ['kTCCServicePostEvent','kTCCServiceAccessibility']:
@@ -103,7 +103,7 @@ def main():
         try:
             with (output/'xctest.log').open('wb') as log:
                 result = subprocess.run(['xcodebuild', 'test-without-building', '-xctestrun', test_run, '-destination', 'platform=macOS',
-                    '-parallel-testing-enabled', 'NO', '-only-testing:CassiniWindowScreenshots/LocalCompanionInstall',
+                    '-parallel-testing-enabled', 'NO', '-only-testing:ZirmetoWindowScreenshots/LocalCompanionInstall',
                     '-resultBundlePath', output/'Install.xcresult'], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=360)
             if result.returncode:
                 lines = (output/'xctest.log').read_text(errors='replace').splitlines()
@@ -111,7 +111,7 @@ def main():
                     ['error:','Failed to','Browser focus:','Hosted keyboard post access:','Hosted interruption:'])), flush=True)
                 with (output/'launch.log').open('wb') as launch_log:
                     subprocess.run(['log','show','--style','compact','--last','5m','--predicate',
-                        'process == "Cassini" OR subsystem == "com.apple.launchservices" OR subsystem == "com.apple.sandbox.reporting"'],
+                        'process == "Zirmeto" OR subsystem == "com.apple.launchservices" OR subsystem == "com.apple.sandbox.reporting"'],
                         stdout=launch_log,stderr=subprocess.STDOUT,check=False,timeout=30)
                 raise AssertionError('Real guide failed; inspect xctest.log and Install.xcresult')
             report = json.loads((output/'report.json').read_text())

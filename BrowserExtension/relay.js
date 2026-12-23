@@ -4,19 +4,15 @@
   const previous = globalThis.__cassiniRelay;
   if (previous?.valid()) { previous.discover(); return; }
   previous?.retire();
-  const observerDocumentStart = globalThis.__cassiniRepairInjection !== true;
   const protocol = 1;
-  // A page opened before an update keeps its old hook (reinjection never replaces it), and a
-  // revision 1 hook would record screen-share audio as Me, and a revision 2 page (with its
-  // document-start collector) loses the microphone through WebAudio, so automatic recording never
-  // starts on Microsoft Teams: that page needs a reload.
-  const hookRevision = 3;
+  const hookRevision = 5;
   let instanceId = null, hookReady = false, handshakeComplete = false, draining = false, retired = false, handshakeTimer = null;
+  let cleanupTimer = null;
   const waiters = new Set();
   const listeners = new Map();
   const listen = (name, fn) => { listeners.set(name, fn); window.addEventListener(name, fn); };
   const valid = () => { try { return !retired && !!chrome.runtime.id && (!chrome.runtime.getManifest || !!chrome.runtime.getManifest()); } catch { return false; } };
-  const stripControlChars = (value, maxLength) => [...value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "")].slice(0, maxLength).join("");
+  const stripControlChars = (value, maxLength) => [...value.replace(/[\p{Cc}\p{Cf}]/gu, "")].slice(0, maxLength).join("");
   const utf8ByteLength = value => {
     let bytes = 0;
     for (const ch of value) {
@@ -32,6 +28,8 @@
     waiters.clear();
   }
   function cleanup() {
+    clearTimeout(cleanupTimer);
+    channel?.close();
     for (const [name, fn] of listeners) window.removeEventListener?.(name, fn);
     listeners.clear();
     try { chrome.runtime.onMessage.removeListener(runtimeMessage); } catch {}
@@ -50,20 +48,27 @@
         for (const request of pending) control({type:"ack",token:drainingToken,request,error:"The extension reloaded. Audio recorded so far was saved."});
         control({type:"stop",token:drainingToken});
       }
-      handshakeTimer = setTimeout(cleanup, 10000);
+      cleanupTimer = setTimeout(cleanup, 10000);
     } else cleanup();
   }
   function send(message) {
-    if (['relayHello','relayDraining','relayReady','relayUnavailable'].includes(message.type)) message={...message,observerDocumentStart};
     try { port?.postMessage(message); }
     catch { retire(); }
   }
-  globalThis.__cassiniRelay = {valid, retire, observerDocumentStart, discover: () => control({type:"discover"})};
+  globalThis.__cassiniRelay = {valid, retire, discover: () => control({type:"discover"})};
   let port = null, token = null, drainingToken = null, pendingStart = null;
   const pending = new Set();
   let sourceCount, heard = false, hidden = false;
-  const control = message => window.postMessage({ channel: "cassini-control", ...message,
-    moduleURL, workletURL }, "*");
+  let channel;
+  function bind() {
+    channel?.close();
+    const {port1, port2} = new MessageChannel();
+    channel = port1;
+    channel.onmessage = receivePage;
+    window.dispatchEvent(new MessageEvent("cassini-port", {ports:[port2]}));
+  }
+  const control = message => channel?.postMessage({...message,
+    ...(message.type === "start" ? {moduleURL, workletURL} : {})});
   function armHandshake(ms) {
     clearTimeout(handshakeTimer);
     handshakeTimer = setTimeout(() => {
@@ -71,11 +76,17 @@
     }, ms);
   }
   function receive(message) {
+    if (message.type === "detach" && !token && !drainingToken) {
+      control({type:"detach"});
+      retire();
+      return;
+    }
     if (message.type === "relayHello") {
       if (message.protocol !== protocol || typeof message.instanceId !== "string") { retire(); return; }
       instanceId = message.instanceId; hookReady = false; handshakeComplete = false; draining = !!drainingToken;
       send({type:"relayHello", protocol, instanceId});
       if (draining) send({type:"relayDraining", protocol, instanceId});
+      if (!channel) bind();
       control({type:"handshake", protocol, instanceId});
       armHandshake(draining ? 10000 : 1500);
       return;
@@ -96,19 +107,22 @@
     if (port !== connected) return;
     if (token) {
       drainingToken = token;
-      for (const request of pending) control({ type: "ack", token, request, error: "Cassini disconnected. Audio recorded so far was saved." });
+      for (const request of pending) control({ type: "ack", token, request, error: "Zirmeto disconnected. Audio recorded so far was saved." });
       control({ type: "stop", token });
     }
     pending.clear(); pendingStart = null; token = null; port = null;
     hookReady = false; handshakeComplete = false; draining = false; instanceId = null;
+    clearTimeout(handshakeTimer); settle();
     if (!valid()) retire();
+    else if (heard && !hidden) connect();
   }
   function connect() {
     if (port || retired) return;
     let connected;
-    try { connected = chrome.runtime.connect({ name: "cassini-frame" }); }
+    try { connected = chrome.runtime.connect({ name: "zirmeto-frame" }); }
     catch { retire(); return; }
     port = connected;
+    armHandshake(1500);
     connected.onMessage.addListener(receive);
     // Reconnect asks the hook for fresh evidence; never replay a stale latch.
     control({ type: "discover" });
@@ -118,19 +132,27 @@
     });
   }
   function runtimeMessage(message, _sender, respond) {
-    if (message.type !== "cassini-connect") return;
+    if (message.type !== "zirmeto-connect") return;
     if (!valid()) { retire(); return; }
     connect(); control({ type: "discover" });
     if (handshakeComplete) respond({connected:hookReady, protocol, instanceId, needsReload:!hookReady});
     else { waiters.add(respond); return true; }
   }
   chrome.runtime.onMessage.addListener(runtimeMessage);
+  // Chromium can start the isolated world before MAIN. Offer a fresh port
+  // when the hook installs, including a handshake already requested by the worker.
+  listen("cassini-hook-installed", () => {
+    if (hookReady || token || drainingToken || retired) return;
+    bind();
+    if (instanceId) control({type:"handshake", protocol, instanceId});
+  });
+  bind();
   connect();
   listen("pagehide", event => {
     if(event?.isTrusted!==true)return;
     hidden = true; sourceCount = 0; heard = false;
     send({ type: "pageState", state: "navigating" });
-    send({ type: "discovery", sourceCount, heard });
+
   });
   listen("pageshow", event => {
     if(event?.isTrusted!==true)return;
@@ -146,11 +168,7 @@
     send({ type: "pageState", state: "present" });
     control({ type: "discover" });
   });
-  listen("message", event => {
-    // isTrusted rejects synthetic dispatchEvent, not page postMessage forgery.
-    // Admission uses the unconditionally claimed immutable native global;
-    // discovery only wakes a browser-bound read of it, never supplies proof.
-    if (event.isTrusted !== true || event.source !== window || event.data?.channel !== "cassini-page") return;
+  function receivePage(event) {
     const { type, packet, request } = event.data;
     if (retired && !(drainingToken && event.data.token === drainingToken)) return;
     if (type === "hookDraining") {
@@ -177,22 +195,22 @@
       if (hidden) return;
       const count = event.data.sourceCount;
       if (Number.isInteger(count) && count >= 0 && count <= 64) {
+        if (!port && !retired) connect();
         sourceCount = count;
-        heard = event.data.heard === true;
-        const generations = {};
-        for (const key of ["documentGeneration", "callGeneration"])
-          if (typeof event.data[key] === "string" && event.data[key].length > 0 && event.data[key].length <= 200) generations[key] = event.data[key];
-        send({ type, sourceCount, heard, ...generations });
+        const callId = event.data.callId;
+        if (callId !== null && (typeof callId !== "string" || !callId || utf8ByteLength(callId) > 200)) return;
+        heard = !!callId;
+        send({type, sourceCount, heard, callId});
       }
       return;
     }
     if (drainingToken && event.data.token === drainingToken && type === "packet") {
-      control({ type: "ack", token: drainingToken, request, error: "Cassini disconnected. Audio recorded so far was saved." });
+      control({ type: "ack", token: drainingToken, request, error: "Zirmeto disconnected. Audio recorded so far was saved." });
       return;
     }
     if (drainingToken && event.data.token === drainingToken && type === "stopped") {
       drainingToken = null;
-      if (retired) { clearTimeout(handshakeTimer); cleanup(); return; }
+      if (retired) { cleanup(); return; }
       const next = pendingStart; pendingStart = null;
       if (next && port) receive(next);
       return;
@@ -201,13 +219,26 @@
     // Page code is untrusted. It may supply audio, never filesystem paths or host commands.
     if (type === "packet" && ["track", "audio", "trackEnd", "sources"].includes(packet?.type)) {
       if (packet.type === "track" && typeof packet.label === "string") packet.label = stripControlChars(packet.label, 200);
-      if (JSON.stringify(packet).length <= 400000) { pending.add(request); send({ type, packet, request }); }
+      try {
+        if (packet.type === "audio") {
+          if (!(packet.pcm instanceof ArrayBuffer) || packet.pcm.byteLength > 294912) throw new RangeError();
+          const bytes = new Uint8Array(packet.pcm);
+          let text = "";
+          for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+          packet.pcm = btoa(text);
+        }
+      } catch {
+        control({type:"ack", token, request, error:"Audio packet exceeds the transport limit.", code:"invalid", scope:"source"});
+        return;
+      }
+      pending.add(request); send({ type, packet, request });
     } else if (["ready", "stopped", "error", "warning"].includes(type)) {
       const details = {};
       if (event.data.transient === true) details.transient = true;
       const source = event.data.sourceTrackId;
       if (typeof source === "string" && source.length > 0 && utf8ByteLength(source) <= 200) {
         details.sourceTrackId = source;
+        if (event.data.audioBlocked === true) details.audioBlocked = true;
         if (event.data.recovered === true) details.recovered = true;
         if (typeof event.data.message === "string") details.message = stripControlChars(event.data.message, 2000);
       }
@@ -218,5 +249,5 @@
       send({ type, ...details });
       if (type === "stopped") { token = null; pending.clear(); }
     }
-  });
+  }
 })();

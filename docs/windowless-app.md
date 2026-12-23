@@ -1,9 +1,9 @@
-# Reaching Cassini without a window (D41)
+# Reaching Zirmeto without a window (D41)
 
-When automatic browser recording is on, Cassini displays its monochrome template
+When automatic browser recording is on, Zirmeto displays its monochrome template
 glyph in the menu bar. The idle menu shows the shared readiness line and offers
-Open Cassini, Settings… and Quit Cassini. Settings > Recording contains
-Show Cassini in the menu bar, initially on. Turning it off hides only the idle
+Open Zirmeto, Settings… and Quit Zirmeto. Settings > Recording contains
+Show Zirmeto in the menu bar, initially on. Turning it off hides only the idle
 item; it does not disable automatic recording or hide a recording.
 
 One MenuBarExtra changes between idle and recording, avoiding two competing
@@ -14,7 +14,7 @@ path: the default Stop and keep it choice drains and saves all recordings before
 exit. Keep recording retains the existing explicit background choice; Escape
 cancels Quit and leaves the windows visible.
 
-Cassini remains a regular Dock application. A Dock/LaunchServices reopen event
+Zirmeto remains a regular Dock application. A Dock/LaunchServices reopen event
 with no visible window opens the Library, and closing the last window does not
 quit the application. No extra microphone stream is opened for visibility.
 
@@ -22,7 +22,7 @@ Scene-opening actions have non-nil defaults and are refreshed from the Commands
 environment, independently of LibraryView. Cold windowless processes can open
 the Library, Settings and legacy viewer. Normal launch restores the Library if
 no content window was restored. A minimized window is left to AppKit to restore,
-preserving its meeting and search state. Quit activates Cassini and brings its
+preserving its meeting and search state. Quit activates Zirmeto and brings its
 confirmation parent forward, including when another app owns the foreground.
 
 The menu's content and label observe both capture owners in their own View
@@ -43,7 +43,7 @@ Review regressions cover a fresh process with its initial Library scene
 suppressed (including no idle item), Dock and both Open actions before a Library
 view mounts, generated unattended capture, in-place menu transitions and
 minimized meeting/search preservation. Finder-owned click coordinates exercise
-Quit without XCTest activating Cassini first; actual focus, Escape cancellation
+Quit without XCTest activating Zirmeto first; actual focus, Escape cancellation
 and Return/save are checked for both a background sheet and a windowless dialog.
 The prior Window > Library relaunch workaround is removed from the D41 test.
 

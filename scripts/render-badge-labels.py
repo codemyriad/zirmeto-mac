@@ -18,10 +18,10 @@ if output==root or root in output.parents:parser.error('Use output outside check
 subprocess.run([sys.executable,str(root/'scripts/check-badge-labels-pin.py')],check=True)
 output.mkdir(parents=True,exist_ok=True);inputs=output/'inputs';inputs.mkdir(exist_ok=True)
 baseline=subprocess.check_output(['git','rev-parse',args.baseline_ref+'^{commit}'],cwd=root,text=True).strip()
-before=subprocess.check_output(['git','show',baseline+':Sources/CassiniLibrary/Localization/strings.json'],cwd=root)
+before=subprocess.check_output(['git','show',baseline+':Sources/ZirmetoLibrary/Localization/strings.json'],cwd=root)
 (inputs/'before-strings.json').write_bytes(before)
-files=['Cassini/Theme/CassiniTokens.swift','Components/StatusBadge/MeetingStatusBadge.swift',
-       'Sources/CassiniLibrary/LibraryLocalization.swift','Sources/CassiniLibrary/LibraryFormat.swift',
+files=['Zirmeto/Theme/ZirmetoTokens.swift','Components/StatusBadge/MeetingStatusBadge.swift',
+       'Sources/ZirmetoLibrary/LibraryLocalization.swift','Sources/ZirmetoLibrary/LibraryFormat.swift',
        'Components/BadgeLabels/BadgeLabelPresenter.swift','Components/BadgeLabels/CatalogStatusBadge.swift',
        'Spikes/BadgeLabels/LocalizationBundleFixture.swift','Spikes/BadgeLabels/Proof.swift']
 architecture=platform.machine()

@@ -1,6 +1,6 @@
 import AppKit
-import CassiniKit
-import CassiniLibrary
+import ZirmetoKit
+import ZirmetoLibrary
 import Quartz
 
 /// D50: the preview follows the Mac UI language through the shared catalog.
@@ -35,7 +35,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
 
     func preparePreviewOfFile(at url: URL, completionHandler handler: @escaping (Error?) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { PreviewText.build(try CassiniReader.read(contentsOf: url, verifyAudio: false),fileName:url.lastPathComponent) }
+            let result = Result { PreviewText.build(try ZirmetoReader.read(contentsOf: url),fileName:url.lastPathComponent) }
             DispatchQueue.main.async {
                 switch result {
                 case .success(let text):
@@ -52,7 +52,7 @@ final class PreviewViewController: NSViewController, QLPreviewingController {
 enum PreviewText {
     static let maxTurns = 12
 
-    static func build(_ file: CassiniFile, fileName: String) -> NSAttributedString {
+    static func build(_ file: ZirmetoFile, fileName: String) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let title = file.manifest?.meeting.title ?? file.tags?["TITLE"] ?? fileName
         out.append(NSAttributedString(string: title + "\n", attributes: [

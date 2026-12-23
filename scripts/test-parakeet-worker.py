@@ -10,15 +10,15 @@ p=argparse.ArgumentParser(description=__doc__)
 for name in ['worker','runtime','model','vad','report']:p.add_argument('--'+name,required=True,type=Path)
 a=p.parse_args()
 command=[str(a.worker.resolve()),'--runtime',str(a.runtime.resolve()),'--model',str(a.model.resolve()),'--vad',str(a.vad.resolve())]
-with tempfile.TemporaryDirectory(prefix='cassini-parakeet-proof-') as temp:
+with tempfile.TemporaryDirectory(prefix='zirmeto-parakeet-proof-') as temp:
     temp=Path(temp);marker=temp/'constructor-loaded';source=temp/'constructor.c';library=temp/'libsherpa-onnx-c-api.dylib'
-    source.write_text('#include <stdio.h>\n#include <stdlib.h>\n__attribute__((constructor)) static void loaded(void){const char*p=getenv("CASSINI_TELEMETRY_SENTINEL");if(p){FILE*f=fopen(p,"w");if(f){fputs("loaded",f);fclose(f);}}}\n')
+    source.write_text('#include <stdio.h>\n#include <stdlib.h>\n__attribute__((constructor)) static void loaded(void){const char*p=getenv("ZIRMETO_TELEMETRY_SENTINEL");if(p){FILE*f=fopen(p,"w");if(f){fputs("loaded",f);fclose(f);}}}\n')
     subprocess.run(['xcrun','clang','-dynamiclib',str(source),'-o',str(library)],check=True)
     shutil.copyfile(a.runtime/'libonnxruntime.dylib',temp/'libonnxruntime.dylib')
     (temp/'unsigned-sha256.json').write_text(json.dumps({library.name:hashlib.sha256(library.read_bytes()).hexdigest()}))
     untrusted=[str(a.worker.resolve()),'--runtime',str(temp),'--model',str(a.model.resolve()),'--vad',str(a.vad.resolve())]
     for missing in [None,'NEEDLE_TELEMETRY','DO_NOT_TRACK','ORT_DISABLE_TELEMETRY']:
-        environment=dict(SAFE,CASSINI_TELEMETRY_SENTINEL=str(marker))
+        environment=dict(SAFE,ZIRMETO_TELEMETRY_SENTINEL=str(marker))
         if missing:environment.pop(missing)
         result=subprocess.run(untrusted,input=b'',capture_output=True,env=environment,timeout=10)
         assert result.returncode==78,(result.returncode,result.stdout,result.stderr)
@@ -26,11 +26,11 @@ with tempfile.TemporaryDirectory(prefix='cassini-parakeet-proof-') as temp:
             response=json.loads(result.stdout)
             assert response['error']=='Required privacy environment missing: '+missing,response
         assert not marker.exists(),'Unverified runtime constructor ran'
-    subprocess.run([sys.executable,'-c','import ctypes,sys;ctypes.CDLL(sys.argv[1])',str(library)],env=dict(SAFE,CASSINI_TELEMETRY_SENTINEL=str(marker)),check=True)
+    subprocess.run([sys.executable,'-c','import ctypes,sys;ctypes.CDLL(sys.argv[1])',str(library)],env=dict(SAFE,ZIRMETO_TELEMETRY_SENTINEL=str(marker)),check=True)
     assert marker.read_text()=='loaded','Constructor sentinel positive control failed'
     # Real native inference goes through the production meeting writer.
     ident=str(uuid.uuid4());meeting=temp/('Received-'+ident);meeting.mkdir()
-    original=ROOT/'Tests/CassiniTranscriptionTests/Fixtures/jfk-received.opus'
+    original=ROOT/'Tests/ZirmetoTranscriptionTests/Fixtures/jfk-received.opus'
     audio=original.read_bytes();(meeting/'original.opus').write_bytes(audio)
     document=dict(version=1,revision=0,id=ident,title='Private Parakeet proof',titleSource='user',notes=[],speakers=[],
                   transcript=dict(status='queued',reference=None),etaMinutes=None,error=None,quoteOverride=None,
@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory(prefix='cassini-parakeet-proof-') as temp:
     assert (meeting/'meeting.json').read_bytes()==untouched
     # The grandparent keeps stdin open after killing only the worker's owner.
     read_fd,write_fd=os.pipe();tick_read,tick_write=os.pipe()
-    shim='import json,subprocess,sys,os\np=subprocess.Popen(sys.argv[2:],stdin=int(sys.argv[1]),stdout=sys.stdout,stderr=subprocess.DEVNULL,pass_fds=(int(os.environ["CASSINI_TEST_OWNER_TICK_FD"]),))\nprint(json.dumps({"child":p.pid}),flush=True)\np.wait()\n'
+    shim='import json,subprocess,sys,os\np=subprocess.Popen(sys.argv[2:],stdin=int(sys.argv[1]),stdout=sys.stdout,stderr=subprocess.DEVNULL,pass_fds=(int(os.environ["ZIRMETO_TEST_OWNER_TICK_FD"]),))\nprint(json.dumps({"child":p.pid}),flush=True)\np.wait()\n'
     owner=subprocess.Popen([sys.executable,'-u','-c',shim,str(read_fd),*command],pass_fds=(read_fd,tick_write),stdout=subprocess.PIPE,env=dict(SAFE,**{OWNER_TICK_FD:str(tick_write)}))
     os.close(read_fd);os.close(tick_write);child=None
     try:

@@ -1,6 +1,6 @@
-# Cassini for Mac — Documentation Index
+# Zirmeto for Mac — Documentation Index
 
-Architecture, protocol, UI, CI, and release documentation for `codemyriad/cassini-mac`. Cross-app UX contracts, brand tokens, shared strings, and decision logs live in [`codemyriad/cassini-ux`](https://github.com/codemyriad/cassini-ux).
+Architecture, protocol, UI, CI, and release documentation for `codemyriad/zirmeto-mac`. Cross-app UX contracts, brand tokens, shared strings, and decision logs live in [`codemyriad/cassini-ux`](https://github.com/codemyriad/cassini-ux).
 
 ## Architecture & UI
 
@@ -35,6 +35,7 @@ Architecture, protocol, UI, CI, and release documentation for `codemyriad/cassin
 ## Transcription & Models
 
 - [`writing-down.md`](writing-down.md) — Bundled offline transcription (UX13).
+- [Cohere draft benchmark](cohere-draft-benchmark.md) — Replay single and overlapping tracks to measure how much earlier stable words appear and how long completed speech waits.
 - [`whistle-spike.md`](whistle-spike.md) — Bundled Whistle model and Needle 3.3.0 worker architecture.
 - [`parakeet-runtime.md`](parakeet-runtime.md) — Optional Parakeet Ultra runtime and worker subprocess.
 - [`model-downloader.md`](model-downloader.md) — Offline-verified model downloader.
@@ -42,7 +43,7 @@ Architecture, protocol, UI, CI, and release documentation for `codemyriad/cassin
 ## Export & Search
 
 - [`codemyriad-export.md`](codemyriad-export.md) — Exported file namespace and format contract (R65, D55).
-- [`SEARCH.md`](SEARCH.md) — Local Library full-text search index.
+- [`SEARCH.md`](SEARCH.md) — Local Library full-text and optional semantic passage search.
 
 ## CI, Screenshots & Releases
 

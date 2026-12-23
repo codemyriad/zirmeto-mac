@@ -1,4 +1,5 @@
 import { workerDeathDuringRecording } from '../../browser-protocol/scenarios/worker-recovery.mjs';
+import { enableFixtureSite } from '../../browser-protocol/tests/support/enable-fixture-site.mjs';
 import { tonePower } from '../../browser-protocol/scenarios/tones.mjs';
 import { saveFailure } from './artifacts.mjs';
 // Optional integration test. See README.md for the temporary Playwright setup.
@@ -59,6 +60,7 @@ try {
     type: 'stdio', allowed_origins: [`chrome-extension://${extensionId}/`]
   }));
 
+  await enableFixtureSite(context, extensionId, `http://127.0.0.1:${server.address().port}`);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));

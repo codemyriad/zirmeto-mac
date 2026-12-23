@@ -16,7 +16,7 @@ spec.loader.exec_module(fetcher)
 
 class FetchRecovery(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix='cassini-fetch-test-')
+        self.temporary = tempfile.TemporaryDirectory(prefix='zirmeto-fetch-test-')
         self.cache = Path(self.temporary.name)
         self.good = b'verified artifact bytes'
         self.pin = dict(name='engine.whl',url='https://fixture.invalid/engine.whl',sha256=hashlib.sha256(self.good).hexdigest())

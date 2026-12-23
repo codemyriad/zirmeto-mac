@@ -1,26 +1,27 @@
-tree 65e434899804bf116dd5674be6864b45c35f2cff
-parent 1265769bdb755cf4dcf51f00df7b3a61d7185818
-parent b23b73673b47d73f5f0d3a21f0ca85b35ba64aac
-author Silvio Tomatis <silviot@gmail.com> 1796058610 +0100
-committer GitHub <noreply@github.com> 1796058610 +0100
+tree 7974112b6b3531e46ca6219271e87dff25cfef28
+parent b65b2a12e53fcd535ef04e2b6c56a6c1e000292f
+author Silvio Tomatis <silviot@gmail.com> 1797487307 +0100
+committer GitHub <noreply@github.com> 1797487307 +0100
 gpgsig -----BEGIN PGP SIGNATURE-----
  
- wsFcBAABCAAQBQJrDa3yCRC1aQ7uu5UhlAAAXHcQAKdjRQgLnCPsXxxF7ZZhbW1X
- 5m2JnCjXv7VIQ/4h3MfJpkiQzlSNa1HpOl58+gcZOghDHDpPpTZjzEIOQMtWJ3K1
- YFwFg0G5GT70GoPeIuHy6ACPlN7Lisixq/MNJby6FdfoSei/8AxdcTlgxCJdIKun
- Cq3KorsQt53DXcdQXv6DEg6xbsCZ0Jw7ZH4CBAnAmk1ECagkv6E/SatcdIcEv/gV
- 32uIRpAab/rxhlGt5DM4ZVU8Fo6UD9W+sL+JrQARZq5M6ur1e+rNAf8LnyRRgy7r
- xFrd1ipyFgh0zmeqTSlNuCyfxiDlNQDbwRyyoV1e3itXQsyskoVDx+X95T4B9fhf
- Y0SMZxbULye3kuodHBbDVguFeIGiICUKSL/YD60UcpYY5/FT+RyeV9wxGwfB7hqX
- uRknU2r2dUwVj/HYLkN5TEslPIGD3UWRxHTk0cK6ARy63fsqIe/I0KmVKvG2SUiv
- +lO9A8eY6o3VreKoq/aUNNrV0mUYYGfzArQ3gtcKazWkwnyXF10oSr0Dlk8DyaF9
- 327rvQ+uRLYwUinsR+3YFvseAHsUFM/ilAHIlEVyJ0Z2ElFCPXKQiOe/0OReFkty
- Xw0iUZmuGiMHRGteMIIlXKOm8LJZW9h+/gZGjtXzF2mUS76ksgTuyDBSbCV9rAK+
- HN9GbR2WqyM+KaEocCHw
- =JP73
+ wsFcBAABCAAQBQJrI3rLCRC1aQ7uu5UhlAAAc2MQAKrpuARPAZeyllukV1u88QrC
+ KucHw3z8/TwaYUc/KkoU+9+nbiiSvBF1Y5C6gh2XulK8yjpMQO8wV9yeYuw8mZiN
+ T8QDwtTjDuCsPda/nqXli+2P3+g8Z2kEOq1vxCtIIrvw7oBitHxrIive+QX2Yy2S
+ unHSh5JvB3ZGqcLbKFFcHzgFz9BkjvXIRc8/d7MuGWpr0Is5NxBuIys59kTOQ/v6
+ 25xTD9OQBFzbIPrDr0QI1uAMh0kbW0dcHmWd/ehCUoRosihc6o6R0+7esa4wy2va
+ m5Fbbewo8sHlMXbkOjTycJm92RTdv3GWpVUbO98g+f7LQ1hLMIy+roiGZgMLb+Iv
+ x9ZbqlUx71+srnpZEa6wEamDHnckCvCpD3ezSofYn5Nx4k9YERN9nltJxlz8vu/U
+ GgTs1skxEZzZ+9YYr2wEcB1uBMXNCxrFm9KWwi7Y9U2CzzTclyFD2UncsUtA1Wpg
+ X4MRraMMVxyQ9b1QDX72tipexIfwR5rzrw5ku9G8cEV20Ff6pp3mNgQ35K2iogw1
+ 0lzKvfex7Y2p3cZ60CEWwuzFGQqvt+6oD05t/6BYyUR4Rbeb9oveohn6ykMyim8W
+ vUF8pDJk0OQJnBNHS0QyKOd6gCUIo3AKYGX/TXLuBEJ2diB7OSqbGCcS4LzIzXxU
+ Gddp3IogTSnHKv/phIXH
+ =Pq9+
  -----END PGP SIGNATURE-----
  
 
-Merge pull request #116 from codemyriad/participate/d-1217
+D-1559 Use Pinecone icons and shared popup colours (0.2.52) (#141)
 
-Keep extension hooks out of security-challenge frames (0.2.40)
+* D-1559 Use approved Pinecone icons and shared popup colours (0.2.52)
+
+* D-1559 Align the 26px Pinecone with the popup content

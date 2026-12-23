@@ -9,7 +9,7 @@ private let labels: [String] = ["Recording 12:48", "Importing…", "Saving…",
 private struct BadgeBoard: View {
     let after: Bool
     let dark: Bool
-    private func color(_ entry: CassiniTokens.Entry) -> Color {
+    private func color(_ entry: ZirmetoTokens.Entry) -> Color {
         Color(nsColor: entry.resolvedNSColor(dark: dark))
     }
     var body: some View {
@@ -17,11 +17,11 @@ private struct BadgeBoard: View {
             Text(after ? "W2.1 · status badge component" : "Before · existing badgePill renderer")
                 .font(.system(size: 18, weight: .semibold))
             Text("Standalone proof · same caller labels · \(dark ? "dark" : "light")")
-                .font(.system(size: 12)).foregroundStyle(color(CassiniTokens.ink2Entry))
+                .font(.system(size: 12)).foregroundStyle(color(ZirmetoTokens.ink2Entry))
             ForEach(Array(StatusBadgeKind.allCases.enumerated()), id: \.offset) { index, kind in
                 HStack(spacing: 14) {
                     Text(kind.rawValue).font(.system(size: 11)).frame(width: 95, alignment: .leading)
-                        .foregroundStyle(color(CassiniTokens.ink3Entry))
+                        .foregroundStyle(color(ZirmetoTokens.ink3Entry))
                     if after {
                         MeetingStatusBadge(kind: kind, label: labels[index], isAnimating: false)
                     } else {
@@ -34,11 +34,11 @@ private struct BadgeBoard: View {
                 }.frame(height: 28)
             }
             Text("Importing is a visual fixture, not a new app state. No app wiring or label change.")
-                .font(.system(size: 11)).foregroundStyle(color(CassiniTokens.ink2Entry))
+                .font(.system(size: 11)).foregroundStyle(color(ZirmetoTokens.ink2Entry))
         }
         .padding(22).frame(width: 620, alignment: .leading)
-        .foregroundStyle(color(CassiniTokens.inkEntry))
-        .background(color(CassiniTokens.groundEntry))
+        .foregroundStyle(color(ZirmetoTokens.inkEntry))
+        .background(color(ZirmetoTokens.groundEntry))
     }
 }
 
@@ -88,8 +88,8 @@ private struct BadgeBoard: View {
                                     "Wrong canvas roles for \(kind)")
                         try require(kind.glyph == expectedGlyphs[index], "Wrong canvas glyph for \(kind)")
                         let badge = MeetingStatusBadge(kind: kind, label: labels[index], isAnimating: false)
-                        let ordinary = try image(badge.foregroundStyle(Color(nsColor: CassiniTokens.inkEntry.resolvedNSColor(dark: dark))), dark: dark)
-                        let selected = try image(badge.foregroundStyle(Color(nsColor: CassiniTokens.onAccentEntry.resolvedNSColor(dark: dark))), dark: dark)
+                        let ordinary = try image(badge.foregroundStyle(Color(nsColor: ZirmetoTokens.inkEntry.resolvedNSColor(dark: dark))), dark: dark)
+                        let selected = try image(badge.foregroundStyle(Color(nsColor: ZirmetoTokens.onAccentEntry.resolvedNSColor(dark: dark))), dark: dark)
                         try require(ordinary.height == 44, "Badge must be 22pt at 2x")
                         let rgba = pixels(ordinary)
                         try require(rgba == pixels(selected), "Inherited selection foreground changed \(kind)")
@@ -101,14 +101,14 @@ private struct BadgeBoard: View {
                                 try require(abs(Int(rgba[interior + 3]) - 26) <= 2, "Neutral tint must be 10% alpha")
                             } else {
                                 try require(rgba[interior + 3] == 255, "Tint is not opaque")
-                                try require((0..<3).allSatisfy { abs(Int(rgba[interior + $0]) - expected[$0]) <= 1 }, "Tint differs from CassiniTokens for \(kind)")
+                                try require((0..<3).allSatisfy { abs(Int(rgba[interior + $0]) - expected[$0]) <= 1 }, "Tint differs from ZirmetoTokens for \(kind)")
                             }
                         } else {
                             try require(rgba[interior + 3] == 0, "Received must remain transparent inside its ring")
                             let ring = ((ordinary.height / 2) * ordinary.width + 1) * 4
                             try require(rgba[ring + 3] > 200, "Received outline is missing")
                             let flat = ordinary.width / 2 * 4
-                            let line = CassiniTokens.lineEntry
+                            let line = ZirmetoTokens.lineEntry
                             let rgb = dark ? line.darkRGB : line.lightRGB
                             let expected = [Int((rgb >> 16) & 255), Int((rgb >> 8) & 255), Int(rgb & 255)]
                             try require(rgba[flat + 3] == 255 && (0..<3).allSatisfy { abs(Int(rgba[flat + $0]) - expected[$0]) <= 1 },

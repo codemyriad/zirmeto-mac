@@ -1,14 +1,3 @@
-export function base64(buffer) {
-  const bytes = new Uint8Array(buffer);
-  let text = "";
-  // Convert bounded blocks: per-byte concatenation creates a string node for every
-  // PCM byte. Keep each call below engine argument limits, including large buffers.
-  for (let i = 0; i < bytes.length; i += 8192) {
-    text += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
-  }
-  return btoa(text);
-}
-
 async function bounded(promise, message, schedule = setTimeout, cancel = clearTimeout) {
   let timer;
   try {
@@ -512,7 +501,7 @@ async function captureOnce({ stream, id, label, labelSource, kind, origin, workl
       abort(new Error("A suspended source needs a new audio span."));
       return;
     }
-    const message = { type: "audio", id, sequence: sequence++, offsetMs, pcm: base64(pcm) };
+    const message = { type: "audio", id, sequence: sequence++, offsetMs, pcm };
     waiting.push({ message, frames });
     pump();
   }
@@ -543,7 +532,7 @@ async function captureOnce({ stream, id, label, labelSource, kind, origin, workl
       await wait(remotePlayback.play(), "A participant’s audio did not start. Record the whole tab instead.").catch(classified("audioBlocked"));
     }
     source = context.createMediaStreamSource(stream);
-    node = new AudioWorkletNode(context, "cassini-pcm", {
+    node = new AudioWorkletNode(context, "zirmeto-pcm", {
       channelCount: channels, channelCountMode: "explicit", outputChannelCount: [channels],
       processorOptions: { channels }
     });
@@ -587,7 +576,6 @@ async function captureOnce({ stream, id, label, labelSource, kind, origin, workl
       const frames = data.pcm.byteLength / (channels * 2);
       if (pendingFrames + frames > context.sampleRate * 10) {
         droppedFrames += frames;
-        warn("One track fell more than ten seconds behind and has a gap. The other tracks continue.", {kind:"gap"});
         return;
       }
       pendingFrames += frames;
@@ -701,7 +689,7 @@ export async function capture(options) {
     if (healthySince !== null && at - healthySince >= 60000) retries = 0;
     healthySince = null;
     recovering = true;
-    warn(error.message, {kind:"retry", sourceTrackId:options.sourceTrackId || options.id});
+    warn(error.message, {kind:"retry", sourceTrackId:options.sourceTrackId || options.id, audioBlocked:error.resultCode === "audioBlocked"});
     const delay = options.retryDelayMs ?? retryDelay(retries);
     retryTimer = later(async () => {
       retryTimer = null;

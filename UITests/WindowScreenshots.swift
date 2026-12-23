@@ -6,7 +6,7 @@ final class WindowScreenshots: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         // A local build-for-testing is safe; running this suite is hosted-only.
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["CASSINI_HOSTED_SCREENSHOTS"] == "1",
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["ZIRMETO_HOSTED_SCREENSHOTS"] == "1",
                           "Window screenshots run only on the GitHub-hosted macOS runner")
     }
 
@@ -31,15 +31,15 @@ final class WindowScreenshots: XCTestCase {
         try dismissDedicatedRunnerNotifications()
         let app = XCUIApplication()
         let fixture = try fixtureDirectory()
-        app.launchEnvironment["CASSINI_HOSTED_SCREENSHOTS"] = "1"
-        app.launchArguments = ["-CassiniScreenshot", name, "-CassiniFixture", fixture.path,
-                               "-CassiniNow", "2026-10-27T12:00:00Z",
+        app.launchEnvironment["ZIRMETO_HOSTED_SCREENSHOTS"] = "1"
+        app.launchArguments = ["-ZirmetoScreenshot", name, "-ZirmetoFixture", fixture.path,
+                               "-ZirmetoNow", "2026-10-27T12:00:00Z",
                                "-ApplePersistenceIgnoreState", "YES"]
-        let boardSize = ProcessInfo.processInfo.environment["CASSINI_SCREENSHOT_SIZE"] == "1120x720"
-        if boardSize { app.launchArguments += ["-CassiniScreenshotSize", "1120x720"] }
+        let boardSize = ProcessInfo.processInfo.environment["ZIRMETO_SCREENSHOT_SIZE"] == "1120x720"
+        if boardSize { app.launchArguments += ["-ZirmetoScreenshotSize", "1120x720"] }
         app.launch()
         defer { app.terminate() }
-        let window = app.windows["cassini-screenshot-window"]
+        let window = app.windows["zirmeto-screenshot-window"]
         XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(window.toolbars.firstMatch.waitForExistence(timeout: 5), window.debugDescription)
         XCTAssertEqual(window.frame.width, boardSize ? 1120 : 960, accuracy: 2)
@@ -82,16 +82,16 @@ final class WindowScreenshots: XCTestCase {
         }
         if withSheet {
             app.typeKey(key, modifierFlags: [])
-            let resultID = key == .escape ? "cassini-screenshot-kept" : "cassini-screenshot-stopped"
+            let resultID = key == .escape ? "zirmeto-screenshot-kept" : "zirmeto-screenshot-stopped"
             XCTAssertTrue(app.windows[resultID].waitForExistence(timeout: 5), app.debugDescription)
         }
     }
 
     @MainActor private func dismissDedicatedRunnerNotifications() throws {
-        guard ProcessInfo.processInfo.environment["CASSINI_GUI_SCREENSHOTS"] == "1" else { return }
+        guard ProcessInfo.processInfo.environment["ZIRMETO_GUI_SCREENSHOTS"] == "1" else { return }
         let console = try FileManager.default.attributesOfItem(atPath:"/dev/console")[.ownerAccountID] as? NSNumber
         guard getuid() == 503, console?.uint32Value == 503 else {
-            throw NSError(domain:"CassiniScreenshots",code:2,
+            throw NSError(domain:"ZirmetoScreenshots",code:2,
                           userInfo:[NSLocalizedDescriptionKey:"Notification cleanup requires the dedicated CI console"])
         }
         let center = XCUIApplication(bundleIdentifier:"com.apple.notificationcenterui")
@@ -144,13 +144,13 @@ final class WindowScreenshots: XCTestCase {
     private func fixtureDirectory() throws -> URL {
         var ancestor = Bundle(for: Self.self).bundleURL
         for _ in 0..<8 {
-            let directory = ancestor.appendingPathComponent("Cassini.app/Contents/Resources/Fixtures")
+            let directory = ancestor.appendingPathComponent("Zirmeto.app/Contents/Resources/Fixtures")
             if FileManager.default.fileExists(atPath: directory.appendingPathComponent("meeting.opus").path) {
                 return directory
             }
             ancestor.deleteLastPathComponent()
         }
-        throw NSError(domain: "CassiniScreenshots", code: 1,
+        throw NSError(domain: "ZirmetoScreenshots", code: 1,
                       userInfo: [NSLocalizedDescriptionKey: "Built app's bundled screenshot fixture is missing"])
     }
 }

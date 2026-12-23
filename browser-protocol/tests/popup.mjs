@@ -10,7 +10,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tokens = JSON.parse(await readFile(path.join(root,'ux/brand/tokens.json'),'utf8')).tokens;
 const server = createServer(async (request, response) => {
   const file = request.url?.slice(1);
-  if (!['popup.html', 'popup.js', 'popup-state.mjs', 'tab-evidence.mjs', 'participants.mjs', 'brand-tokens.css', 'brand/saturn-nav.svg'].includes(file)) {response.writeHead(404).end();return;}
+  if (!['popup.html', 'popup.js', 'popup-state.mjs', 'tab-evidence.mjs', 'participants.mjs', 'brand-tokens.css', 'icons/icon-32.svg'].includes(file)) {response.writeHead(404).end();return;}
   const types = {html: 'text/html', css: 'text/css', svg: 'image/svg+xml'};
   response.setHeader('Content-Type', types[file.split('.').pop()] || 'text/javascript');
   response.end(await readFile(path.join(root,'extension',file)));
@@ -33,6 +33,8 @@ try {
           if(fixture.recordReply)return fixture.recordReply(message);
           return {error:'No record fixture'};
         }
+        if(message.type==='stop' && fixture.holdStop) await new Promise(resolve=>{fixture.releaseStop=resolve});
+        if(message.type==='stop' && fixture.stopError)return {error:fixture.stopError};
         if(message.type==='reloadMeetingTab'){
           if(fixture.reloadError)return {error:fixture.reloadError};
           fixture.status.browserHealth.tabs=[];
@@ -97,11 +99,18 @@ try {
   assert.equal(await page.locator('#record-tab').isVisible(),false,'no fallback while capturing');
   const asked=()=>evaluate(()=>fixture.requests.filter(r=>r.type==='recordRequest'&&r.action==='stop').length);
   const askedBefore=await asked();
+  await evaluate(()=>{fixture.holdStop=true});
   await page.locator('#record').click();
   await page.waitForFunction(()=>fixture.requests.some(r=>r.type==='stop'));
+  assert.equal(await page.getByRole('button',{name:'Saving…'}).isDisabled(),true);
+  await evaluate(()=>{fixture.holdStop=false;fixture.releaseStop()});
   assert.equal(await asked(),askedBefore,'a whole-tab stop never asks the app');
   assert.deepEqual(await evaluate(()=>fixture.requests.find(r=>r.type==='stop')),{target:'background',type:'stop',tabId:7,captureId:'capture-A'},'Stop names the tab and capture it displayed');
-  await page.evaluate(()=>{delete fixture.captures;fixture.requests=fixture.requests.filter(r=>r.type==='status')});
+  await page.evaluate(()=>{fixture.stopError='The extension did not answer in time.'});
+  await page.locator('#record').click();
+  await page.getByText('The extension did not answer in time.', {exact:true}).waitFor();
+  await page.evaluate(()=>{delete fixture.captures;delete fixture.stopError;fixture.requests=fixture.requests.filter(r=>r.type==='status')});
+  await page.locator('#record-error').waitFor({state:'hidden'});
   await page.evaluate(()=>{
     fixture.status.browserHealth.tabs=[{tabId:7,state:'reloadRequired'}];
     fixture.captures=[{tabId:3,recording:true,tracks:1},{tabId:7,recording:true,tracks:2}];
@@ -199,11 +208,11 @@ try {
   console.log('PASS popup: Start/Stop asks the app for the current tab with reasons and feedback, current-tab health/reload, refused reload, honest recovery, copy without meeting URLs, connection loss, light/dark rendering');
 } finally {await browser?.close();await new Promise(resolve=>server.close(resolve));}
 
-// D-976: the Saturn mark and lowercase wordmark head the popup, and the drawn colours are the
-// cassini-ux brand roles in the active mode (vendored ux/brand/tokens.json via brand-tokens.css).
+// D-1559: the Pinecone mark and Zirmeto wordmark head the popup, and the drawn colours are the
+// shared UX brand roles in the active mode (vendored ux/brand/tokens.json via brand-tokens.css).
 async function brandLook(page,mode){
-  assert.equal(await page.locator('header h1').textContent(),'cassini.talk');
-  assert.ok(await page.locator('header img.mark').evaluate(img=>img.complete&&img.naturalWidth>0&&img.getAttribute('src')==='brand/saturn-nav.svg'),'the Saturn mark loads');
+  assert.equal(await page.locator('header h1').textContent(),'Zirmeto');
+  assert.ok(await page.locator('header img.mark').evaluate(img=>img.complete&&img.naturalWidth>0&&img.getAttribute('src')==='icons/icon-32.svg'),'the Pinecone mark loads');
   assert.equal(Math.round(await page.locator('header img.mark').evaluate(img=>img.getBoundingClientRect().height)),26,'mark at 26');
   assert.equal(await page.locator('header h1').evaluate(e=>getComputedStyle(e).fontSize),'18px','wordmark at 18');
   assert.equal(await page.locator('header h1').evaluate(e=>getComputedStyle(e).fontWeight),'500','wordmark medium');
@@ -221,12 +230,12 @@ function rgb(hex){const [r,g,b]=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));re
 
 async function recordFlow(page){
   await page.evaluate(()=>{fixture.status.appRecording='disconnected';fixture.status.browserHealth.tabs=[{tabId:7,state:'ready'}]});
-  await page.getByText('Open Cassini to record from the browser.',{exact:true}).waitFor();
+  await page.getByText('Open Zirmeto to record from the browser.',{exact:true}).waitFor();
   assert.equal(await page.locator('#record').isDisabled(),true);
   await page.evaluate(()=>{fixture.status.appRecording='available';fixture.status.browserHealth.tabs=[]});
   await page.getByText(/Join the call first/).waitFor();
   assert.equal(await page.locator('#record').isDisabled(),true);
-  // A refusal from Cassini stays visible and the button stays usable.
+  // A refusal from Zirmeto stays visible and the button stays usable.
   await page.evaluate(()=>{fixture.status.browserHealth.tabs=[{tabId:7,state:'ready'}];
     fixture.recordReply=()=>({error:'Generated app refusal',code:'needsSetup'})});
   const start=page.getByRole('button',{name:'Start recording',exact:true});
@@ -258,7 +267,7 @@ async function recordFlow(page){
   await start.click();
   await page.getByRole('button',{name:'Starting…',exact:true}).waitFor();
   assert.equal(await page.locator('#record').isDisabled(),true);
-  assert.equal(await page.locator('#status').textContent(),'Asking Cassini to start recording…');
+  assert.equal(await page.locator('#status').textContent(),'Asking Zirmeto to start recording…');
   // The whole card renders the pending state, not just the heading and button.
   assert.equal(await page.locator('#card').getAttribute('data-tone'),'neutral');
   assert.match(await page.locator('#explanation').textContent(),/Waiting for it to confirm/);
@@ -266,7 +275,7 @@ async function recordFlow(page){
   assert.equal(await page.locator('#reload').isVisible(),false);
   assert.equal(await page.locator('#record-error').isVisible(),false,'a new click clears the old refusal');
   await page.evaluate(()=>window.finishRecord());
-  await page.getByRole('heading',{name:'Asking Cassini to start recording…',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Asking Zirmeto to start recording…',exact:true}).waitFor();
   await page.evaluate(()=>{fixture.captures=[{tabId:7,recording:true,tracks:2}]});
   const stop=page.getByRole('button',{name:'Stop recording',exact:true});
   await stop.waitFor();

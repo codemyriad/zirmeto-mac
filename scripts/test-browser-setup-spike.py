@@ -17,16 +17,16 @@ import threading
 
 ROOT = Path(__file__).resolve().parent.parent
 BROWSERS = ['Google/Chrome', 'Chromium', 'Microsoft Edge', 'BraveSoftware/Brave-Browser']
-HOSTS = ['io.codemyriad.cassini', 'io.codemyriad.cassini.control']
+HOSTS = ['io.codemyriad.zirmeto', 'io.codemyriad.zirmeto.control']
 ORIGIN = 'chrome-extension://pcafdaahfhjiolfpfnlhmljfgoabbaij/'
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--skip-build', action='store_true')
 parser.add_argument('--output', type=Path, required=True)
 args = parser.parse_args()
-assert os.environ.get('CASSINI_LOCAL_WORKFLOW_TESTS') == '1' or (
+assert os.environ.get('ZIRMETO_LOCAL_WORKFLOW_TESTS') == '1' or (
     os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'), 'Explicit private-workflow opt-in required'
 if not args.skip_build:
-    for product in ['cassini-browser-setup-probe-client', 'cassini-browser-setup-probe-service']:
+    for product in ['zirmeto-browser-setup-probe-client', 'zirmeto-browser-setup-probe-service']:
         subprocess.run(['swift', 'build', '--jobs', '2', '--product', product], cwd=ROOT, check=True)
 
 
@@ -55,21 +55,21 @@ with tempfile.TemporaryDirectory(prefix='browser-setup-spike-', dir=build) as te
     relative_home = home.relative_to(account_home)
     for browser in BROWSERS:
         (home / 'Library/Application Support' / browser / 'NativeMessagingHosts').mkdir(parents=True, mode=0o700)
-    identifier = 'io.codemyriad.cassini-browser-setup-spike'
+    identifier = 'io.codemyriad.zirmeto-browser-setup-spike'
     app = temporary / 'BrowserSetupProbe.app'
     service = app / 'Contents/XPCServices/BrowserSetupProbe.xpc'
     client_binary = app / 'Contents/MacOS/ProbeClient'
     service_binary = service / 'Contents/MacOS/ProbeService'
-    for target, product in [(client_binary, 'cassini-browser-setup-probe-client'), (service_binary, 'cassini-browser-setup-probe-service')]:
+    for target, product in [(client_binary, 'zirmeto-browser-setup-probe-client'), (service_binary, 'zirmeto-browser-setup-probe-service')]:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / '.build/debug' / product, target)
         assert set(subprocess.check_output(['xcrun', 'lipo', '-archs', str(target)], text=True).split()) == {os.uname().machine}
     plist(app / 'Contents/Info.plist', dict(CFBundleIdentifier=identifier, CFBundleExecutable='ProbeClient',
-          CFBundleName='Cassini browser setup probe', CFBundlePackageType='APPL', CFBundleVersion='1', LSBackgroundOnly=True))
+          CFBundleName='Zirmeto browser setup probe', CFBundlePackageType='APPL', CFBundleVersion='1', LSBackgroundOnly=True))
     plist(service / 'Contents/Info.plist', dict(CFBundleIdentifier=identifier + '.setup', CFBundleExecutable='ProbeService',
           CFBundlePackageType='XPC!', CFBundleVersion='1', XPCService=dict(ServiceType='Application'),
           ProbeFixtureHome=str(home), ProbeHostExecutable=str(client_binary)))
-    parent_profile = plistlib.loads((ROOT / 'Cassini/Cassini.entitlements').read_bytes())
+    parent_profile = plistlib.loads((ROOT / 'Zirmeto/Zirmeto.entitlements').read_bytes())
     assert parent_profile['com.apple.security.app-sandbox'] and not parent_profile.get('com.apple.security.network.client')
     helper_profile = {'com.apple.security.app-sandbox': True,
         'com.apple.security.temporary-exception.files.home-relative-path.read-write': [
@@ -107,7 +107,7 @@ with tempfile.TemporaryDirectory(prefix='browser-setup-spike-', dir=build) as te
         for host in HOSTS:
             path = directory / (host + '.json')
             assert stat.S_IMODE(path.stat().st_mode) == 0o600
-            assert json.loads(path.read_text()) == dict(name=host, description='Generated Cassini setup probe',
+            assert json.loads(path.read_text()) == dict(name=host, description='Generated Zirmeto setup probe',
                 type='stdio', path=str(client_binary), allowed_origins=[ORIGIN])
         assert not (directory / 'client-must-not-write').exists()
     assert not (home / 'Library/Application Support/Google/Chrome/not-a-host-manifest').exists()

@@ -4,4 +4,4 @@
 
 `CatalogStatusBadge` pairs `BadgeLabelPresenter` with `MeetingStatusBadge` from `Components/StatusBadge`.
 
-This component is wired into the main `Cassini` app target via `project.yml`. Its standalone contract snapshot under `Components/BadgeLabels/Contract/` is verified by `scripts/check-badge-labels-pin.py` and `scripts/test-badge-labels-pin.py` (`.github/workflows/badge-labels-pin.yml`).
+This component is wired into the main `Zirmeto` app target via `project.yml`. Its standalone contract snapshot under `Components/BadgeLabels/Contract/` is verified by `scripts/check-badge-labels-pin.py` and `scripts/test-badge-labels-pin.py` (`.github/workflows/badge-labels-pin.yml`).

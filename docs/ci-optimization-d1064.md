@@ -8,30 +8,51 @@ restore compiled Swift objects from a different source fingerprint.
 
 ## Changes and audit results
 
-- All self-hosted-capable jobs, including GUI and Intel rows, run their shell
-  steps under `scripts/ci-heavy.py`. Product extraction/rebuild uses it too.
-  It takes the **same blocking flock** as iOS `scripts/test-events.py`, with a
-  45-minute (`2700`s) acquisition deadline (paired with phase-boundary lock
-  yields in `cassini-ios/scripts/test.sh`) and holder/wait diagnostics. On the
-  fleet the shared root is `/Users/m1`
-  (including the separate GUI account); elsewhere it is the current home.
-  `CASSINI_HEAVY_LOCK` or `CASSINI_HEAVY_LOCK_ROOT` can override this. The GUI
+- Self-hosted jobs, including GUI and Intel rows, use `scripts/ci-heavy.py`
+  by default. Both restore attempts take one lock per batch if the original
+  request includes SwiftPM, Debug, Release or the Parakeet model. SwiftPM can
+  rebuild on a different checkout path. Selecting a job-local Xcode and probing
+  an architecture do not need a compiler slot. Installing Rosetta still does.
+  The producer groups SwiftPM compilation, path verification and packaging
+  into one step. The ARM app build reacquires the lock after cache restores.
+  The worker and macOS 27 acceptance jobs each restore products and then run
+  their selected checks or build in a second step. The universal Release job
+  also restores products first, then holds one lock for tool setup, Sparkle
+  verification, generation, compilation, bundle checks, packing and ZIP creation.
+  If ZIP creation fails, CI still uploads the verified product and fails the job.
+  Cancellation or an earlier failure prevents both product and ZIP uploads.
+  On provisioned runners these four jobs allow two one-hour waits for serial
+  iPhone and iPad test phases.
+  The dedicated GUI runner serializes display setup, tests of the prebuilt app
+  and screenshot export.
+- Release builds and macOS 27 acceptance restore only `assets` and `runtime`.
+  Their verified extraction writes to the job's own `build/Whistle`, `build/Opus`,
+  `build/Parakeet` and `build/Cohere`. It cannot compile. For each attempt,
+  `scripts/ci-product-shell.py` keeps these downloads outside the compiler lock
+  if each archive is at most 64 MiB and its metadata at most 64 KiB. Larger or
+  missing downloads use the locked verifier. The small path also rejects links,
+  paths outside the product, more than 64 members or over 128 MiB of expanded
+  files per archive before writing anything from it. Both paths verify source,
+  Xcode, pins, digest and archive safety. Only incomplete transfers get one
+  new download. The subsequent builds still acquire the shared lock.
+- The wrapper uses the **same blocking flock** as iOS `scripts/test-events.py`.
+  It prints the current holder and time spent waiting. The default acquisition
+  deadline is 45 minutes. The four jobs above set `ZIRMETO_CI_LOCK_SECONDS`
+  to 3600. The fleet shares `/Users/m1` across accounts, including the GUI
+  account. Other hosts use the current home directory.
+  `ZIRMETO_HEAVY_LOCK` or `ZIRMETO_HEAVY_LOCK_ROOT` can override this. The GUI
   account may lock the owner's existing 0644 file read-only. Provision that file
-  before starting a multi-account host; failure to access it fails the job.
+  before starting a multi-account host. Failure to access it fails the job.
   The wrapper preserves architecture selection, child exit status and the lock
   inode, and stops its process group plus snapshotted descendants across sessions
   before releasing on cancellation. The test runner handles SIGINT/SIGTERM
   and reaps its own detached group; the outer wrapper waits for descendants
   even if the shell exits first, escalating to SIGKILL for survivors.
   Hosted runners pass through. Locking is per shell step, so artifact transfers
-  and cache actions do not hold CPU capacity. Explicit step deadlines in
-  lock-wrapped jobs include an additional 45-minute
-  acquisition allowance and one-minute cancellation margin; their job deadlines
-  also receive 46 minutes. The wrapper reports its own lock timeout before
-  these short step deadlines. Overall job deadlines remain a final bound: repeated
-  lock contention across many steps can still exhaust the job budget. Local
-  heavy commands retain
-  `scripts/heavy.sh`; CI specifically uses iOS's flock API.
+  and cache actions do not hold the lock. Explicit step deadlines include the
+  acquisition allowance and a one-minute cancellation margin. The overall
+  job deadline still bounds extra waits during an artifact retry or missing
+  tool installation. Local heavy commands retain `scripts/heavy.sh`.
 - Register a post action **before cache actions**. After uploads and cache saves,
   self-hosted jobs remove job-owned `build` (including DerivedData) and `.build`.
   Default clean checkout also removes interrupted prior job output at startup.

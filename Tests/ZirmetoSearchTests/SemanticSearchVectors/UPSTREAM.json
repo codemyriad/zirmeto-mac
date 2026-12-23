@@ -1,0 +1,10 @@
+{
+  "repository": "cassini-ux",
+  "path": "vectors/semantic-search",
+  "commit": "fff8b0c2e526880ebc93dd35caf45ca762b75fea",
+  "sha256": {
+    "cases.json": "a4d3b54b287b38355f01aa8a8662733005115756379835c215ca57b7fed23a70",
+    "README.md": "98a22a93761e6095b93d998371e4825c1d8640a70745be9e015b35ecebb5b83e",
+    "SHA256SUMS": "03d825e43e6d81469f9cae58b96b3f289a290cf98b64bbfe0216badf803840c3"
+  }
+}

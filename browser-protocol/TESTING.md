@@ -1,7 +1,7 @@
 # Layered recording checks
 
 1. Portable raw-JSON stdio vectors in conformance/, against both executable hosts. Each case
-   gets a private `CASSINI_LIBRARY_DIR`; a host that writes elsewhere stops the run
+   gets a private `ZIRMETO_LIBRARY_DIR`; a host that writes elsewhere stops the run
    (tests/test_library_isolation.py guards the real user Library). Includes
    null/type/lexical-number rules, nonfinite input, sequence, silence gaps, EOF, errors and WAV
    finalization. Swift additionally tests malformed/truncated/oversize native framing directly.
@@ -47,18 +47,18 @@ The independent-session capability adds `tests/independent-sessions.mjs`: two
 real Chromium WebRTC calls, separate native host connections and folders, both
 tabs muted and an explicitly private Pulse sink muted. It checks two isolated
 tones, media-clone deduplication, and one meeting continuing after the other's
-Stop. It requires CASSINI_ISOLATED_AUDIO=1 and validates the private Pulse socket
+Stop. It requires ZIRMETO_ISOLATED_AUDIO=1 and validates the private Pulse socket
 and sink before mutating them; it refuses to run against a desktop sound server.
 Use the GNOME private recording harness locally. Hosted CI starts its own server.
 Every test that un-mutes Chromium (`ignoreDefaultArgs: ['--mute-audio']`: `independent-sessions`, `worker-recovery`,
 `bfcache`) plays real tones and calls `requirePrivateAudio()` (`tests/support/private-audio.mjs`): it refuses to run
-without `CASSINI_ISOLATED_AUDIO=1` and a private Pulse socket, so it can never reach the desktop sound server.
+without `ZIRMETO_ISOLATED_AUDIO=1` and a private Pulse socket, so it can never reach the desktop sound server.
 `tests/test_audio_isolation.py` fails if any test un-mutes the browser without that guard. Locally, run them under `tests/private-audio.sh` (a private PulseAudio server with a null sink on its own socket;
 `tests/private-audio.sh --fetch` once unpacks the `pulseaudio` .deb into `~/.cache`, installing nothing and leaving a PipeWire desktop untouched),
 for example `npm run test:audible`; `npm test` already wraps `worker-recovery` and `bfcache` that way.
 The default audio writer/control bridge are test fixtures, not product hosts.
-CASSINI_NATIVE_HOST and CASSINI_CONTROL_NATIVE_HOST select actual app adapters;
-CASSINI_TEST_EXTENSION and PLAYWRIGHT_MODULE select a pinned installed extension
+ZIRMETO_NATIVE_HOST and ZIRMETO_CONTROL_NATIVE_HOST select actual app adapters;
+ZIRMETO_TEST_EXTENSION and PLAYWRIGHT_MODULE select a pinned installed extension
 and local Playwright. The generated launchers force all output into the private
 fixture Library. Failure artifacts keep recent control events and manifests.
 
@@ -74,6 +74,24 @@ their real writer boundary and read these same fixtures independently.
 
 D33 adds14 literal monotonic lifecycle vectors, checked by
 `python3 conformance/check-call-lifecycle.py` and adopted unchanged by both apps.
+D-1417 adds whole-tab lifecycle vectors (`conformance/control/whole-tab-lifecycle-vectors.json`,
+same checker): a `mode:"tab"` capture never stops for zero sources, a hang-up or a missing page,
+never falls back, and ends only on a closed tab or transport. `tests/test_whole_tab_lifecycle.py`
+shows the D33 and D52 call oracles fail them, and `extension/tests/whole-tab-service.test.cjs`
+checks the popup's whole-tab Start is independent with the microphone off only for an app that configured
+`whole-tab-service-v1` (otherwise, and with Zirmeto closed, it stays the direct native capture), and ends as
+`pageGone` (another address, a hash-route change, or either right after an in-page call change)
+or `tabClosed`, never as a loss, while an identical-address reload keeps recording. Closing the tab also ends the
+captured track in the offscreen document; the unit cases deliver that `ended` mid-drain, before `tabs.onRemoved` on a
+still-listed tab, and after the browser dropped the tab, and a still-open tab's ended track stays a loss.
+`tests/whole-tab-close.mjs` repeats the close with real Chromium tabCapture, the real offscreen document and the fixture
+writer, in the browser's own order and with `ended` forced first over CDP, and checks the native Stop is `tabClosed`
+with no `failureReason` and no failed tab source. The unit cases also return `pageState` to `present` on the browser's
+load completion after a reload of an unhooked page and at the next capture after a navigation, and keep a late offscreen
+error or ended track from ending a concurrent call recording or turning a draining Stop into a loss. The vectors'
+`admission` cases give the broker rule for the requestId-less `mode:"tab"` start (opt-in, microphone and captureLocal
+false, never claiming a pending ask, tab tracks only), checked by the same checker with mutants in
+`tests/test_whole_tab_lifecycle.py`. Neither proves an app's live spectrogram or timers.
 The actual loaded-extension independent-session test also reloads a live call,
 checks the original native connection/capture ID/folder and renewed PCM, closes
 another tab, and verifies explicit terminal reasons through the fixture writer.
@@ -348,7 +366,7 @@ The existing popup transport omits tabId from its legacy status requests (rather
 than sending a null reload target); explicit null remains an invalid scoped ID.
 The unpacked Chromium reload regression exercises this real popup/RPC pairing.
 
-The popup runs no timer. It refreshes when the worker pushes a change notice over its `cassini-popup`
+The popup runs no timer. It refreshes when the worker pushes a change notice over its `zirmeto-popup`
 port, and it inspects the meeting page (repair-on-open and the participant roster) only for the open check or
 a click on Check again (`fresh` status requests); `tests/support/popup-check.mjs` lets real-browser tests act as
 that person. Popup review regressions retain rejoin guidance across observed status refreshes,
@@ -419,7 +437,7 @@ WAV tracks, absence of a captured microphone, separate tone content, and normal
 Stop/finalization. It does not synthesize peers, page discovery, meeting inventory,
 or PCM messages. A graph or a connected control host alone cannot pass.
 
-CI's required `nextcloud-talk` job checks out a fixed Gocassini harness commit
+CI's required `nextcloud-talk` job checks out a fixed Nextcloud harness commit
 and its digest/app-checksum-locked NC34 baseline, creates a public room in a
 disposable full stack, runs the test, and preserves service logs, browser-owned
 navigation/relay events, page discovery, native messages and synthetic recording
@@ -542,6 +560,45 @@ No release, installed-worktree change, UI action or new graph/native capture pat
 D88 separates the frozen-evidence policy deadline from host scheduling. The actual worker/AppControl unit harness advances its virtual clock and invokes the registered publisher timer while repeated pings receive pongs; it must withdraw unchanged proof by 3000 ms, with refresh intervals at most 1000 ms. The real Chromium fixture still freezes the shipped MAIN collector, waits for unknown evidence, and verifies request-correlated pongs on the same native-control port before and after withdrawal. Its elapsed withdrawal value is diagnostic only; the existing packet timeout only guards a hang. No real media/security cases are skipped.
 
 
+## Worker pipeline lineage (D-1278, extension 0.2.41)
+
+`tests/rtc-evidence-pipelines.mjs` (in `npm test`) loads the extension and reads the
+shipped MAIN collector directly while real loopback RTC media flows. It models the two
+worker shapes current Google Meet uses for the microphone: a `MediaStreamTrackProcessor`
+readable transferred to a dedicated worker that writes a sent `MediaStreamTrackGenerator`
+(lowpass), and one that writes the encoded writable of a sender with no track (the
+WebAssembly encoder; genuine encoded frames come from a second, synthetic sender). Both
+must qualify, and closing the peers and stopping the microphone must report `ended`.
+A third case qualifies the encoded sender, then transfers 17 more live microphone clones
+into its worker (past the 16-track bound); closing every peer and stopping the 16 tracks
+the worker retained must not report `ended` while the seventeenth is live.
+Negatives keep real send and receive progress and must stay unqualified over several
+samples: the microphone and the sink in different workers, a synthetic track behind the
+processor, a disabled microphone (which then qualifies once enabled), a main-thread
+pipe, and a transfer list read through a getter. Waits are on collector reads with a
+failure-only bound. This is collector proof from a controlled model, not a live Meet
+session, worker publication or app admission; Meet's own scripts were read to derive
+the shapes, and no Meet page or account is used.
+
+## Service start budget (D-1401)
+
+`tests/test_service_budget.py` runs `conformance/control/run-service-budget.py`
+against the reference launcher `service-budget-fixture.py`: every
+`startupCrash`, `serviceBudgetCases` and `serviceBudgetLoops` vector in
+`host-lifecycle-vectors.json`, each attempt a fresh process on a private
+endpoint with a logical clock. The two loops are the D-1401 regressions: two
+installations that retire each other every 400 ms for 5 min (6 starts in 751
+attempts), and a service that crashes at startup every second for 5 min (6
+starts in 301 attempts). Neither relies on the reconnect budget or on any
+caller backing off. Four broken launchers must each fail on an admission:
+ignoring the answer, a budget per installation, a crash that does not count,
+and refusals that charge the budget. A fifth refuses correctly but replaces a
+newer-version record with a valid v1 one, and must fail the record check, which
+decides "newer" from the seeded record rather than the file left behind. The pass criterion is the admission count,
+not CPU or elapsed time: a refused attempt exits before initialization, so CPU
+follows admitted starts. `test_host_lifecycle.py` keeps an independent oracle
+for the same vectors. A real host passes when its launcher passes the runner.
+
 ## D73 Web Audio baseline: automatic admission stays negative
 
 `npm run test:webaudio` runs the same five passive-media cases included in
@@ -567,3 +624,60 @@ unit cases run in npm test, including virtual hang-guard cleanup. The real idle
 and Linux retained-native cases keep their document/hook/handshake, session
 identity, no-Stop/no-loss and non-silent PCM assertions. No polling sleep or
 wall-clock elapsed pass criterion remains in this fixture.
+
+## Simple call signals contract (`calls-v2`, D-1441)
+
+`tests/test_calls_v2.py` runs the oracles in `conformance/calls/` against their literal
+vectors: which frame URLs get the call hook (`origin-vectors.json`), the extension's
+callStarted/callEnded timelines including mute and silence that must change nothing
+(`producer-vectors.json`), and the desktop policy with the reload hold, snapshot
+reconciliation of a call that ended while disconnected, false-start discard, user
+Stop/Discard held across the browser and PipeWire routes, and GNOME's PipeWire
+fallback and its hand-off to a late hook (`policy-vectors.json`). It also checks the
+built-in site list against its schema and grammar and the new wire shapes against
+`schemas/`, including both popup Start forms. This proves the contract is self-consistent. It does not prove that the
+extension or either app implements it: they adopt it by running the same inputs
+against their own code, and the real Nextcloud Talk gate keeps checking recordings.
+
+D-1405 host and broker lifecycle vectors (`conformance/control/lifecycle.py LAUNCHER`,
+SPEC-CONTROL.md "Lifecycle conformance runner") start real service and client processes of
+two installation identities on a private socket and directory, never the user's running
+app. Pass conditions are counts and identities: the `start` and `admitted` lines in the
+start log, the endpoint-derived budget record's admissions and pending start around a
+losing start, the service `instance` every probe sees, and each client's outcome. The
+control and audio native hosts are separate client kinds. Clients
+rotate through every pair of client kind and installation, the whole rotation at least once
+however short the run, and convergence runs once with each installation owning the
+service. The 60 s and 45 s durations are how long the stimulus runs, not elapsed-time
+assertions; every launcher command, including a second `service` start deciding its
+election and `quit` returning once the service has ended, is waited on as a process exit
+with a failure-only bound, never a fixed observation window. Both launchers wait on events
+too: a starting client blocks on the service's stdout pipe, which the service closes once
+it listens or is refused and which ends empty when it loses the election or crashes; `quit`
+blocks until the service process is gone (the reference launcher on the `flock` the service
+holds for life, the portable one on end-of-file of the quit connection after the service's
+`bye`). Each such wait has a bound that fails the command. `tests/test_lifecycle.py` runs
+short versions against the reference launcher and nine broken launchers (a client that
+retires another installation's service; one that does so only from the watcher; only
+from the audio host; only installation A's clients doing so; a second start that takes the
+endpoint; one that takes it only after a delay; a start that charges the budget before its
+election, which logs no admission when it loses; a client that replaces a service of
+another protocol; starts that ignore the budget), each of which must fail its own case. It
+also shows the audio-host and early-charge launchers would pass with the audio host folded
+into another kind or with the record check removed, and checks the budget bound
+against `service_budget.py`; CI also runs the literal durations against the reference
+launcher. The runner opens no IPC and sends no Unix-only signal, and
+`tests/test_lifecycle_portable.py` drives a launcher built on `multiprocessing.connection`
+(Unix socket, or named pipe on Windows) through convergence, incumbent and mismatch on
+Linux and, in `.github/workflows/lifecycle-windows.yml`, on Windows. A product host proves
+the rules only when its own launcher passes: GNOME first, then macOS and Windows.
+
+## D124 pairing
+
+`npm test` runs the private independent-session fixture with preferred registrations
+and again with only legacy registrations. Both disconnect control during capture,
+require a fresh snapshot with both sessions, check the folders and stop each tab.
+The VM tests also count native commands and reject replay on transport loss.
+For desktop adapters, use the matching protocol pin and the new `ZIRMETO_*`
+environment variables. Verify both extension generations against each dual-registered
+desktop before retiring the old builds.

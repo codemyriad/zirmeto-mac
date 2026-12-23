@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Generate Cassini/Theme/CassiniTokens.swift from vendored brand/tokens.json."""
+"""Generate Zirmeto/Theme/ZirmetoTokens.swift from vendored brand/tokens.json."""
 from __future__ import annotations
 
 import argparse
@@ -19,7 +19,7 @@ def camel_case(token_id: str) -> str:
 
 
 def render_swift(root: Path = ROOT) -> str:
-    brand_dir = root / 'Cassini/Resources/Brand'
+    brand_dir = root / 'Zirmeto/Resources/Brand'
     tokens_path = brand_dir / 'tokens.json'
     upstream_path = brand_dir / 'UPSTREAM.json'
 
@@ -50,7 +50,7 @@ def render_swift(root: Path = ROOT) -> str:
 
     version = doc.get('version', '')
     source = doc.get('source', {})
-    canvas = source.get('canvas', 'Cassini talk alignment')
+    canvas = source.get('canvas', 'Zirmeto alignment')
     sheet = source.get('sheet', 'project/ui/tokens.css')
     decisions_up_to = source.get('decisionsUpTo', '')
 
@@ -90,7 +90,7 @@ def render_swift(root: Path = ROOT) -> str:
         'import CryptoKit',
         'import SwiftUI',
         '',
-        'enum CassiniTokens {',
+        'enum ZirmetoTokens {',
         '    static let upstreamRepository = "cassini-ux"',
         '    static let upstreamPath = "brand/tokens.json"',
         f'    static let upstreamCommit = "{commit}"',
@@ -102,13 +102,13 @@ def render_swift(root: Path = ROOT) -> str:
         '        let light: String',
         '        let dark: String',
         '',
-        '        var lightRGB: UInt32 { CassiniTokens.parseRGB24(light) }',
-        '        var darkRGB: UInt32 { CassiniTokens.parseRGB24(dark) }',
-        '        var nsColor: NSColor { CassiniTokens.dynamicSRGB(light: light, dark: dark) }',
+        '        var lightRGB: UInt32 { ZirmetoTokens.parseRGB24(light) }',
+        '        var darkRGB: UInt32 { ZirmetoTokens.parseRGB24(dark) }',
+        '        var nsColor: NSColor { ZirmetoTokens.dynamicSRGB(light: light, dark: dark) }',
         '        var color: Color { Color(nsColor: nsColor) }',
         '',
         '        func resolvedNSColor(dark isDark: Bool) -> NSColor {',
-        '            CassiniTokens.parseSRGB(isDark ? dark : light)',
+        '            ZirmetoTokens.parseSRGB(isDark ? dark : light)',
         '        }',
         '    }',
         '',
@@ -290,7 +290,7 @@ def render_swift(root: Path = ROOT) -> str:
         '              let upstreamData = try? Data(contentsOf: upstreamURL) else {',
         '            return ["brandTokensSynced": false, "brandTokensRejectsDrift": false]',
         '        }',
-        '        let synced = entries.count == 53 && verifySync(tokensData: tokensData, upstreamData: upstreamData)',
+        f'        let synced = entries.count == {len(active_tokens)} && verifySync(tokensData: tokensData, upstreamData: upstreamData)',
         '        var driftedLight = entries',
         '        driftedLight[0] = Entry(id: driftedLight[0].id, swiftName: driftedLight[0].swiftName, light: driftedLight[0].dark, dark: driftedLight[0].dark)',
         '        var driftedDark = entries',
@@ -314,10 +314,10 @@ def render_swift(root: Path = ROOT) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--check', action='store_true', help='Fail if CassiniTokens.swift differs from generated output')
+    parser.add_argument('--check', action='store_true', help='Fail if ZirmetoTokens.swift differs from generated output')
     args = parser.parse_args()
 
-    swift_path = ROOT / 'Cassini/Theme/CassiniTokens.swift'
+    swift_path = ROOT / 'Zirmeto/Theme/ZirmetoTokens.swift'
     expected = render_swift(ROOT)
     if args.check:
         if not swift_path.is_file():
@@ -325,10 +325,10 @@ def main() -> int:
         actual = swift_path.read_text(encoding='utf-8')
         if actual != expected:
             raise SystemExit(
-                f'{swift_path} is out of date with Cassini/Resources/Brand/tokens.json; '
+                f'{swift_path} is out of date with Zirmeto/Resources/Brand/tokens.json; '
                 'run python3 scripts/generate-brand-tokens.py'
             )
-        print('CassiniTokens.swift matches generated output byte-for-byte')
+        print('ZirmetoTokens.swift matches generated output byte-for-byte')
         return 0
 
     swift_path.parent.mkdir(parents=True, exist_ok=True)

@@ -2,6 +2,6 @@
 import Foundation
 
 /// Fixture-only transport, not the production installer API.
-@objc(CassiniBrowserSetupProbe) public protocol BrowserSetupProbeProtocol {
+@objc(ZirmetoBrowserSetupProbe) public protocol BrowserSetupProbeProtocol {
     func probe(home: String, port: UInt16, reply: @escaping @Sendable (String) -> Void)
 }

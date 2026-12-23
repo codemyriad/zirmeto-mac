@@ -1,0 +1,1028 @@
+diff --git a/ggml/cmake/common.cmake b/ggml/cmake/common.cmake
+--- a/ggml/cmake/common.cmake
++++ b/ggml/cmake/common.cmake
+@@ -38,7 +38,7 @@ function(ggml_get_system_arch)
+         (NOT CMAKE_OSX_ARCHITECTURES AND NOT CMAKE_GENERATOR_PLATFORM_LWR AND
+             CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm.*|ARM64)$"))
+         set(GGML_SYSTEM_ARCH "ARM" PARENT_SCOPE)
+-    elseif (CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64" OR
++    elseif (CMAKE_OSX_ARCHITECTURES MATCHES "^x86_64h?$" OR
+             CMAKE_GENERATOR_PLATFORM_LWR MATCHES "^(x86_64|i686|amd64|x64|win32)$" OR
+             (NOT CMAKE_OSX_ARCHITECTURES AND NOT CMAKE_GENERATOR_PLATFORM_LWR AND
+             CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|i686|AMD64|amd64)$"))
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -450,6 +450,11 @@
+ # ggml's CMake declares its own warning flags; let it.
+ add_subdirectory(ggml)
+
++# Keep AVX2 and FMA confined to the Haswell subtype selected by dyld.
++if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64h")
++  include("${CMAKE_CURRENT_SOURCE_DIR}/zirmeto-inference/cmake/AppleIntel.cmake")
++endif()
++
+ # -----------------------------------------------------------------------------
+ # Subdirs
+ # -----------------------------------------------------------------------------
+diff --git a/ggml/src/CMakeLists.txt b/ggml/src/CMakeLists.txt
+index 74ddb51c..5b9e22f0 100644
+--- a/ggml/src/CMakeLists.txt
++++ b/ggml/src/CMakeLists.txt
+@@ -492,7 +492,15 @@ if (GGML_CPU_ALL_VARIANTS)
+     elseif (GGML_CPU_ARM_ARCH)
+         message(FATAL_ERROR "Cannot use both GGML_CPU_ARM_ARCH and GGML_CPU_ALL_VARIANTS")
+     endif()
+-    if (GGML_SYSTEM_ARCH STREQUAL "x86")
++    if (GGML_SYSTEM_ARCH STREQUAL "x86" AND ZIRMETO_CPU_VARIANTS)
++        # One portable module plus the ISA tiers used by the speech kernels.
++        # ggml scores CPUID and XCR0 before registering the selected module.
++        ggml_add_cpu_backend_variant(x64)
++        ggml_add_cpu_backend_variant(sandybridge SSE42 AVX)
++        ggml_add_cpu_backend_variant(haswell SSE42 AVX F16C FMA AVX2 BMI2)
++        ggml_add_cpu_backend_variant(alderlake SSE42 AVX F16C FMA AVX2 BMI2 AVX_VNNI)
++        ggml_add_cpu_backend_variant(cascadelake SSE42 AVX F16C FMA AVX2 BMI2 AVX512 AVX512_VNNI)
++    elseif (GGML_SYSTEM_ARCH STREQUAL "x86")
+         ggml_add_cpu_backend_variant(x64)
+         ggml_add_cpu_backend_variant(sse42              SSE42)
+         ggml_add_cpu_backend_variant(sandybridge        SSE42 AVX)
+diff --git a/ggml/src/ggml-cpu/tiled/tiled.cpp b/ggml/src/ggml-cpu/tiled/tiled.cpp
+index 77e1a99..6943055 100644
+--- a/ggml/src/ggml-cpu/tiled/tiled.cpp
++++ b/ggml/src/ggml-cpu/tiled/tiled.cpp
+@@ -1,5 +1,8 @@
+ #include "tiled.h"
+ #include "tiled-kernel.h"
++#if defined(ZI_AVX2_QK)
++#include "qk-matmul.h"
++#endif
+
+ #include "ggml-cpu-impl.h"
+ #include "ggml-cpu.h"
+@@ -537,9 +540,16 @@ static void tiled_unpack_src0(const block_iq1_m * rows, int64_t row_stride, int
+ // unpack src1 tile from q8_K rows. num_k = K-blocks per row: each row decodes num_k consecutive
+ // source blocks (rows[r][kblk + slab]) into the tile at row stride num_k*256, so each activation
+ // row is one long stream. num_k=1 is the standard single-slab path (byte-identical to before).
++template <int SUBBLK, bool HAS_MIN>
+ static void tiled_unpack_src1_q8_K(const block_q8_K * const * rows, int n_rows, tiled_tile_src1 * tile,
+                                    int kblk, int num_k) {
+     GGML_ASSERT(n_rows <= TILED_TILE_ROWS);
++#if defined(ZI_AVX2_QK)
++    if constexpr (SUBBLK == 32 && HAS_MIN) {
++        zirmeto::pack_q8(rows, n_rows, tile, kblk, num_k);
++        return;
++    }
++#endif
+     const int n_padded = (n_rows + TILED_MICRO - 1) & ~(TILED_MICRO - 1);
+     const int bs_stride = (num_k == 1) ? TILED_TILE_ROWS : TILED_MICRO;
+     const int n16 = TILED_TILE_K / TILED_MICRO;
+@@ -754,6 +764,20 @@ static void tiled_store_window_scatter(const float * buf, int n_src0, int n_src1
+ }
+
+
++template <int SUBBLK, bool HAS_MIN, int BIAS, bool ACTBIAS>
++static inline void tiled_run_rows(const tiled_tile_src0 & src0, const tiled_tile_src1 & src1,
++                                  int i0, int j0, int num_k, int slab, float * buf, int stride, int rows) {
++#if defined(ZI_AVX2_QK)
++    if constexpr (SUBBLK == 32 && HAS_MIN) {
++        static_assert(BIAS == 0 && !ACTBIAS, "expected unsigned Q4_K or Q5_K weights");
++        zirmeto::mul_qk(src0, src1, i0, j0, num_k, slab, buf, stride, rows);
++        return;
++    }
++#endif
++    GGML_UNUSED(rows);
++    tiled_run_microtile<SUBBLK, HAS_MIN, BIAS, ACTBIAS>(src0, src1, i0, j0, num_k, slab, buf, stride);
++}
++
+ // one (g, k) macrotile: zero the acc window, sweep K in 256 element slabs, scatter the result rows
+ // rows points at this k window's routed src1 rows, row r at its base block
+ template <typename B, int SUBBLK, bool HAS_MIN, int BIAS, bool ACTBIAS>
+@@ -772,8 +796,8 @@ static void tiled_mmid_gemm_window(struct ggml_tensor * dst, const struct ggml_t
+     const int64_t src0_stride = src0->nb[1] / src0_bs;
+
+     // the window is at most TILED_MMID_GROUP x TILED_TILE_K, so zero only that region of acc
+-    for (int64_t i = 0; i < n_src0; i++) {
+-        memset(&ws->acc[i * TILED_TILE_ROWS], 0, nrows * sizeof(float));
++    for (int64_t i = 0; i < GGML_PAD(n_src0, TILED_MICRO); i++) {
++        memset(&ws->acc[i * TILED_TILE_ROWS], 0, GGML_PAD(nrows, TILED_MICRO) * sizeof(float));
+     }
+
+     // scattered writeback: column m goes to its routed dst row; r * nb[0] is the window row offset
+@@ -792,7 +816,7 @@ static void tiled_mmid_gemm_window(struct ggml_tensor * dst, const struct ggml_t
+             const int kstart = (int) (k0 / TILED_TILE_K);
+             // activation: one 16-row band (nrows <= 16). Unpack the whole k_extent chunk (all
+             // slabs) so each activation row is a long stream, then repack each slab in place
+-            tiled_unpack_src1_q8_K(rows, nrows, &ws->src1, kstart, num_k);
++            tiled_unpack_src1_q8_K<SUBBLK, HAS_MIN>(rows, nrows, &ws->src1, kstart, num_k);
+             // repack the whole k_extent chunk in place: num_k slabs x 4 tiles, 16 rows, row stride num_k*256
+             tiled_repack_src1(&ws->src1, 0, num_k, ACTBIAS);
+             // weight groups (16 at a time): unpack the k_extent chunk of the group (the long per-row
+@@ -804,7 +828,7 @@ static void tiled_mmid_gemm_window(struct ggml_tensor * dst, const struct ggml_t
+                 tiled_repack_src0<SUBBLK>(&ws->src0, n0, num_k, BIAS, ACTBIAS);
+                 float * buf = ws->acc + (ir0 - r) * TILED_TILE_ROWS;
+                 for (int slab = 0; slab < num_k; slab++) {
+-                    tiled_run_microtile<SUBBLK, HAS_MIN, BIAS, ACTBIAS>(ws->src0, ws->src1, 0, 0, num_k, slab, buf, TILED_TILE_ROWS);
++                    tiled_run_rows<SUBBLK, HAS_MIN, BIAS, ACTBIAS>(ws->src0, ws->src1, 0, 0, num_k, slab, buf, TILED_TILE_ROWS, n0);
+                 }
+             }
+         }
+@@ -814,15 +838,15 @@ static void tiled_mmid_gemm_window(struct ggml_tensor * dst, const struct ggml_t
+             const int kblk = (int) (ib / TILED_TILE_K);
+             tiled_unpack_src0((const B *) (src0_cur + r * src0->nb[1] + kblk * src0_bs), src0_stride, n_src0, &ws->src0, 1);
+             tiled_repack_src0<SUBBLK>(&ws->src0, n_src0, 1, BIAS, ACTBIAS);
+-            tiled_unpack_src1_q8_K(rows, nrows, &ws->src1, kblk, 1);
++            tiled_unpack_src1_q8_K<SUBBLK, HAS_MIN>(rows, nrows, &ws->src1, kblk, 1);
+             // 16x16 microtiles sweeping the window; repack each src1 band just-in-time
+             // (j0-outer) so only the bands actually used are repacked and each is L1-hot
+             for (int64_t ir1 = 0; ir1 < nrows; ir1 += TILED_MICRO) {
+                 tiled_repack_src1(&ws->src1, (int) ir1, 1, ACTBIAS);
+                 for (int64_t ir0 = r; ir0 < r_end; ir0 += TILED_MICRO) {
+-                    tiled_run_microtile<SUBBLK, HAS_MIN, BIAS, ACTBIAS>(ws->src0, ws->src1,
++                    tiled_run_rows<SUBBLK, HAS_MIN, BIAS, ACTBIAS>(ws->src0, ws->src1,
+                         (int) (ir0 - r), (int) ir1, 1, 0,
+-                        ws->acc, TILED_TILE_ROWS);
++                        ws->acc, TILED_TILE_ROWS, n_src0);
+                 }
+             }
+         }
+@@ -969,8 +993,11 @@ static void ggml_compute_forward_mul_mat_tiled_one_chunk(
+             int64_t iir0_end = MIN(iir0 + TILE, ir0_end);
+             const int n_src0 = (int) (iir0_end - iir0);
+
+-            // result buffer zeroed once per macrotile
+-            memset(ws->acc, 0, (size_t)TILED_TILE_ROWS * TILED_TILE_ROWS * sizeof(float));
++            // Each microkernel reads and writes a full 16x16 tile, including the
++            // padded edges. Keep this window compact for short utterances.
++            const int stride = GGML_PAD(n_src1, TILED_MICRO);
++            const int padded_rows = GGML_PAD(n_src0, TILED_MICRO);
++            memset(ws->acc, 0, (size_t) padded_rows * stride * sizeof(float));
+
+             if (n_src1 <= TILED_MICRO) {
+                 // narrow path: if we have few enough rows, we're memory bound
+@@ -981,7 +1008,7 @@ static void ggml_compute_forward_mul_mat_tiled_one_chunk(
+                     const int kstart = (int) (k0 / TILED_TILE_K);
+                     // activation: one 16-row band (n_src1 <= 16). Unpack the whole k_extent chunk
+                     // (all slabs) so each activation row is a long stream, then repack each slab in place
+-                    tiled_unpack_src1_q8_K(rows, n_src1, &ws->src1, kstart, num_k);
++                    tiled_unpack_src1_q8_K<SUBBLK, HAS_MIN>(rows, n_src1, &ws->src1, kstart, num_k);
+                     // repack the whole k_extent chunk in place, if kernel wants to: num_k slabs x 4 tiles, 16 rows, row stride num_k*256
+                     tiled_repack_src1(&ws->src1, 0, num_k, ACTBIAS);
+                     // weight groups: unpack the k_extent chunk of each 16-row group (the long per-row
+@@ -991,9 +1018,9 @@ static void ggml_compute_forward_mul_mat_tiled_one_chunk(
+                         const B * wbase = (const B *) (src0_row + ir0 * nb01 + kstart * src0_bs);
+                         tiled_unpack_src0(wbase, src0_stride, n0, &ws->src0, num_k);
+                         tiled_repack_src0<SUBBLK>(&ws->src0, n0, num_k, BIAS, ACTBIAS);
+-                        float * buf = ws->acc + (ir0 - iir0) * TILED_TILE_ROWS;
++                        float * buf = ws->acc + (ir0 - iir0) * stride;
+                         for (int slab = 0; slab < num_k; slab++) {
+-                            tiled_run_microtile<SUBBLK, HAS_MIN, BIAS, ACTBIAS>(ws->src0, ws->src1, 0, 0, num_k, slab, buf, TILED_TILE_ROWS);
++                            tiled_run_rows<SUBBLK, HAS_MIN, BIAS, ACTBIAS>(ws->src0, ws->src1, 0, 0, num_k, slab, buf, stride, n0);
+                         }
+                     }
+                 }
+@@ -1003,21 +1030,21 @@ static void ggml_compute_forward_mul_mat_tiled_one_chunk(
+                     const int kblk = (int) (ib / TILE);
+                     tiled_unpack_src0((const B *) (src0_row + iir0 * nb01 + kblk * src0_bs), src0_stride, n_src0, &ws->src0, 1);
+                     tiled_repack_src0<SUBBLK>(&ws->src0, n_src0, 1, BIAS, ACTBIAS);
+-                    tiled_unpack_src1_q8_K(rows, n_src1, &ws->src1, kblk, 1);
++                    tiled_unpack_src1_q8_K<SUBBLK, HAS_MIN>(rows, n_src1, &ws->src1, kblk, 1);
+
+                     // 16x16 microtiles sweeping the window; repack each src1 band before first use
+                     for (int64_t ir1 = iir1; ir1 < iir1_end; ir1 += MICRO) {
+                         tiled_repack_src1(&ws->src1, (int) (ir1 - iir1), 1, ACTBIAS);
+                         for (int64_t ir0 = iir0; ir0 < iir0_end; ir0 += MICRO) {
+-                            tiled_run_microtile<SUBBLK, HAS_MIN, BIAS, ACTBIAS>(ws->src0, ws->src1,
++                            tiled_run_rows<SUBBLK, HAS_MIN, BIAS, ACTBIAS>(ws->src0, ws->src1,
+                                 (int) (ir0 - iir0), (int) (ir1 - iir1), 1, 0,
+-                                ws->acc, TILED_TILE_ROWS);
++                                ws->acc, stride, n_src0);
+                         }
+                     }
+                 }
+             }
+             // write acc back out from L2 to main memory
+-            tiled_store_window(ws->acc, n_src0, n_src1, TILED_TILE_ROWS,
++            tiled_store_window(ws->acc, n_src0, n_src1, stride,
+                                (float *) (dst_col + iir0 * nb0 + i11 * nb1), nb1 / nb0);
+         }
+         iir1 = iir1_end;
+@@ -1057,7 +1084,6 @@ static void ggml_compute_forward_mul_mat_tiled_driver(
+     if (src1->type != vec_dot_type) {
+         char * wdata = (char *) params->wdata;
+
+-        const size_t nbw0 = ggml_type_size(vec_dot_type);
+         const size_t nbw1 = ggml_row_size(vec_dot_type, ne10);
+         const size_t nbw2 = nbw1*ne11;
+         const size_t nbw3 = nbw2*ne12;
+@@ -1067,13 +1093,11 @@ static void ggml_compute_forward_mul_mat_tiled_driver(
+
+         for (int64_t i13 = 0; i13 < ne13; ++i13) {
+             for (int64_t i12 = 0; i12 < ne12; ++i12) {
+-                for (int64_t i11 = 0; i11 < ne11; ++i11) {
+-                    size_t bs = ggml_blck_size(vec_dot_type);
+-                    int64_t ne10_block_start = (ith * ne10/bs) / nth;
+-                    int64_t ne10_block_end   = ((ith + 1) * ne10/bs) / nth;
+-                    from_float((float *)((char *) src1->data + i13*src1->nb[3] + i12*src1->nb[2] + i11*src1->nb[1] + ne10_block_start*bs*src1->nb[0]),
+-                               (void *)               (wdata + i13*nbw3 + i12*nbw2 + i11*nbw1 + ne10_block_start*nbw0),
+-                               (ne10_block_end - ne10_block_start) * bs);
++                // With K=768 there are only three blocks, but many frames.
++                // Keep one writer per row and distribute complete frames.
++                for (int64_t i11 = ith * ne11 / nth; i11 < (ith + 1) * ne11 / nth; ++i11) {
++                    from_float((float *)((char *) src1->data + i13*src1->nb[3] + i12*src1->nb[2] + i11*src1->nb[1]),
++                               wdata + i13*nbw3 + i12*nbw2 + i11*nbw1, ne10);
+                 }
+             }
+         }
+@@ -1107,6 +1131,14 @@ static void ggml_compute_forward_mul_mat_tiled_driver(
+         nchunk1 = (nr1 + chunk_size - 1) / chunk_size;
+     }
+
++    // Most speech matrices have many output channels and at most one
++    // window of frames. Keep frames together so each weight is unpacked
++    // only once. Use full 16-row microtiles and balance workers.
++    if (nr1 > 0 && nr1 <= TILED_TILE_ROWS && nr0 >= nth * 64 && nr0 % (nth * 64) == 0) {
++        nchunk0 = nr0 / 64;
++        nchunk1 = 1;
++    }
++
+     // The number of elements in each chunk
+     const int64_t dr0 = (nr0 + nchunk0 - 1) / nchunk0;
+     const int64_t dr1 = (nr1 + nchunk1 - 1) / nchunk1;
+diff --git a/zirmeto-inference/cmake/AppleIntel.cmake b/zirmeto-inference/cmake/AppleIntel.cmake
+new file mode 100644
+--- /dev/null
++++ b/zirmeto-inference/cmake/AppleIntel.cmake
+@@ -0,0 +1,17 @@
++# The app links the CPU backend statically into one dylib per architecture.
++# -arch x86_64h already enables AVX2, FMA, F16C and BMI2 in Apple Clang.
++set(zi_intel_root "${CMAKE_CURRENT_LIST_DIR}/..")
++target_include_directories(ggml-cpu PRIVATE "${zi_intel_root}/cpu" "${zi_intel_root}/cpu/x86_64")
++target_sources(ggml-cpu PRIVATE "${zi_intel_root}/cpu/x86_64/conv0.cpp")
++target_compile_definitions(ggml-cpu PRIVATE ZI_AVX2_QK ZI_CONV0 ZI_APPLE_INTEL ZI_F32_ROWS ZI_Q8_K)
++set_source_files_properties("${zi_intel_root}/cpu/x86_64/conv0.cpp" TARGET_DIRECTORY ggml-cpu
++  PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
++
++if(ZI_KERNEL_TESTS)
++  add_executable(check-cohere-kernels "${zi_intel_root}/tests/x86_64.cpp")
++  set_target_properties(check-cohere-kernels PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
++  target_compile_features(check-cohere-kernels PRIVATE cxx_std_17)
++  target_compile_definitions(check-cohere-kernels PRIVATE ZI_APPLE_INTEL ZI_TEST_Q8_K)
++  target_include_directories(check-cohere-kernels PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ggml/src")
++  target_link_libraries(check-cohere-kernels PRIVATE ggml-cpu ggml-base)
++endif()
+diff --git a/zirmeto-inference/cpu/f32-matmul.h b/zirmeto-inference/cpu/f32-matmul.h
+new file mode 100644
+--- /dev/null
++++ b/zirmeto-inference/cpu/f32-matmul.h
+@@ -0,0 +1,70 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++// Included by ggml-cpu.c after vec.h. Nano's CTC projection and word
++// boundary head have output row counts which tinyBLAS cannot tile. Reuse
++// each weight vector for three frames, preserving ggml_vec_dot_f32's
++// accumulator lanes, FMA order and final horizontal reduction.
++static bool zi_mul_f32_rows(const struct ggml_compute_params * params, struct ggml_tensor * dst) {
++    const struct ggml_tensor * a = dst->src[0];
++    const struct ggml_tensor * b = dst->src[1];
++    const int64_t k = a->ne[0], m = a->ne[1], n = b->ne[1];
++    if ((k != 768 && k != 1280) || m < 256 || m % 4 == 0 || n < 3 ||
++        b->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 ||
++        !ggml_is_matrix(a) || !ggml_is_matrix(b) || !ggml_is_contiguous(a) ||
++        !ggml_is_contiguous(b) || !ggml_is_contiguous(dst)) {
++        return false;
++    }
++
++    const float * x = (const float *) a->data;
++    const float * y = (const float *) b->data;
++    float * z = (float *) dst->data;
++
++    // Four vector accumulators per result. AVX2 has 16 registers,
++    // AVX-512 and AArch64 have 32.
++#if defined(__AVX512F__) || defined(__aarch64__)
++    enum { rows = 2 };
++#else
++    enum { rows = 1 };
++#endif
++    const int64_t block = 16;
++    for (int64_t start = params->ith * block; start < m; start += params->nth * block) {
++        const int64_t end = MIN(start + block, m);
++        int64_t frame = 0;
++        for (; frame + 3 <= n; frame += 3) {
++            int64_t row = start;
++            for (; row + rows <= end; row += rows) {
++                GGML_F32_VEC sums[rows][3][GGML_F32_ARR] = {0};
++                for (int64_t l = 0; l < k; l += GGML_F32_STEP) {
++                    for (int p = 0; p < GGML_F32_ARR; ++p) {
++                        const int64_t off = l + p * GGML_F32_EPR;
++                        for (int r = 0; r < rows; ++r) {
++                            const GGML_F32_VEC w = GGML_F32_VEC_LOAD(x + (row + r) * k + off);
++                            for (int f = 0; f < 3; ++f) {
++                                const GGML_F32_VEC v = GGML_F32_VEC_LOAD(y + (frame + f) * k + off);
++                                sums[r][f][p] = GGML_F32_VEC_FMA(sums[r][f][p], w, v);
++                            }
++                        }
++                    }
++                }
++                for (int r = 0; r < rows; ++r) {
++                    for (int f = 0; f < 3; ++f) {
++                        GGML_F32_VEC * lanes = sums[r][f];
++                        GGML_F32_VEC_REDUCE(z[(frame + f) * m + row + r], lanes);
++                    }
++                }
++            }
++            if (row < end) {
++                for (int f = 0; f < 3; ++f) {
++                    ggml_vec_dot_f32((int) k, z + (frame + f) * m + row, 0, x + row * k, 0, y + (frame + f) * k, 0, 1);
++                }
++            }
++        }
++        for (; frame < n; ++frame) {
++            for (int64_t row = start; row < end; ++row) {
++                ggml_vec_dot_f32((int) k, z + frame * m + row, 0, x + row * k, 0, y + frame * k, 0, 1);
++            }
++        }
++    }
++    return true;
++}
+diff --git a/zirmeto-inference/cpu/q8-k.h b/zirmeto-inference/cpu/q8-k.h
+new file mode 100644
+--- /dev/null
++++ b/zirmeto-inference/cpu/q8-k.h
+@@ -0,0 +1,87 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++#include "ggml-quants.h"
++#include <float.h>
++#include <math.h>
++#include <string.h>
++#if defined(__AVX2__)
++#include <immintrin.h>
++#endif
++
++// The scale depends on the sign of the first largest magnitude. Compare
++// positive and negative IEEE-754 encodings separately to give the compiler
++// two vectorizable unsigned reductions. Leave ties to the original routine.
++static void zi_quantize_q8_K(const float * GGML_RESTRICT x, void * GGML_RESTRICT dst, int64_t k) {
++    block_q8_K * y = (block_q8_K *) dst;
++    GGML_ASSERT(k % QK_K == 0);
++    for (; k > 0; k -= QK_K, x += QK_K, ++y) {
++        uint32_t negative = 0, positive = 0;
++        for (int j = 0; j < QK_K; ++j) {
++            uint32_t bits;
++            memcpy(&bits, x + j, sizeof(bits));
++            negative = MAX(negative, bits);
++            bits ^= 0x80000000u;
++            positive = MAX(positive, bits);
++        }
++        // The larger of the two has its sign bit set. Undo the positive
++        // reduction's sign flip before converting the winning bits back.
++        const uint32_t bits = negative > positive ? negative : positive ^ 0x80000000u;
++        float peak;
++        memcpy(&peak, &bits, sizeof(peak));
++        if (negative == positive || !isfinite(peak) || fabsf(peak) < FLT_MIN * 128) {
++            quantize_row_q8_K_ref(x, y, QK_K);
++            continue;
++        }
++        const float scale = -127.0f / peak;
++#if defined(__AVX2__)
++        // Round to the nearest integer like the unfused ggml-base conversion.
++        const __m256 factor = _mm256_set1_ps(scale);
++        for (int j = 0; j < QK_K; j += 128) {
++            __m256i sums[4];
++            for (int g = 0; g < 4; ++g) {
++                const int offset = j + g * 32;
++                __m256i values[4];
++                for (int t = 0; t < 4; ++t) {
++                    const __m256 v = _mm256_loadu_ps(x + offset + t * 8);
++                    values[t] = _mm256_cvtps_epi32(_mm256_mul_ps(v, factor));
++                }
++                const __m256i a = _mm256_packs_epi32(values[0], values[1]);
++                const __m256i b = _mm256_packs_epi32(values[2], values[3]);
++                const __m256i bytes = _mm256_packs_epi16(a, b);
++                const __m256i order = _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7);
++                _mm256_storeu_si256((__m256i *)(y->qs + offset), _mm256_permutevar8x32_epi32(bytes, order));
++
++                // Before the permutation each half contains eight codes
++                // from each 16-code group. Bias to unsigned for VPSADBW.
++                const __m256i biased = _mm256_xor_si256(bytes, _mm256_set1_epi8(-128));
++                sums[g] = _mm256_sad_epu8(biased, _mm256_setzero_si256());
++            }
++            // Each eight-byte sum fits in a short with zero upper bits.
++            // Two packs discard the zero lanes of the 64-bit SAD results.
++            const __m256i ab = _mm256_packs_epi32(sums[0], sums[1]);
++            const __m256i cd = _mm256_packs_epi32(sums[2], sums[3]);
++            const __m256i both = _mm256_packs_epi32(ab, cd);
++            const __m128i total = _mm_add_epi16(_mm256_castsi256_si128(both), _mm256_extracti128_si256(both, 1));
++            _mm_storeu_si128((__m128i *)(y->bsums + j / 16), _mm_sub_epi16(total, _mm_set1_epi16(16 * 128)));
++        }
++#else
++        // Keep the original nearest_int operation on Arm, including the
++        // compiler's choice of whether to fuse its multiply and add.
++        for (int j = 0; j < QK_K; ++j) {
++            const float scaled = scale * x[j];
++            const float rounded = scaled + 12582912.0f;
++            int32_t value;
++            memcpy(&value, &rounded, sizeof(value));
++            value = (value & 0x007fffff) - 0x00400000;
++            y->qs[j] = MIN(127, value);
++        }
++        for (int j = 0; j < QK_K / 16; ++j) {
++            int sum = 0;
++            for (int t = 0; t < 16; ++t) sum += y->qs[16 * j + t];
++            y->bsums[j] = sum;
++        }
++#endif
++        y->d = 1.0f / scale;
++    }
++}
+diff --git a/zirmeto-inference/cpu/x86_64/conv0.cpp b/zirmeto-inference/cpu/x86_64/conv0.cpp
+new file mode 100644
+--- /dev/null
++++ b/zirmeto-inference/cpu/x86_64/conv0.cpp
+@@ -0,0 +1,46 @@
++#include "../conv0.h"
++#include <cmath>
++
++// Cohere's single-channel 3x3 pre-encoder. Each row of cols is one tap for
++// all output positions. Vectorize over positions, keeping the active tinyBLAS
++// reduction order within each dot product. Fuse the bias and optional
++// padding mask to avoid two large temporary tensors.
++extern "C" void zi_conv0(ggml_tensor * dst, int ith, int nth, void *) {
++    const auto * cols    = static_cast<const float *>(dst->src[0]->data);
++    const auto * weights = static_cast<const float *>(dst->src[1]->data);
++    const auto * bias    = static_cast<const float *>(dst->src[2]->data);
++    const int64_t n      = dst->ne[0] * dst->ne[1];
++    int64_t valid = dst->ne[1];
++    if (dst->src[3]) {
++        const auto * mask = static_cast<const float *>(dst->src[3]->data);
++        while (valid && mask[valid - 1] == 0.0f) {
++            --valid;
++        }
++    }
++    for (int64_t ch = ith * dst->ne[2] / nth; ch < (ith + 1) * dst->ne[2] / nth; ++ch) {
++        const float * w = weights + 9 * ch;
++        const float b = bias[ch];
++        float * GGML_RESTRICT out = static_cast<float *>(dst->data) + n * ch;
++        for (int64_t j = 0; j < n; ++j) {
++            // tinyBLAS initializes all lanes to +0 before the first
++            // FMA. Plain multiplication can leave -0 in an all-zero column.
++            const auto tap = [&](int k) { return std::fma(cols[k*n+j], w[k], 0.0f); };
++#if defined(__AVX512F__)
++            // tinyBLAS<16> zero-pads one vector. Lane 8 is rounded
++            // independently before the high and low halves are added.
++            const float p0 = tap(8) + tap(0);
++#else
++            const float p0 = std::fma(cols[8*n+j], w[8], tap(0));
++#endif
++            const float a0 = tap(4) + p0;
++            const float a1 = tap(5) + tap(1);
++            const float a2 = tap(6) + tap(2);
++            const float a3 = tap(7) + tap(3);
++            out[j] = ((a0 + a2) + (a1 + a3)) + b;
++        }
++        // Preserve the sign of masked zeroes, just like ggml_mul.
++        for (int64_t j = valid * dst->ne[0]; j < n; ++j) {
++            out[j] *= 0.0f;
++        }
++    }
++}
+diff --git a/zirmeto-inference/cpu/x86_64/qk-matmul.h b/zirmeto-inference/cpu/x86_64/qk-matmul.h
+new file mode 100644
+--- /dev/null
++++ b/zirmeto-inference/cpu/x86_64/qk-matmul.h
+@@ -0,0 +1,171 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++// Included by ggml's tiled driver in the AVX2 + FMA modules.
++// Q4_K and Q5_K share an unsigned weight code and a scale/minimum per 32 values.
++#include "tiled/tiled-kernel.h"
++#include <immintrin.h>
++
++namespace zirmeto {
++
++static_assert(TILED_MICRO == 16 && TILED_TILE_K == 256, "unsupported ggml tile");
++static_assert(alignof(tiled_tile_src1) >= 64 && offsetof(tiled_tile_src1, bsums) % 64 == 0 &&
++              offsetof(tiled_tile_src1, d) % 64 == 0,
++              "unaligned activation tile");
++
++// A 16-frame band contains num_k consecutive slabs. Within one slab transpose
++// each set of 32 values into four slices of eight bytes. The four vectors per
++// slice hold frames (0,1,4,5), (2,3,6,7), (8,9,12,13), (10,11,14,15).
++// This lets a single lane-local horizontal add restore the frame order.
++static inline void pack_q8(const block_q8_K * const * rows, int n_rows, tiled_tile_src1 * tile,
++                           int kblk, int num_k) {
++    alignas(32) static const block_q8_K zero = {};
++    const int stride = num_k == 1 ? TILED_TILE_ROWS : TILED_MICRO;
++    for (int slab = 0; slab < num_k; ++slab) {
++        for (int r = 0; r < n_rows; r += 16) {
++            const int8_t * codes[16];
++            for (int t = 0; t < 16; ++t) {
++                const auto & x = r + t < n_rows ? rows[r + t][kblk + slab] : zero;
++                codes[t] = x.qs;
++                tile->d[slab * 16 + r + t] = x.d;
++                // Combine adjacent 16-value sums once per frame. Each lane
++                // holds two signed 16-bit sums for the minimum correction.
++                for (int s = 0; s < 16; s += 4) {
++                    const uint16_t lo = x.bsums[s] + x.bsums[s + 1];
++                    const int32_t hi = x.bsums[s + 2] + x.bsums[s + 3];
++                    tile->bsums[(slab * 16 + s / 4) * stride + r + t] = hi * 65536 + lo;
++                }
++            }
++
++            auto * dst = reinterpret_cast<__m256i *>(tile->q + (r * num_k + slab * 16) * 256);
++            for (int group = 0; group < 4; ++group) {
++                const int base = 2 * (group % 2) + 8 * (group / 2);
++                for (int s = 0; s < 8; ++s) {
++                    auto load = [&](int t) {
++                        return _mm256_loadu_si256(reinterpret_cast<const __m256i *>(codes[base + t] + 32 * s));
++                    };
++                    const auto a = load(0), b = load(1), c = load(4), d = load(5);
++                    const auto ab0 = _mm256_unpacklo_epi64(a, b), ab1 = _mm256_unpackhi_epi64(a, b);
++                    const auto cd0 = _mm256_unpacklo_epi64(c, d), cd1 = _mm256_unpackhi_epi64(c, d);
++                    auto * out = dst + s * 16 + group;
++                    out[0]  = _mm256_permute2x128_si256(ab0, cd0, 0x20);
++                    out[4]  = _mm256_permute2x128_si256(ab1, cd1, 0x20);
++                    out[8]  = _mm256_permute2x128_si256(ab0, cd0, 0x31);
++                    out[12] = _mm256_permute2x128_si256(ab1, cd1, 0x31);
++                }
++            }
++        }
++    }
++}
++
++// Skylake Xeons have AVX-512BW without VNNI. Keep the surrounding backend
++// on AVX2 and widen just this integer-heavy loop. A vector spans two of
++// pack_q8's groups, with the same per-frame sums and final FMA sequence.
++__attribute__((target("avx512f,avx512bw")))
++static void mul_qk_512(const tiled_tile_src0 & weights, const tiled_tile_src1 & frames,
++                       int i0, int j0, int num_k, int slab, float * buf, int buf_stride, int n_rows) {
++    const auto * a = reinterpret_cast<const __m512i *>(frames.q + (j0 * num_k + slab * 16) * 256);
++    const int stride = num_k == 1 ? TILED_TILE_ROWS : TILED_MICRO;
++    const int end = i0 + 16 < n_rows ? i0 + 16 : n_rows;
++    for (int i = i0; i < end; ++i) {
++        const int block = i * num_k + slab;
++        const auto * scales = weights.scales + block * 8;
++        const auto * mins = weights.mins + block * 8;
++        __m512i dots[2] = {};
++#if defined(__GNUC__) && !defined(__clang__)
++#pragma GCC unroll 2
++#endif
++        for (int s = 0; s < 8; ++s) {
++            const auto scale = _mm512_set1_epi16(scales[s]);
++            const auto * w = weights.q + block * 256 + s * 32;
++            const auto w0 = _mm512_broadcastq_epi64(_mm_loadu_si64(w));
++            const auto w1 = _mm512_broadcastq_epi64(_mm_loadu_si64(w + 8));
++            const auto w2 = _mm512_broadcastq_epi64(_mm_loadu_si64(w + 16));
++            const auto w3 = _mm512_broadcastq_epi64(_mm_loadu_si64(w + 24));
++            for (int t = 0; t < 2; ++t) {
++                const auto * x = a + s * 8 + t;
++                const auto lo = _mm512_add_epi16(_mm512_maddubs_epi16(w0, x[0]), _mm512_maddubs_epi16(w1, x[2]));
++                const auto hi = _mm512_add_epi16(_mm512_maddubs_epi16(w2, x[4]), _mm512_maddubs_epi16(w3, x[6]));
++                dots[t] = _mm512_add_epi32(dots[t], _mm512_madd_epi16(_mm512_add_epi16(lo, hi), scale));
++            }
++        }
++        // Each frame has two adjacent partial sums. Select the even and odd
++        // lanes in frame order before adding, just like the AVX2 hadd below.
++        const auto even = _mm512_setr_epi32(0, 2, 8, 10, 4, 6, 12, 14, 16, 18, 24, 26, 20, 22, 28, 30);
++        const auto odd = _mm512_add_epi32(even, _mm512_set1_epi32(1));
++        const auto dot = _mm512_add_epi32(_mm512_permutex2var_epi32(dots[0], even, dots[1]),
++                                          _mm512_permutex2var_epi32(dots[0], odd, dots[1]));
++        auto correction = _mm512_setzero_si512();
++        for (int s = 0; s < 8; s += 2) {
++            const auto * sums = frames.bsums + (slab * 16 + s / 2) * stride + j0;
++            const auto pair = _mm512_set1_epi32(mins[s] | (uint32_t(mins[s + 1]) << 16));
++            correction = _mm512_add_epi32(correction,
++                    _mm512_madd_epi16(_mm512_load_si512(sums), pair));
++        }
++        const auto d = _mm512_set1_ps(weights.d[slab * 16 + i]);
++        const auto dmin = _mm512_set1_ps(weights.dmin[slab * 16 + i]);
++        const auto value = _mm512_fnmadd_ps(dmin, _mm512_cvtepi32_ps(correction),
++                                              _mm512_mul_ps(d, _mm512_cvtepi32_ps(dot)));
++        const auto gain = _mm512_load_ps(frames.d + slab * 16 + j0);
++        auto * out = buf + i * buf_stride + j0;
++        _mm512_storeu_ps(out, _mm512_fmadd_ps(value, gain, _mm512_loadu_ps(out)));
++    }
++}
++
++static inline void mul_qk(const tiled_tile_src0 & weights, const tiled_tile_src1 & frames,
++                          int i0, int j0, int num_k, int slab, float * buf, int buf_stride, int n_rows) {
++    if (__builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw")) {
++        mul_qk_512(weights, frames, i0, j0, num_k, slab, buf, buf_stride, n_rows);
++        return;
++    }
++    const auto * a = reinterpret_cast<const __m256i *>(frames.q + (j0 * num_k + slab * 16) * 256);
++    const int stride = num_k == 1 ? TILED_TILE_ROWS : TILED_MICRO;
++    // The weight unpacker only initializes real rows, including at a ragged edge.
++    const int end = i0 + 16 < n_rows ? i0 + 16 : n_rows;
++    for (int i = i0; i < end; ++i) {
++        const int block = i * num_k + slab;
++        const auto * scales = weights.scales + block * 8;
++        const auto * mins = weights.mins + block * 8;
++        __m256i dots[4] = {};
++#if defined(__GNUC__) && !defined(__clang__)
++#pragma GCC unroll 2
++#endif
++        for (int s = 0; s < 8; ++s) {
++            const auto scale = _mm256_set1_epi16(scales[s]);
++            const auto * w = weights.q + block * 256 + s * 32;
++            const auto w0 = _mm256_broadcastq_epi64(_mm_loadu_si64(w));
++            const auto w1 = _mm256_broadcastq_epi64(_mm_loadu_si64(w + 8));
++            const auto w2 = _mm256_broadcastq_epi64(_mm_loadu_si64(w + 16));
++            const auto w3 = _mm256_broadcastq_epi64(_mm_loadu_si64(w + 24));
++            // Each signed 16-bit lane sums eight products at most.
++            // Even the Q5_K extreme fits, since 8 * 31 * 128 = 31744.
++            for (int t = 0; t < 4; ++t) {
++                const auto * x = a + s * 16 + t;
++                const auto lo = _mm256_add_epi16(_mm256_maddubs_epi16(w0, x[0]), _mm256_maddubs_epi16(w1, x[4]));
++                const auto hi = _mm256_add_epi16(_mm256_maddubs_epi16(w2, x[8]), _mm256_maddubs_epi16(w3, x[12]));
++                dots[t] = _mm256_add_epi32(dots[t], _mm256_madd_epi16(_mm256_add_epi16(lo, hi), scale));
++            }
++        }
++
++        for (int g = 0; g < 16; g += 8) {
++            const auto dot = _mm256_hadd_epi32(dots[g / 4], dots[g / 4 + 1]);
++            auto correction = _mm256_setzero_si256();
++            for (int s = 0; s < 8; s += 2) {
++                const auto * sums = frames.bsums + (slab * 16 + s / 2) * stride + j0 + g;
++                const auto pair = _mm256_set1_epi32(mins[s] | (uint32_t(mins[s + 1]) << 16));
++                correction = _mm256_add_epi32(correction,
++                        _mm256_madd_epi16(_mm256_load_si256(reinterpret_cast<const __m256i *>(sums)), pair));
++            }
++            // Keep ggml's AVX2 floating-point operation order, including both FMAs.
++            const auto d = _mm256_set1_ps(weights.d[slab * 16 + i]);
++            const auto dmin = _mm256_set1_ps(weights.dmin[slab * 16 + i]);
++            const auto value = _mm256_fnmadd_ps(dmin, _mm256_cvtepi32_ps(correction),
++                                                  _mm256_mul_ps(d, _mm256_cvtepi32_ps(dot)));
++            const auto gain = _mm256_load_ps(frames.d + slab * 16 + j0 + g);
++            auto * out = buf + i * buf_stride + j0 + g;
++            _mm256_storeu_ps(out, _mm256_fmadd_ps(value, gain, _mm256_loadu_ps(out)));
++        }
++    }
++}
++
++} // namespace zirmeto
+diff --git a/zirmeto-inference/tests/depthwise.h b/zirmeto-inference/tests/depthwise.h
+new file mode 100644
+--- /dev/null
++++ b/zirmeto-inference/tests/depthwise.h
+@@ -0,0 +1,82 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++#include "ggml-cpu.h"
++#include <math.h>
++#include <string.h>
++
++// Use half-representable weights so the generic F16 path computes the
++// same products as the specialized F32 path, including at padded edges.
++static bool depthwise_equal(ggml_backend_t cpu, int width, int height) {
++    const int channels = 7;
++    struct ggml_init_params params = {16u << 20, NULL, false};
++    struct ggml_context *ctx = ggml_init(params);
++    struct ggml_tensor *src = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, width, height, channels, 2);
++    struct ggml_tensor *w = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, 3, 3, 1, channels);
++    struct ggml_tensor *half = ggml_new_tensor_4d(ctx, GGML_TYPE_F16, 3, 3, 1, channels);
++    uint32_t state = 17;
++    struct ggml_tensor *inputs[] = {src, w};
++    for (int t = 0; t < 2; ++t) {
++        for (int64_t i = 0; i < ggml_nelements(inputs[t]); ++i) {
++            state = state * 1664525u + 1013904223u;
++            ((float *)inputs[t]->data)[i] = (float)(state >> 8) * 0x1p-23f - 1.0f;
++        }
++    }
++    ggml_fp32_to_fp16_row((float *)w->data, (ggml_fp16_t *)half->data, ggml_nelements(w));
++    ggml_fp16_to_fp32_row((ggml_fp16_t *)half->data, (float *)w->data, ggml_nelements(w));
++
++    struct ggml_tensor *ref = ggml_conv_2d_dw_direct(ctx, half, src, 2, 2, 1, 1, 1, 1);
++    struct ggml_tensor *result = ggml_conv_2d_dw_direct(ctx, w, src, 2, 2, 1, 1, 1, 1);
++    struct ggml_cgraph *graph = ggml_new_graph(ctx);
++    ggml_build_forward_expand(graph, ref);
++    ggml_build_forward_expand(graph, result);
++    bool ok = ggml_backend_graph_compute(cpu, graph) == GGML_STATUS_SUCCESS;
++    // Differently-vectorized loops (zi_depthwise vs generic F16 reference) can
++    // contract different FMA subsets (e.g. GCC 16 SLP epilogue), so allow tight FMA tolerance.
++    const float *a = (const float *)ref->data;
++    const float *b = (const float *)result->data;
++    for (int64_t i = 0; ok && i < ggml_nelements(result); ++i) {
++        ok = isfinite(a[i]) && isfinite(b[i]) && fabsf(a[i] - b[i]) <= 1e-5f * (1.0f + fabsf(a[i]));
++    }
++    ggml_free(ctx);
++    return ok;
++}
++
++static bool check_depthwise(ggml_backend_t cpu) {
++    const int heights[] = {1, 37, 128};
++    for (int i = 0; i < 3; ++i) {
++        if (!depthwise_equal(cpu, 32, heights[i]) || !depthwise_equal(cpu, 64, heights[i])) return false;
++    }
++    return true;
++}
++
++// A batch of two takes ggml's generic path. Compare the first item
++// with the single-item path, including asymmetric worker partitions.
++static bool im2col_equal(ggml_backend_t cpu, int width, int dilation) {
++    const bool spatial = dilation == 0;
++    const int channels = 17;
++    struct ggml_init_params params = {2u << 20, NULL, false};
++    struct ggml_context *ctx = ggml_init(params);
++    struct ggml_tensor *kernel = spatial ? ggml_new_tensor_4d(ctx, GGML_TYPE_F32, 1, 1, channels, 1)
++                                         : ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 5, channels, 1);
++    struct ggml_tensor *packed[2];
++    for (int batch = 1; batch <= 2; ++batch) {
++        struct ggml_tensor *src = spatial ? ggml_new_tensor_4d(ctx, GGML_TYPE_F32, width, 7, channels, batch)
++                                          : ggml_new_tensor_3d(ctx, GGML_TYPE_F32, width, channels, batch);
++        for (int64_t i = 0; i < ggml_nelements(src); ++i) ((float *)src->data)[i] = (float)(i + 1);
++        packed[batch-1] = ggml_im2col(ctx, kernel, src, 1, spatial, 2 * dilation, 0,
++                                     spatial ? 1 : dilation, spatial, spatial, GGML_TYPE_F32);
++    }
++    struct ggml_cgraph *graph = ggml_new_graph(ctx);
++    ggml_build_forward_expand(graph, packed[0]);
++    ggml_build_forward_expand(graph, packed[1]);
++    bool ok = ggml_backend_graph_compute(cpu, graph) == GGML_STATUS_SUCCESS &&
++              memcmp(packed[0]->data, packed[1]->data, ggml_nbytes(packed[0])) == 0;
++    ggml_free(ctx);
++    return ok;
++}
++
++static bool check_im2col(ggml_backend_t cpu) {
++    return im2col_equal(cpu, 32, 0) && im2col_equal(cpu, 511, 1) &&
++           im2col_equal(cpu, 73, 8) && im2col_equal(cpu, 3, 4);
++}
+diff --git a/zirmeto-inference/tests/f32-matmul.h b/zirmeto-inference/tests/f32-matmul.h
+new file mode 100644
+--- /dev/null
++++ b/zirmeto-inference/tests/f32-matmul.h
+@@ -0,0 +1,44 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++#include "ggml-cpu.h"
++#include <string.h>
++
++// The odd row count forces ggml's vector-dot fallback in reference mode.
++// Include a partial row block, both possible frame tails and a strided view.
++static bool check_f32_rows(ggml_backend_t cpu, void (*reference)(ggml_backend_t, bool)) {
++    const int shapes[][4] = {
++        {768, 257, 3, 0}, {768, 273, 7, 0}, {1280, 511, 8, 0}, {1280, 259, 9, 8},
++    };
++    uint32_t state = 17;
++    for (size_t s = 0; s < sizeof(shapes) / sizeof(shapes[0]); ++s) {
++        const int k = shapes[s][0], rows = shapes[s][1], frames = shapes[s][2], pad = shapes[s][3];
++        struct ggml_init_params params = {4u << 20, NULL, false};
++        struct ggml_context *ctx = ggml_init(params);
++        struct ggml_tensor *x = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, k, rows);
++        struct ggml_tensor *storage = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, k + pad, frames);
++        struct ggml_tensor *y = ggml_view_2d(ctx, storage, k, frames, storage->nb[1], 0);
++        struct ggml_tensor *inputs[] = {x, storage};
++        for (int t = 0; t < 2; ++t) {
++            for (int64_t i = 0; i < ggml_nelements(inputs[t]); ++i) {
++                state = state * 1664525u + 1013904223u;
++                ((float *)inputs[t]->data)[i] = (float)(state >> 8) * 0x1p-23f - 1.0f;
++            }
++        }
++        struct ggml_tensor *product = ggml_mul_mat(ctx, x, y);
++        struct ggml_tensor *expected = ggml_dup_tensor(ctx, product);
++        struct ggml_cgraph *graph = ggml_new_graph(ctx);
++        ggml_build_forward_expand(graph, product);
++        reference(cpu, true);
++        bool ok = ggml_backend_graph_compute(cpu, graph) == GGML_STATUS_SUCCESS;
++        reference(cpu, false);
++        const size_t size = ggml_nbytes(product);
++        memcpy(expected->data, product->data, size);
++        memset(product->data, 0, size);
++        ok = ok && ggml_backend_graph_compute(cpu, graph) == GGML_STATUS_SUCCESS &&
++             memcmp(expected->data, product->data, size) == 0;
++        ggml_free(ctx);
++        if (!ok) return false;
++    }
++    return true;
++}
+diff --git a/zirmeto-inference/tests/q8-k.h b/zirmeto-inference/tests/q8-k.h
+new file mode 100644
+--- /dev/null
++++ b/zirmeto-inference/tests/q8-k.h
+@@ -0,0 +1,41 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++#include "ggml-cpu.h"
++#include "ggml-quants.h"
++#include <string.h>
++
++// Use a cast node so that the selected CPU module supplies the converter.
++// Compare all bytes including the scale and the 16-value sums.
++static bool check_q8_k(ggml_backend_t cpu) {
++    enum { width = 3 * QK_K, rows = 1024 };
++    struct ggml_init_params params = {8u << 20, NULL, false};
++    struct ggml_context * ctx = ggml_init(params);
++    struct ggml_tensor * src = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, width, rows);
++    struct ggml_tensor * result = ggml_cast(ctx, src, GGML_TYPE_Q8_K);
++    struct ggml_tensor * expected = ggml_dup_tensor(ctx, result);
++    float * x = (float *)src->data;
++    uint32_t state = 17;
++    for (int i = 0; i < width * rows; ++i) {
++        state = state * 1664525u + 1013904223u;
++        x[i] = (float)(state >> 8) * 0x1p-23f - 1.0f;
++    }
++    for (int j = 0; j < QK_K; ++j) {
++        x[j] = j % 2 ? -0.0f : 0.0f;
++        x[QK_K + j] = j % 2 ? -1.0f : 1.0f;
++        x[2 * QK_K + j] = -x[QK_K + j];
++        x[3 * QK_K + j] = (float)(j % 254) - 126.5f;
++        x[4 * QK_K + j] = (float)(j + 1);
++        x[5 * QK_K + j] = -x[4 * QK_K + j];
++    }
++    x[3 * QK_K] = -127.0f; // unit scale, exact half-integer rounding cases
++    memset(expected->data, 0x55, ggml_nbytes(expected));
++    memset(result->data, 0xaa, ggml_nbytes(result));
++    quantize_row_q8_K_ref(x, (block_q8_K *)expected->data, width * rows);
++    struct ggml_cgraph * graph = ggml_new_graph(ctx);
++    ggml_build_forward_expand(graph, result);
++    bool ok = ggml_backend_graph_compute(cpu, graph) == GGML_STATUS_SUCCESS &&
++              memcmp(expected->data, result->data, ggml_nbytes(result)) == 0;
++    ggml_free(ctx);
++    return ok;
++}
+diff --git a/zirmeto-inference/tests/x86_64.cpp b/zirmeto-inference/tests/x86_64.cpp
+new file mode 100644
+--- /dev/null
++++ b/zirmeto-inference/tests/x86_64.cpp
+@@ -0,0 +1,175 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Exercise the Linux CPU plugin or the static Intel Mac backend with generated tensors and no speech model.
++#include "ggml-cpu.h"
++#include "depthwise.h"
++#include "f32-matmul.h"
++#ifdef ZI_TEST_Q8_K
++#include "q8-k.h"
++#endif
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#ifndef ZI_APPLE_INTEL
++#include <dlfcn.h>
++#include <filesystem>
++#endif
++#include <vector>
++
++static ggml_backend_t cpu;
++static ggml_backend_reg_t reg;
++static ggml_backend_set_n_threads_t threads;
++static decltype(&ggml_backend_cpu_set_use_ref) reference;
++
++static void check(bool result, const char *what) {
++    if (!result) {
++        std::fprintf(stderr, "transcribe CPU check failed at %s\n", what);
++        std::exit(1);
++    }
++}
++
++static void fill(float *p, size_t count) {
++    static uint32_t state = 17;
++    for (size_t i = 0; i < count; ++i) {
++        state = state * 1664525u + 1013904223u;
++        p[i] = float(state >> 8) * 0x1p-23f - 1.0f;
++    }
++}
++
++static void matrix(ggml_type type, int k, int rows, int frames, int experts = 1) {
++    auto ctx = ggml_init({16u << 20, nullptr, false});
++    auto x = ggml_new_tensor_3d(ctx, type, k, rows, experts);
++    auto y = experts == 1 ? ggml_new_tensor_2d(ctx, GGML_TYPE_F32, k, frames)
++                          : ggml_new_tensor_3d(ctx, GGML_TYPE_F32, k, 1, frames);
++    std::vector<float> weights(k * rows * experts);
++    fill(weights.data(), weights.size());
++    check(ggml_quantize_chunk(type, weights.data(), x->data, 0, rows * experts, k, nullptr) == ggml_nbytes(x),
++          "quantize weights");
++    fill(static_cast<float *>(y->data), k * frames);
++    std::memset(y->data, 0, k * sizeof(float));
++    ggml_tensor *result;
++    if (experts == 1) {
++        result = ggml_mul_mat(ctx, x, y);
++    } else {
++        auto ids = ggml_new_tensor_2d(ctx, GGML_TYPE_I32, 1, frames);
++        for (int i = 0; i < frames; ++i) static_cast<int32_t *>(ids->data)[i] = i % experts;
++        result = ggml_mul_mat_id(ctx, x, y, ids);
++    }
++    auto data = static_cast<float *>(result->data);
++    auto graph = ggml_new_graph(ctx);
++    ggml_build_forward_expand(graph, result);
++    reference(cpu, true);
++    threads(cpu, 1);
++    check(ggml_backend_graph_compute(cpu, graph) == GGML_STATUS_SUCCESS, "reference GEMM");
++    const std::vector<float> ref(data, data + rows * frames);
++    reference(cpu, false);
++    std::vector<float> previous;
++    for (int workers : {1, 4, 6}) {
++        threads(cpu, workers);
++        check(ggml_backend_graph_compute(cpu, graph) == GGML_STATUS_SUCCESS, "tiled GEMM");
++        for (size_t i = 0; i < ref.size(); ++i) {
++            // Different reduction orders in the upstream vector and tiled implementations.
++            check(std::abs(data[i] - ref[i]) < 0.0001f * (1 + std::abs(ref[i])), ggml_type_name(type));
++        }
++        if (!previous.empty()) {
++            check(std::memcmp(previous.data(), data, ggml_nbytes(result)) == 0, "thread-count parity");
++        }
++        previous.assign(data, data + ref.size());
++    }
++    ggml_free(ctx);
++}
++
++static void convolution(ggml_custom_op_t op, bool masked) {
++    constexpr int width = 64, height = 37, channels = 256, n = width * height;
++    auto ctx = ggml_init({16u << 20, nullptr, false});
++    auto columns = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 9, n);
++    auto weights = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 9, channels);
++    auto bias = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, channels);
++    for (auto t : {columns, weights, bias}) fill(static_cast<float *>(t->data), ggml_nelements(t));
++    // Include a signed-zero column. The original GEMM starts at +0.
++    for (int i = 0; i < 9; ++i) {
++        static_cast<float *>(columns->data)[i] = -0.0f;
++        static_cast<float *>(weights->data)[i] = 1.0f;
++    }
++    static_cast<float *>(bias->data)[0] = -0.0f;
++    // Distinguish the AVX2 tail FMA from AVX-512's rounded ninth
++    // product. The exact product is 1 - 2^-46, which rounds to 1.
++    auto second = static_cast<float *>(columns->data) + 9;
++    for (int i = 0; i < 9; ++i) second[i] = 0.0f;
++    second[0] = -1.0f;
++    second[8] = 1.0f + 0x1p-23f;
++    static_cast<float *>(weights->data)[8] = 1.0f - 0x1p-23f;
++    auto mask = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, height);
++    for (int t = 0; t < height; ++t) static_cast<float *>(mask->data)[t] = t < height - 3;
++    auto ref = ggml_mul_mat(ctx, columns, weights);
++    auto cols = ggml_cont(ctx, ggml_transpose(ctx, columns));
++    ggml_tensor *args[] = {cols, weights, bias, mask};
++    auto result = ggml_custom_4d(ctx, GGML_TYPE_F32, width, height, channels, 1, args,
++                                 masked ? 4 : 3, op, GGML_N_TASKS_MAX, nullptr);
++    auto graph = ggml_new_graph(ctx);
++    ggml_build_forward_expand(graph, ref);
++    ggml_build_forward_expand(graph, result);
++    check(ggml_backend_graph_compute(cpu, graph) == GGML_STATUS_SUCCESS, "convolution");
++    for (int i = 0; i < channels * n; ++i) {
++        float expected = static_cast<float *>(ref->data)[i] + static_cast<float *>(bias->data)[i / n];
++        if (masked) expected *= static_cast<float *>(mask->data)[i % n / width];
++        check(std::memcmp(&expected, static_cast<float *>(result->data) + i, sizeof(float)) == 0, "conv0 parity");
++    }
++    ggml_free(ctx);
++}
++
++int main(int argc, char **argv) {
++#ifdef ZI_APPLE_INTEL
++    check(argc == 1, "static CPU check takes no arguments");
++    reg = ggml_backend_cpu_reg();
++    cpu = ggml_backend_cpu_init();
++#else
++    check(argc == 2, "library path");
++    void *lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
++    check(lib, "dlopen");
++    // The standalone GNOME check has only ggml headers. Use ggml's typed
++    // loader here. tests/nc.c exercises the transcribe initialization API.
++    ggml_backend_load_all_from_path(std::filesystem::absolute(argv[1]).parent_path().c_str());
++    reg = ggml_backend_reg_by_name("CPU");
++    cpu = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr);
++#endif
++    check(reg && cpu, "CPU backend");
++    auto proc = [](const char *name) { return ggml_backend_reg_get_proc_address(reg, name); };
++    threads = reinterpret_cast<decltype(threads)>(proc("ggml_backend_set_n_threads"));
++    reference = reinterpret_cast<decltype(reference)>(proc("ggml_backend_cpu_set_use_ref"));
++    check(threads && reference, "CPU compute API");
++    for (auto type : {GGML_TYPE_Q4_K, GGML_TYPE_Q5_K, GGML_TYPE_Q6_K}) {
++        matrix(type, 256, 67, 9);
++        matrix(type, 768, 384, 65);
++        matrix(type, 3072, 256, 17);
++        matrix(type, 256, 128, 259);
++        if (type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K) {
++            // Partial and full frame bands, then a short final K slab and
++            // simultaneous tails in both matrix dimensions.
++            matrix(type, 512, 15, 8);
++            matrix(type, 4096, 63, 16);
++            matrix(type, 4352, 73, 15);
++            matrix(type, 512, 257, 257);
++            // Both the narrow and wide routed paths share the same packer.
++            matrix(type, 768, 67, 25, 2);
++            matrix(type, 512, 75, 43, 2);
++        }
++    }
++    threads(cpu, 4);
++#ifdef ZI_TEST_Q8_K
++    check(check_q8_k(cpu), "Q8_K activation bytes");
++#endif
++    check(check_f32_rows(cpu, reference), "F32 matrix parity");
++    check(check_depthwise(cpu), "depthwise parity");
++    check(check_im2col(cpu), "im2col parity");
++    auto conv0 = reinterpret_cast<ggml_custom_op_t>(proc("zirmeto_conv0"));
++#ifdef ZI_APPLE_INTEL
++    check(conv0, "missing Intel conv0");
++#endif
++    if (conv0) {
++        convolution(conv0, false);
++        convolution(conv0, true);
++    }
++    ggml_backend_free(cpu);
++    std::printf("CPU matrices and thread counts passed, conv0 %s\n", conv0 ? "exact" : "generic");
++}

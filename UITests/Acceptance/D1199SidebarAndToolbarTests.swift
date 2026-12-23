@@ -9,9 +9,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         var failures: [String] = []
 
         for size in ["1120x720", "900x720", "560x720"] {
-            let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: false, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
 
             if size == "1120x720" {
@@ -52,7 +52,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 extra: seededRecordingArgs()
             )
             defer { recApp.terminate() }
-            let recWin = recApp.windows["cassini-library-window"]
+            let recWin = recApp.windows["zirmeto-library-window"]
             XCTAssertTrue(recWin.waitForExistence(timeout: 20), recApp.debugDescription)
             let recordBtn = recWin.buttons["toolbar-record"].firstMatch
             XCTAssertTrue(recordBtn.waitForExistence(timeout: 10), recApp.debugDescription)
@@ -83,9 +83,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         let dockedFilterSize: CGSize
         let dockedShot: XCUIScreenshot
         do {
-            let dockedApp = try launchAcceptance("meeting", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            let dockedApp = try launchAcceptance("meeting", fixture: "main", size: "1120x720", dark: false, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { dockedApp.terminate() }
-            let dockedWin = dockedApp.windows["cassini-library-window"]
+            let dockedWin = dockedApp.windows["zirmeto-library-window"]
             XCTAssertTrue(dockedWin.waitForExistence(timeout: 20), dockedApp.debugDescription)
             let dockedSearch = sidebarSearchField(in: dockedWin)
             XCTAssertTrue(dockedSearch.waitForExistence(timeout: 10), dockedApp.debugDescription)
@@ -99,9 +99,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         }
 
         for size in ["900x720", "560x720"] {
-            let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: false, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { app.terminate() }
-            let win = app.windows["cassini-library-window"]
+            let win = app.windows["zirmeto-library-window"]
             XCTAssertTrue(win.waitForExistence(timeout: 20), app.debugDescription)
 
             openFloatingSidebar(in: app, window: win)
@@ -162,9 +162,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         let isMacOS26OrLater = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
         let importToRecordGap: CGFloat
         do {
-            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let importBtn = window.buttons["toolbar-import"].firstMatch
             let recordBtn = window.buttons["toolbar-record"].firstMatch
             XCTAssertTrue(importBtn.waitForExistence(timeout: 20), app.debugDescription)
@@ -203,7 +203,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         // macOS 26+: compare Import-to-Record against Import-to-live-pill ±1 pt.
         let recApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: seededRecordingArgs())
         defer { recApp.terminate() }
-        let recWin = recApp.windows["cassini-library-window"]
+        let recWin = recApp.windows["zirmeto-library-window"]
         let recImportBtn = recWin.buttons["toolbar-import"].firstMatch
         let recRecordBtn = recWin.buttons["toolbar-record"].firstMatch
         XCTAssertTrue(recRecordBtn.waitForExistence(timeout: 20), recApp.debugDescription)
@@ -236,7 +236,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             let scheme = dark ? "dark" : "light"
             let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark)
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
 
             let activeShot = attachWindowScreenshot(window, name: "b19-item14-active-\(scheme)")
@@ -270,7 +270,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         for size in ["1120x720", "920x720"] {
             let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: false)
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let meetingPane = window.descendants(matching: .any)["meeting-page"].firstMatch
             XCTAssertTrue(meetingPane.waitForExistence(timeout: 20), app.debugDescription)
             let shot = attachWindowScreenshot(window, name: "b19-sidebar-width-\(size)-light")
@@ -334,7 +334,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 extra: seededRecordingArgs()
             )
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let importBtn = window.buttons["toolbar-import"].firstMatch
             let recordBtn = window.buttons["toolbar-record"].firstMatch
             let cards = meetingCardRows(in: window)
@@ -388,12 +388,16 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                         pageStopBtn.click()
                     }
                 }
-                XCTAssertTrue(waitForElement(recordBtn, timeout: 10), "toolbar-record should return after stopping (\(size))")
+                XCTAssertTrue(
+                    waitFor({ recordBtn.exists && recordBtn.isHittable }, timeout: 10),
+                    "toolbar-record should return after stopping (\(size))"
+                )
             }
 
             func checkLivePill(scenario: String, iteration: Int) {
                 let pill = window.descendants(matching: .any)["toolbar-live-pill"].firstMatch
-                if !waitForElement(pill, timeout: 10) {
+                _ = waitFor({ pill.exists && pill.isHittable && pill.frame.width >= 40.0 }, timeout: 10)
+                if !pill.exists {
                     failures.append("toolbar-live-pill missing (\(scenario) iter \(iteration) \(size))")
                     return
                 }
@@ -463,6 +467,10 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 }
 
                 // Scenario 2: start with another meeting open.
+                XCTAssertTrue(
+                    waitFor({ cards.count >= 2 && cards.element(boundBy: 1).isHittable }, timeout: 10),
+                    "Expected at least 2 hittable meeting cards before Scenario 2 (iter \(iteration) \(size))"
+                )
                 cards.element(boundBy: 1).click()
                 recordBtn.click()
                 dismissRecordFirstSheetIfNeeded()
@@ -473,6 +481,10 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 recordBtn.click()
                 dismissRecordFirstSheetIfNeeded()
                 checkLivePill(scenario: "switch-before", iteration: iteration)
+                XCTAssertTrue(
+                    waitFor({ cards.count >= 2 && cards.element(boundBy: 0).isHittable && cards.element(boundBy: 1).isHittable }, timeout: 10),
+                    "Expected at least 2 hittable meeting cards before Scenario 3 switching (iter \(iteration) \(size))"
+                )
                 cards.element(boundBy: 0).click()
                 checkLivePill(scenario: "switch-to-0", iteration: iteration)
                 cards.element(boundBy: 1).click()
@@ -483,9 +495,54 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 recordBtn.click()
                 dismissRecordFirstSheetIfNeeded()
                 checkLivePill(scenario: "sidebar-before-close", iteration: iteration)
+                let outline = window.outlines.firstMatch
+                let pageStopBtn = window.buttons["recording-page-stop"].firstMatch
+                let openDetailX: CGFloat? = waitForElement(pageStopBtn, timeout: 5) ? pageStopBtn.frame.minX : nil
                 app.typeKey("s", modifierFlags: [.command, .control])
+                // Wait for the sidebar close transition to complete and settle before
+                // reopening. Sending a second ⌃⌘S mid-animation can leave the sidebar
+                // closed on macOS 27 while toolbar-import stays visible at its idle anchor.
+                var lastClosedDetailX: CGFloat?
+                var stableClosedPolls = 0
+                XCTAssertTrue(waitFor({
+                    guard !outline.exists else { return false }
+                    let pill = window.descendants(matching: .any)["toolbar-live-pill"].firstMatch
+                    guard pill.exists, pill.isHittable, importBtn.exists, importBtn.isHittable else { return false }
+                    if let openX = openDetailX, pageStopBtn.exists {
+                        let currentX = pageStopBtn.frame.minX
+                        guard currentX < openX - 40.0 else {
+                            lastClosedDetailX = currentX
+                            stableClosedPolls = 0
+                            return false
+                        }
+                        if let previousX = lastClosedDetailX, abs(currentX - previousX) <= 0.5 {
+                            stableClosedPolls += 1
+                        } else {
+                            stableClosedPolls = 0
+                        }
+                        lastClosedDetailX = currentX
+                        return stableClosedPolls >= 2
+                    }
+                    return true
+                }, timeout: 10), "Sidebar must close and settle while recording (iter \(iteration) \(size))")
                 app.typeKey("s", modifierFlags: [.command, .control])
-                XCTAssertTrue(waitForElement(importBtn, timeout: 10), "toolbar-import must reappear after reopening sidebar")
+                // Wait for the sidebar outline/cards to reappear on-screen and for
+                // toolbar-import to settle at its idle anchor (Option E keeps toolbar-import
+                // visible even while closed, so checking importBtn alone is not sufficient).
+                XCTAssertTrue(waitFor({
+                    guard outline.exists, cards.count >= 2 else { return false }
+                    let secondCard = cards.element(boundBy: 1)
+                    guard secondCard.exists, secondCard.isHittable, secondCard.frame.minX >= window.frame.minX else {
+                        return false
+                    }
+                    if let openX = openDetailX, pageStopBtn.exists {
+                        guard abs(pageStopBtn.frame.minX - openX) <= 2.0 else { return false }
+                    }
+                    guard importBtn.exists, importBtn.isHittable else { return false }
+                    let frame = importBtn.frame
+                    return abs(frame.minX - idleImportFrame.minX) <= 1.0
+                        && abs(frame.minY - idleImportFrame.minY) <= 1.0
+                }, timeout: 10), "Sidebar and toolbar-import must reopen and settle at their idle anchors (iter \(iteration) \(size))")
                 checkLivePill(scenario: "sidebar-reopened", iteration: iteration)
                 stopRecording()
 
@@ -508,9 +565,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
 
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
-            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
 
             let field = sidebarSearchField(in: window)
@@ -743,9 +800,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
             for size in ["1120x720", "900x720", "560x720"] {
-                let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: dark, extra: ["-CassiniFixtureActivity", "none", "-CassiniSidebarTransitionProbe", "YES"])
+                let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: dark, extra: ["-ZirmetoFixtureActivity", "none", "-ZirmetoSidebarTransitionProbe", "YES"])
                 defer { app.terminate() }
-                let window = app.windows["cassini-library-window"]
+                let window = app.windows["zirmeto-library-window"]
                 XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
                 let toggle = sidebarToggle(in: window)
                 XCTAssertTrue(toggle.waitForExistence(timeout: 10), app.debugDescription)
@@ -766,9 +823,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             }
 
             for size in ["1120x720", "900x720"] {
-                let recApp = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: seededRecordingArgs() + ["-CassiniSidebarTransitionProbe", "YES"])
+                let recApp = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: seededRecordingArgs() + ["-ZirmetoSidebarTransitionProbe", "YES"])
                 defer { recApp.terminate() }
-                let recWin = recApp.windows["cassini-library-window"]
+                let recWin = recApp.windows["zirmeto-library-window"]
                 XCTAssertTrue(recWin.waitForExistence(timeout: 20), recApp.debugDescription)
                 let recordBtn = recWin.buttons["toolbar-record"].firstMatch
                 XCTAssertTrue(recordBtn.waitForExistence(timeout: 10), recApp.debugDescription)
@@ -798,10 +855,10 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 fixture: "main",
                 size: "900x720",
                 dark: dark,
-                extra: ["-CassiniLongMeetingFixture", "YES", "-CassiniFixtureActivity", "none", "-CassiniSidebarTransitionProbe", "YES"]
+                extra: ["-ZirmetoLongMeetingFixture", "YES", "-ZirmetoFixtureActivity", "none", "-ZirmetoSidebarTransitionProbe", "YES"]
             )
             defer { scrolledApp.terminate() }
-            let win = scrolledApp.windows["cassini-library-window"]
+            let win = scrolledApp.windows["zirmeto-library-window"]
             XCTAssertTrue(win.waitForExistence(timeout: 20), scrolledApp.debugDescription)
             let scroll = win.scrollViews["meeting-transcript"].firstMatch
             XCTAssertTrue(scroll.waitForExistence(timeout: 15), scrolledApp.debugDescription)
@@ -844,9 +901,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
 
         // Visual proof (Alex, 4 Dec): Item 4 click opening a search result (docked + narrow).
         do {
-            let searchApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniFixtureActivity", "none"])
+            let searchApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: false, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { searchApp.terminate() }
-            let searchWin = searchApp.windows["cassini-library-window"]
+            let searchWin = searchApp.windows["zirmeto-library-window"]
             let field = sidebarSearchField(in: searchWin)
             XCTAssertTrue(field.waitForExistence(timeout: 20), searchApp.debugDescription)
             field.click()
@@ -867,9 +924,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         }
 
         do {
-            let narrowSearchApp = try launchAcceptance("meeting", fixture: "main", size: "900x720", dark: false, extra: ["-CassiniFixtureActivity", "none", "-CassiniSidebarTransitionProbe", "YES"])
+            let narrowSearchApp = try launchAcceptance("meeting", fixture: "main", size: "900x720", dark: false, extra: ["-ZirmetoFixtureActivity", "none", "-ZirmetoSidebarTransitionProbe", "YES"])
             defer { narrowSearchApp.terminate() }
-            let narrowWin = narrowSearchApp.windows["cassini-library-window"]
+            let narrowWin = narrowSearchApp.windows["zirmeto-library-window"]
             XCTAssertTrue(narrowWin.waitForExistence(timeout: 20), narrowSearchApp.debugDescription)
             openFloatingSidebar(in: narrowSearchApp, window: narrowWin)
             _ = waitForTransitionState(in: narrowWin) { !$0.animating && $0.floating == "open" && $0.mounted }
@@ -890,9 +947,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         // Visual proof (Alex, 4 Dec): Item 6 Record pill rest, hover, and press states (light & dark).
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
-            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-CassiniFixtureActivity", "none"])
+            let app = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-ZirmetoFixtureActivity", "none"])
             defer { app.terminate() }
-            let win = app.windows["cassini-library-window"]
+            let win = app.windows["zirmeto-library-window"]
             let recordBtn = win.buttons["toolbar-record"].firstMatch
             XCTAssertTrue(recordBtn.waitForExistence(timeout: 20), app.debugDescription)
             XCTAssertTrue(waitFor({ recordBtn.isHittable }, timeout: 5), app.debugDescription)
@@ -910,9 +967,9 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         // Visual proof (Alex, 4 Dec): Item 9 empty-selection line + "Show Meetings" at 1120 (light & dark).
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
-            let emptyApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-CassiniFixtureActivity", "none", "-CassiniSidebarTransitionProbe", "YES"])
+            let emptyApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-ZirmetoFixtureActivity", "none", "-ZirmetoSidebarTransitionProbe", "YES"])
             defer { emptyApp.terminate() }
-            let emptyWin = emptyApp.windows["cassini-library-window"]
+            let emptyWin = emptyApp.windows["zirmeto-library-window"]
             let firstMeeting = emptyWin.outlines.staticTexts.matching(
                 NSPredicate(format: "identifier BEGINSWITH %@", "meeting-")
             ).firstMatch

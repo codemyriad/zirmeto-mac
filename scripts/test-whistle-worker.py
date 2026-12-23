@@ -44,7 +44,7 @@ def parked_fixture(worker):
     # The same watchdog must stop a parked orphan even with stdin held open.
     read_fd, write_fd = os.pipe(); tick_read, tick_write = os.pipe()
     parent_script = '''import json,subprocess,sys,os
-child=subprocess.Popen(sys.argv[2:],stdin=int(sys.argv[1]),stdout=sys.stdout,stderr=subprocess.DEVNULL,pass_fds=(int(os.environ['CASSINI_TEST_OWNER_TICK_FD']),))
+child=subprocess.Popen(sys.argv[2:],stdin=int(sys.argv[1]),stdout=sys.stdout,stderr=subprocess.DEVNULL,pass_fds=(int(os.environ['ZIRMETO_TEST_OWNER_TICK_FD']),))
 print(json.dumps({'ownedChild':child.pid}),flush=True)
 child.wait()
 '''
@@ -134,7 +134,7 @@ def exercise_requests(command, fixture):
         assert responses[1]['transcript'] == responses[0]['transcript'], 'Repeated worker request changed transcript'
         # Reuse that initialized child for invalid inputs and the good recovery
         # request. FIFO/link/oversize rejection and recovery assertions are intact.
-        with tempfile.TemporaryDirectory(prefix='cassini-whistle-input-') as temporary:
+        with tempfile.TemporaryDirectory(prefix='zirmeto-whistle-input-') as temporary:
             temporary = Path(temporary)
             fifo = temporary/'fifo'; os.mkfifo(fifo)
             link = temporary/'link'; link.symlink_to(fixture/'jfk.wav')
@@ -166,28 +166,28 @@ def main():
     args = parser.parse_args()
     parked = parked_fixture(args.worker)
     pins = json.loads((ROOT / 'Whistle/pins.json').read_text())
-    fixture = ROOT / 'Tests/CassiniWhistleTests/Fixtures'
+    fixture = ROOT / 'Tests/ZirmetoWhistleTests/Fixtures'
     for name, expected in pins['fixtures'].items():
         assert hashlib.sha256((fixture / name).read_bytes()).hexdigest() == expected, name
     # A constructor makes load ordering observable: the unsafe invocation must
     # not load even one instruction of a dynamic library.
-    with tempfile.TemporaryDirectory(prefix='cassini-whistle-privacy-') as temp:
+    with tempfile.TemporaryDirectory(prefix='zirmeto-whistle-privacy-') as temp:
         temp = Path(temp); source = temp / 'constructor.c'; library = temp / 'constructor.dylib'; marker = temp / 'loaded'
         source.write_text('''#include <stdio.h>
 #include <stdlib.h>
 __attribute__((constructor)) static void loaded(void) {
- const char *p=getenv("CASSINI_TELEMETRY_SENTINEL");
+ const char *p=getenv("ZIRMETO_TELEMETRY_SENTINEL");
  if(p){FILE *f=fopen(p,"w");if(f){fputs("loaded",f);fclose(f);}}
 }
 ''')
         subprocess.run(['xcrun', 'clang', '-dynamiclib', str(source), '-o', str(library)], check=True)
         command = [str(args.worker.resolve()), '--library', str(library), '--model', str(args.bundle / 'whistle.cact')]
         for missing in SAFE:
-            environment = worker_env(CASSINI_TELEMETRY_SENTINEL=str(marker)); environment.pop(missing)
+            environment = worker_env(ZIRMETO_TELEMETRY_SENTINEL=str(marker)); environment.pop(missing)
             result = fails_before_ready(command, environment)
             assert result.returncode == 78 and 'Required privacy environment missing' in result.stdout, result
             assert not marker.exists(), 'Unsafe worker loaded a library constructor'
-        environment = worker_env(CASSINI_TELEMETRY_SENTINEL=str(marker))
+        environment = worker_env(ZIRMETO_TELEMETRY_SENTINEL=str(marker))
         result = fails_before_ready(command, environment)
         assert not marker.exists(), 'Unverified library was loaded'
         assert result.returncode == 78 and 'requires --assets' in result.stdout, result
@@ -196,7 +196,7 @@ __attribute__((constructor)) static void loaded(void) {
         subprocess.run([sys.executable,'-c','import ctypes,sys; ctypes.CDLL(sys.argv[1])',str(library)],env=environment,check=True)
         assert marker.read_text() == 'loaded', 'Constructor sentinel did not exercise dlopen'
     # Supplied directories cannot bless arbitrary libraries or changed models.
-    with tempfile.TemporaryDirectory(prefix='cassini-whistle-trust-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='zirmeto-whistle-trust-') as temporary:
         temporary = Path(temporary)
         shutil.copyfile(args.bundle/'libneedle3.dylib',temporary/'libneedle3.dylib')
         shutil.copyfile(args.bundle/'whistle.cact',temporary/'whistle.cact')
@@ -213,7 +213,7 @@ __attribute__((constructor)) static void loaded(void) {
     # simply seeing EOF. First complete real inference, then kill only its owner.
     read_fd, write_fd = os.pipe(); tick_read, tick_write = os.pipe()
     parent_script = """import json,subprocess,sys,os
-child=subprocess.Popen(sys.argv[2:],stdin=int(sys.argv[1]),stdout=sys.stdout,stderr=subprocess.DEVNULL,pass_fds=(int(os.environ['CASSINI_TEST_OWNER_TICK_FD']),))
+child=subprocess.Popen(sys.argv[2:],stdin=int(sys.argv[1]),stdout=sys.stdout,stderr=subprocess.DEVNULL,pass_fds=(int(os.environ['ZIRMETO_TEST_OWNER_TICK_FD']),))
 print(json.dumps({'ownedChild':child.pid}),flush=True)
 child.wait()
 """
@@ -266,7 +266,7 @@ if __name__ == '__main__':
             report = Path(sys.argv[sys.argv.index('--report')+1]).resolve()
             directory = report.parent/'whistle-crashes'; directory.mkdir(parents=True,exist_ok=True)
             requests = directory/'debug-requests.jsonl'
-            requests.write_text(''.join(json.dumps(dict(id=str(i),wav=str(ROOT/'Tests/CassiniWhistleTests/Fixtures/jfk.wav')))+'\n' for i in range(2)))
+            requests.write_text(''.join(json.dumps(dict(id=str(i),wav=str(ROOT/'Tests/ZirmetoWhistleTests/Fixtures/jfk.wav')))+'\n' for i in range(2)))
             command = ['xcrun','lldb','--batch','-o',
                        'process launch -i '+str(requests)+' -o '+str(directory/'debug-stdout.txt')+' -e '+str(directory/'debug-stderr.txt'),
                        '-k','thread backtrace all','--',str(worker),'--assets',str(bundle)]

@@ -2,14 +2,14 @@
 // Build-only persistence fault probe. Generated files only; no device or app UI.
 import Foundation
 import Darwin
-import CassiniKit
-@_spi(Testing) import CassiniRecording
+import ZirmetoKit
+@_spi(Testing) import ZirmetoRecording
 
 do {
     guard CommandLine.arguments.count == 3, let phase = RecordingCheckpointPhase(rawValue:CommandLine.arguments[2]) else { exit(2) }
     let root = URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
     var info = stat()
-    guard root.lastPathComponent.hasPrefix("CassiniCaptureCrash-"), lstat(root.path,&info) == 0,
+    guard root.lastPathComponent.hasPrefix("ZirmetoCaptureCrash-"), lstat(root.path,&info) == 0,
           info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(), info.st_mode & 0o077 == 0 else { exit(2) }
     alarm(10) // A dead test parent cannot leave a paused fixture process behind.
     let session = try RecordingSession(parent:root,title:"Generated persistence fixture",source:"chromium")

@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "base_url": "https://dist.gocassini.com",
+  "models": [
+    {
+      "id": "cohere-transcribe-2-nano-q4km-v1",
+      "name": "Cohere Transcribe 2 Nano \u2014 Q4_K_M",
+      "description": "Compact multilingual speech recognition (14 languages) with 10 ms word timestamps, GGUF Q4_K_M for transcribe.cpp",
+      "license": "Apache-2.0",
+      "source_url": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano",
+      "source_sha256": "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
+      "files": [
+        {
+          "path": "cohere-transcribe-2.0-nano-Q4_K_M.gguf",
+          "artifact": "models/files/6cd765b832c189f93eedbc28c309ec7e38c057d359ca43e955660237a2848ef7/cohere-transcribe-2.0-nano-Q4_K_M.gguf.zst",
+          "required": true
+        }
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "6cd765b832c189f93eedbc28c309ec7e38c057d359ca43e955660237a2848ef7",
+      "key": "models/files/6cd765b832c189f93eedbc28c309ec7e38c057d359ca43e955660237a2848ef7/cohere-transcribe-2.0-nano-Q4_K_M.gguf.zst",
+      "filename": "cohere-transcribe-2.0-nano-Q4_K_M.gguf.zst",
+      "name": "cohere-transcribe-2.0-nano-Q4_K_M.gguf",
+      "description": "Seekable Zstandard model file",
+      "url": "https://dist.gocassini.com/models/files/6cd765b832c189f93eedbc28c309ec7e38c057d359ca43e955660237a2848ef7/cohere-transcribe-2.0-nano-Q4_K_M.gguf.zst",
+      "size": 297453684,
+      "sha256": "6cd765b832c189f93eedbc28c309ec7e38c057d359ca43e955660237a2848ef7",
+      "uncompressed_size": 334728224,
+      "uncompressed_sha256": "96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
+      "frame_size": 262144,
+      "frame_count": 1277,
+      "seek_table_size": 10233,
+      "compression_level": 6,
+      "encoding": "zstd-seekable",
+      "format_version": "0.1.0"
+    }
+  ]
+}

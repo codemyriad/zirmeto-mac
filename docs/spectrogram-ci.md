@@ -20,8 +20,8 @@ The implementation stays on `NSView.displayLink` and the shared IOSurface ring. 
 `Spikes/Spectrogram/Budget.swift` is shared by the probe and the pure boundary checker. The checker can run without AppKit, audio, graphics or devices:
 
 ```sh
-swiftc Spikes/Spectrogram/Budget.swift Spikes/Spectrogram/CheckBudget.swift -o /tmp/cassini-spectrogram-budget
-/tmp/cassini-spectrogram-budget
+swiftc Spikes/Spectrogram/Budget.swift Spikes/Spectrogram/CheckBudget.swift -o /tmp/zirmeto-spectrogram-budget
+/tmp/zirmeto-spectrogram-budget
 ```
 
 Native A–E measurements run on disposable hosted Macs. Each case waits for actual producer progress through its 60-second measurement interval. Time Profiler and allocation diagnostics use separate processes; their overhead never enters those CPU/pacing windows. Drawing includes all main-thread CPU so implicit Core Animation work cannot move outside the measurement. Reports also retain process CPU and its delta from the disabled baseline E. Sampler backtraces are diagnostic evidence, not a substitute for the counters.

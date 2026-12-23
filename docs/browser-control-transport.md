@@ -1,6 +1,6 @@
 # Browser-control transport groundwork
 
-`CassiniBrowserControl` and `cassini-control-host` provide the private app/native-host
+`ZirmetoBrowserControl` and `zirmeto-control-host` provide the private app/native-host
 transport for UX10. They now connect to the per-meeting app broker described in
 [browser-companion.md](browser-companion.md). The bundled scoped setup service installs
 the fixed manifests; the independent-session capability keeps audio owners separate.
@@ -12,7 +12,7 @@ checks with RAM-only inputs. The Unix-socket alternative was denied by
 the sandbox even with a server entitlement. The scope spike is documented in
 [browser-setup-spike.md](browser-setup-spike.md).
 
-The broker owns `~/Music/.cassini-browser-control/server.lease`. Each host publishes
+The broker owns `~/Music/.zirmeto-browser-control/server.lease`. Each host publishes
 a private UUID directory containing two FIFO directions, metadata and its own
 kernel lease. Directories require the current UID and mode 0700; files/FIFOs require
 0600, a single link and the expected type, opened without following a final symlink.
@@ -33,15 +33,15 @@ JSON objects are parsed strictly before relaying; duplicate members, non-finite
 numbers and non-integer `hello.version` values fail. Normalization preserves number
 lexemes and string values. The host emits no fabricated stop message on EOF and
 keeps diagnostics off stdout. The production bridge uses framed FIFOs; the
-`CASSINI_CONTROL_SOCKET` override is only an NDJSON adapter for the unchanged shared
-conformance runner. `CASSINI_CONTROL_PIPE_ROOT` selects generated private roots in
+`ZIRMETO_CONTROL_SOCKET` override is only an NDJSON adapter for the unchanged shared
+conformance runner. `ZIRMETO_CONTROL_PIPE_ROOT` selects generated private roots in
 tests. Neither override grants the sandboxed app arbitrary filesystem access.
 
 Run the transport and real host-process tests with:
 
 ```sh
-swift test --filter CassiniBrowserControlTests
-python3 browser-protocol/conformance/control/run.py .build/debug/cassini-control-host
+swift test --filter ZirmetoBrowserControlTests
+python3 browser-protocol/conformance/control/run.py .build/debug/zirmeto-control-host
 ```
 
 These tests create disposable files and processes only. They use no browser profile,

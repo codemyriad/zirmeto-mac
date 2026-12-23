@@ -1,10 +1,28 @@
 # App/browser control — v1
 
-This separate channel lets Cassini show and record meetings in the browser. It does not
+This separate channel lets Zirmeto show and record meetings in the browser. It does not
 change the audio host, audio SPEC, or the audio vectors. The extension maintains a
-persistent Native Messaging connection to **io.codemyriad.cassini.control**; PCM still
-uses **io.codemyriad.cassini**, one connection per recording. Either host may be missing
+persistent Native Messaging connection to **io.codemyriad.zirmeto.control**; PCM still
+uses **io.codemyriad.zirmeto**, one connection per recording. Either host may be missing
 without breaking the other. Losing control never stops or deletes a recording.
+
+**D-1441:** a connection that configures `calls-v2` follows "Simple call signals" at the
+end of this document, which replaces the call evidence, D74 and D80.3 rules on it.
+
+## D124 host migration
+
+Starting with extension 0.2.51, GNOME and Mac MUST each register both pairs in [the host vector](conformance/control/host-names.json)
+until the old extension retires. Point both names for each channel at the same
+implementation and Library, with the same restricted origin below. Keep the
+extension key and session recovery and budget keys unchanged.
+
+Each channel tries its preferred name first, including on control reconnect.
+Only a missing registration before any reply permits one attempt with
+`io.codemyriad.cassini.control` for control or `io.codemyriad.cassini` for capture.
+The pair shares one retry budget or handshake deadline. Never replay a command,
+start or resume after a refusal, timeout or transport loss. A fresh control hello
+and snapshot report ongoing recordings without opening another audio host.
+Keep fallback until legacy desktop installs retire.
 
 ## Transport and trust
 
@@ -16,16 +34,196 @@ host/broker keeps browser connections distinct: tabId is scoped to one browser/p
 not globally unique. The broker must namespace peers and route commands to the right peer.
 
 A local broker uses a user-only Unix socket (0600 in a 0700 directory; GNOME's default is
-$XDG_RUNTIME_DIR/cassini/browser.sock), or equivalently protected IPC. Validate ownership
-and peer identity; do not expose a TCP listener. Production broker IPC is platform-owned.
-Conformance uses an isolated socket with NDJSON envelopes and CASSINI_CONTROL_SOCKET;
+$XDG_RUNTIME_DIR/zirmeto/browser.sock), or equivalently protected IPC. Validate ownership
+and peer identity; do not expose a TCP listener. The IPC mechanism is platform-owned. All hosts follow the lifecycle rules below.
+Conformance uses an isolated socket with NDJSON envelopes and ZIRMETO_CONTROL_SOCKET;
 a host launcher may adapt its private IPC to this test interface. It must not use or touch
 the user's running app/socket, desktop, tabs, devices or recordings.
 
-**Page content may report counts only, never titles/URLs, start/stop, or paths.** Background
+**Page discovery may report source counts and call state, never titles/URLs, start/stop, or paths.** Background
 gets tab metadata from Chrome. A page's reports are advisory discovery hints, not verified
 participant identities or permission to record. Audio commands retain the existing token
 and request checks. An untrusted page cannot send management commands through its relay.
+
+## Host and broker lifecycle
+
+There is one browser service (broker) per OS user across installations, browser
+profiles and client types. The listening service wins. A client connects to it;
+if no service is available, a candidate may start one. Election and publication
+of the endpoint must exclude competing candidates, including during startup.
+A losing candidate connects to the incumbent or exits without disturbing it.
+
+The app watcher, control and audio native hosts, Settings, setup, audio proxy
+and app updater all follow the same rule. They check a single integer
+app↔service protocol version, independent of the extension wire version.
+A compatible service accepts clients from other builds and installations.
+On incompatibility the client reports that status and leaves the service and its
+endpoint running. Neither a version mismatch nor a build identity grants a
+client permission to terminate a service, even an idle one.
+
+The service alone initiates orderly shutdown: on explicit user quit, on idle
+timeout, or when idle after detecting a change to **its own** installation.
+Active recording or capture work prevents an idle shutdown. An update to a
+different installation has no bearing on the running service.
+
+After winning election and before expensive initialization, every candidate
+checks and charges the same persistent service-start budget. Admit at most
+three starts in the rolling interval (now − 60 s, now], including orderly
+relaunches and crashes before endpoint publication. An incumbent accepts
+connections independently of the budget. On refusal, exit cheaply and report
+temporary service unavailability to the caller. A refused attempt consumes no
+admission and never extends a hold.
+
+The endpoint owns the budget location across installations. For a Unix socket,
+append the literal suffix `.start-budget.json` to the full socket path. Keep
+the file user-only (0600) in the endpoint's user-only directory, including
+across socket removal. Other IPC transports must map their common per-user
+endpoint to an equivalently protected persistent record. In conformance all
+launchers derive the file from `ZIRMETO_CONTROL_SOCKET` by the same suffix
+rule. Only the endpoint is supplied to clients. Serialize budget updates with
+endpoint election/ownership and atomically replace the complete UTF-8 JSON
+record defined by `schemas/service-start-budget.schema.json`.
+
+A missing or malformed v1 record starts fresh (empty admissions, zero hold
+duration and deadline, no pending start). A positive integer version other
+than 1 takes precedence over v1 validation: refuse new starts and preserve the
+record for a compatible reader. Timestamps are Unix epoch milliseconds.
+Apply these rules at the common start point even if callers ignore retry delays:
+
+1. Under election, recover the previous owner's pending start, if any. An
+   abrupt exit without a recorded end counts as a short end **at admission**,
+   regardless of when the next candidate discovers it. Consume the pending
+   entry exactly once. Disregard future admissions and future end times.
+2. Clamp a remaining hold longer than 5 min to now + 5 min and persist the
+   corrected deadline even on refusal. At or after 60 s of quiet following the
+   hold deadline, clear the backoff. Admit only if the deadline has passed
+   (equality permits admission) and fewer than three recent admissions remain.
+3. Before launch, persist the pruned admissions plus this start and a pending
+   entry with its admission time and the hold duration to apply on a short
+   end. During backoff this duration is twice the previous hold, capped at
+   5 min. Outside backoff it is 30 s for the third admission in the window
+   and zero otherwise. A zero duration starts no episode.
+4. On a recorded short exit, consume the pending entry and set the duration
+   and deadline from its saved duration and the actual end time (both fields
+   zero for no hold). Recovery in step 1 applies this same transition. A
+   future end is discarded without imposing its hold. A service still running
+   at 60 s of elapsed life atomically writes its healthy mark by clearing
+   `pending` and both hold fields, retaining the admissions. Absence of that
+   mark leaves the short-end rule in force, including after a crash.
+
+Examples of platform mechanisms (non-normative):
+
+| Platform | Example |
+| --- | --- |
+| Linux | User-only Unix socket with election under `flock`. |
+| macOS | Per-user launchd LaunchAgent with single-instance launch and `ThrottleInterval`. |
+| Windows | User-protected named pipe with `FILE_FLAG_FIRST_PIPE_INSTANCE` to exclude a second creator. |
+
+`conformance/control/host-lifecycle-vectors.json` supplies scenarios for GNOME
+and future macOS and Windows hosts. Each case starts with a fresh private
+endpoint (`ZIRMETO_CONTROL_SOCKET` or platform adapter) and isolated persistent
+state shared by both synthetic installations. Drive the real entry points using
+the indicated logical times in milliseconds. Count admissions before initialization,
+observe endpoint ownership by service **instance** across steps, and instrument
+client termination attempts (including unsuccessful ones). Keep the incumbent
+available across the convergence, election and mismatch probes with idle timeout
+disabled for the fixture. In each convergence round, exercise each listed client first from one installation
+and then from the other. The two installations share a protocol unless overridden.
+In the budget cases, seed the endpoint-derived file with `stored` when
+present. Alternate installations in fresh processes. By default an admitted
+service crashes before listening without writing an end. With `livedMs` it
+runs for that elapsed time, writing the healthy mark when due. It records
+its end at admission + lifetime unless `abruptExit` skips exit cleanup. Check
+any `expectHoldUntilMs` on disk immediately after the probe. Each
+`serviceBudgetLoops` case stands for an attempt at every multiple of `everyMs`
+from 0 through `untilMs`, admitted exactly at `expectAdmittedAtMs`. With
+`retiredByNextAttempt`, each admitted service is retired by the other
+installation's client at the next attempt (`livedMs` = `everyMs`, end recorded);
+otherwise it crashes before listening. These loops are D-1401's two regressions:
+identities that keep retiring each other, and a service that dies at startup.
+
+`python3 conformance/control/run-service-budget.py LAUNCHER [ARG...]` drives
+these budget cases through a host launcher, one fresh `LAUNCHER service` process
+per attempt. It supplies `ZIRMETO_CONTROL_SOCKET`, `ZIRMETO_INSTALLATION`, the
+logical clock `ZIRMETO_BUDGET_CLOCK_MS` and, for an admitted start,
+`ZIRMETO_BUDGET_LIVED_MS` and `ZIRMETO_BUDGET_ABRUPT_EXIT=1` from the probe. The
+launcher prints one JSON line `{"admitted": bool}` after the budget check and
+exits; an optional `retryAfterMs` must not promise a wait that a later admission
+in the case undercuts. The runner checks the endpoint-derived record (0600,
+schema-valid, newer versions byte-for-byte untouched) after every attempt.
+`conformance/control/service_budget.py` is a stdlib reference of the record and
+its transitions, and `service-budget-fixture.py` is a reference launcher.
+
+### Lifecycle conformance runner (D-1405)
+
+`python3 conformance/control/lifecycle.py LAUNCHER` runs the convergence, election,
+mismatch and startup-crash rules above as live processes, from
+`conformance/control/lifecycle-vectors.json`; `schemas/control-lifecycle.schema.json`
+defines its lines. Each case gets its own 0700 directory: `ZIRMETO_CONTROL_SOCKET` is the
+endpoint inside it (so the start budget record is that path plus `.start-budget.json`)
+and `ZIRMETO_LIFECYCLE_DIR` is the directory (election lock, start log). The runner never
+uses or touches the user's running app, socket, budget or Library. It opens no IPC and
+sends no signal itself while a case passes, so the same runner drives Linux, macOS and
+Windows hosts (a launcher ending in `.py` runs under the runner's Python). The launcher
+adapts the host's own mechanism to four commands:
+
+- `LAUNCHER service` is the service entry point. Its first action, before the election,
+  appends `{"type":"start","identity":…,"pid":…}` to `$ZIRMETO_LIFECYCLE_DIR/starts.ndjson`.
+  After it wins the election and the start budget admits it, and before initialization, it
+  appends the same line with `"type":"admitted"`. With `ZIRMETO_LIFECYCLE_FAIL_AT_START=1`
+  an admitted service then crashes before listening without recording an end. When a
+  service already runs, the command returns once its election is decided. A start that
+  has not returned within the case's bound fails.
+- `LAUNCHER client KIND` acts as the client KIND (`watcher`, `control-host`, `audio-host`,
+  `settings`, `setup`, `audio-proxy`, `self-update`; the control and audio native hosts are
+  separate kinds, so each is exercised on its own): it connects, starting a service if none answers,
+  and prints one line: `connected`, `incompatible`, `held` (the start budget refused the
+  start; it carries `holdMs`) or `unavailable`.
+- `LAUNCHER status` prints the running service's status line and nothing while none
+  answers; it never starts, stops or replaces anything. The line carries the service's
+  protocol, identity, pid and an opaque `instance` that changes on every start.
+- `LAUNCHER quit` is an explicit user quit; it returns once the service has ended itself,
+  and exits 0 (also when no service runs).
+
+`ZIRMETO_LIFECYCLE_IDENTITY` names one of two distinct installations and
+`ZIRMETO_LIFECYCLE_PROTOCOL` the integer it speaks. Clients rotate through every pair of
+client kind and installation, so every kind of each installation meets a service it did not
+start; the full rotation runs at least once whatever the duration. Waits are on these
+commands returning, each with a failure-only bound. Every case that passes ends with
+installation A's `quit`: it must exit 0 within its bound, and afterwards `status` must print
+nothing. A quit that fails, hangs or stops nothing fails the case. Only a case that has
+already failed gets best-effort termination: another quit, then killing the pids its
+`status` lines reported. The cases are:
+
+- **Convergence:** two rounds of 30 s. Installation A's watcher starts the service, then,
+  after an explicit quit, installation B's does. In each round every kind of both
+  installations connects and is followed by a status probe: one admitted start per round
+  (at most 2 in all), and the round's first service answers every probe, so no client
+  closed or replaced it, whichever installation owns the service.
+- **Incumbent wins:** a second `service` start while one listens logs its start, loses its
+  election without charging the budget and returns within 5 s. The runner reads the
+  endpoint-derived budget record before and after it: its `admissionsMs` and `pending` must
+  be unchanged, whether or not the start logged `admitted`. The incumbent keeps answering
+  and serves every client kind of the second installation.
+- **Protocol mismatch:** a client of another protocol reports `incompatible`, and the
+  service keeps running.
+- **Budget:** with a service that crashes after admission, clients of both installations
+  ask for 45 s. The first 3 clients each report `unavailable` and add exactly one `admitted`
+  line: their start was admitted and crashed. Every later client reports `held` with a
+  positive `holdMs` and adds no `admitted` line. Each time, the endpoint-derived budget
+  record must be valid, hold exactly the 3 admissions, and still refuse a start. A `held`
+  before 3 admitted crashes fails, and so does a `held` with no record behind it.
+
+`conformance/control/lifecycle-fixture.py` is a reference launcher using the Linux
+mechanism and `service_budget.py`; `tests/test_lifecycle.py` checks that it passes and
+that a launcher breaking any one rule, including only from one client kind (the watcher,
+or only the audio host), only from one installation, only after a delay, or by charging the
+budget before the election, fails its case. The same holds for a launcher whose client
+reports `held` without ever starting a service, whose service is refused before the budget
+is spent or keeps its budget elsewhere, and whose quit fails, hangs or stops nothing. `tests/test_lifecycle_portable.py`
+drives a launcher built on `multiprocessing.connection` (a named pipe on Windows) on Linux
+and Windows to show the runner itself is portable. GNOME is the first product host to pass
+these vectors; the macOS and Windows hosts must pass the same ones before they ship.
 
 ## Messages
 
@@ -91,15 +289,18 @@ extension message types. The extension sends no unsolicited message types beyond
 listed; new types are replies to app-initiated, capability-gated requests (for example
 `pong`, see heartbeat-v1), or user asks sent only after the app opted in on that
 connection (`recordRequest`, see popup-record-v1). A missing host uses
-bounded 1–30 second retry plus a one-minute alarm that survives MV3 worker idling; do not use
+bounded 1–30 second retry plus a one-minute alarm that survives MV3 worker idling, both
+subject to the churn budget (see "Reconnect and replacement budget"); do not use
 Chrome-150-only alarm persistence options. Permissions added: tabs (background metadata),
 alarms (reconnect). The minimum remains Chrome 116.
 
 ## Page discovery interface (GNOME owns page-hook.js)
 
-Background/relay sends `{channel:"cassini-control",type:"discover"}` independent of any
+> Superseded on a `calls-v2` connection by "Simple call signals (`calls-v2`, D-1441)".
+
+Background/relay sends `{channel:"zirmeto-control",type:"discover"}` independent of any
 recording token. Page hook answers and publishes count or evidence changes with
-`window.postMessage({channel:"cassini-page",type:"discovery",sourceCount:N,heard:B}, "*")`.
+`window.postMessage({channel:"zirmeto-page",type:"discovery",sourceCount:N,heard:B}, "*")`.
 N is an integer 0–64 per document. Count distinct live audio receiver tracks in
 recvonly/sendrecv transceivers on connected peers (connectionState connected or ICE
 connected/completed). Do not count senders: a preview microphone is not call evidence.
@@ -204,7 +405,7 @@ installed (unpacked, self-hosted or from a store):
 
     pcafdaahfhjiolfpfnlhmljfgoabbaij
 
-- Native host manifests written by Cassini (per user, never system-wide) list exactly
+- Native host manifests written by Zirmeto (per user, never system-wide) list exactly
   `chrome-extension://pcafdaahfhjiolfpfnlhmljfgoabbaij/` in `allowed_origins`. There is no wildcard and no manual ID entry.
 - The matching private key is held by the project owner outside every repository. It is needed only to sign a
   packaged extension or to keep this ID on a first store upload. Never commit it.
@@ -282,8 +483,14 @@ walk is treated as shared-screen audio. A page opened
 before the update keeps its older MAIN hook; its readiness reply lacks hook
 revision 3 (0.2.28: WebAudio lineage; revision 2 was 0.2.27's display-share exclusion),
 so the relay reports it unavailable and the tab is `reloadRequired`
-rather than ready. Without the capability an app keeps sending
+rather than ready. Revision 4 (extension 0.2.43) requires observed microphone provenance for
+a local span. An existing processed microphone span can stay open through input mute,
+with muted PCM gated until microphone audio returns. Without the capability an app keeps sending
 `captureLocal: false` and records Me from its own microphone, as before.
+
+Starting with extension 0.2.44, the revision 4 hook checks the peer methods before
+wrapping them. If a required method is missing or exposed through an accessor,
+the frame does not advertise a ready hook.
 
 When an independent recording stops because its page/PCM path was lost, its stop
 message adds `failureReason: "lost"`; an explicit Stop omits it. The platform can
@@ -409,6 +616,88 @@ force. `conformance/control/call-lifecycle-vectors.json` supplies literal timed
 expectations for both apps, checked by an independent fixture oracle. It is not
 production policy code. Each app must additionally test its actual writer and
 fallback/restore device failures.
+
+## Whole-tab service capture (D-1417; extension 0.2.47)
+
+The popup's **Record the whole tab instead** can run as an independent capture
+(`independent: true`), so the native host hands it to the app's browser service like
+an app-started recording, and the app can show its live level and "The others"
+spectrogram (`kind: "tab"`).
+
+**Opt-in.** Hello lists the control capability `whole-tab-service-v1`. An app that
+implements the admission rule below opts in on each connection with `configure`, alone
+or beside its other capabilities (for example
+`{"type":"configure","capabilities":["calls-v2","whole-tab-service-v1"]}`); `configured`
+echoes it when supported. It is additive: unlike `calls-v2` and the D74/D80.3 pair, which
+exclude each other, it joins either. Reconnect starts unconfigured, as for every
+`configure` capability. The extension makes the popup's whole-tab Start independent
+**only** while a control connection is open and has configured `whole-tab-service-v1`.
+Otherwise (Zirmeto closed, an older app, or an app that did not opt in) it stays the
+direct native capture of earlier releases: no `independent`, `mode`, `microphone`,
+`captureLocal`, `captureId` or `timelineOriginMs`, so a standalone native host still
+records it to the Library and an older broker is never handed a Start it would refuse.
+
+**Native start.** An independent whole-tab start carries `independent: true`,
+`mode: "tab"`, `microphone: false`, `captureLocal: false`, its own `captureId` and
+`timelineOriginMs`, and **no `requestId`**: it is the person's own browser click, not an
+answer to a host ask. Every independent native start carries `mode` (`"tracks"` or
+`"tab"`), and every `sessions` status entry carries the same `mode`; absent means
+`"tracks"` (older extensions). Resume packets never carry `mode`. A whole-tab capture is
+still exclusive in the extension: the worker refuses it while any other recording or start
+is pending, and refuses any non-independent start while it runs, because it owns the single
+offscreen document. An independent separate-tracks capture of another tab may run beside it.
+
+**Broker admission.** "Native Start request binding" below requires a broker to refuse an
+independent start whose `requestId` matches no pending host ask. An app that configured
+`whole-tab-service-v1` MUST instead admit an independent native start with `mode: "tab"` and
+no `requestId` if and only if `microphone` is `false` and `captureLocal` is `false`. Such a
+start:
+
+- never claims, answers or retires a pending host ask (a pending automatic or manual ask for
+  the same tab stays pending and is matched only by its own `requestId`);
+- never opens a native microphone or any other local input;
+- is not evidence: it never starts, renews or authorizes an automatic recording;
+- accepts only `kind: "tab"` tracks on its audio connection; a track of any other kind is
+  refused with an `error` response (`code: "source"`), and the capture continues.
+
+An independent `mode: "tab"` start that carries a `requestId`, or a `microphone` or
+`captureLocal` that is not `false`, is refused before any input or output is reserved, as is a
+requestId-less independent start with `mode` `"tracks"` or absent (unchanged).
+`conformance/control/whole-tab-lifecycle-vectors.json` lists these as `admission` cases.
+
+**Lifecycle.** A whole-tab capture records a tab, not a call. Its page usually has no WebRTC
+(a video site), so its `meetings` row reports `sourceCount: 0`, `heard: false` for its whole
+life. The call lifecycle rules (D33 `CALL_END_GRACE`/`callEnded`, D52 `OTHERS_GONE_GRACE`,
+missing-page and transport-loss computer-sound `fallback`, `BROWSER_RETURN_GRACE`/`pageGone`,
+restore and `askResume`) MUST NOT apply to a session whose `mode` is `"tab"`. On a `calls-v2`
+connection the same holds for that section's App policy: the capture never adopts a call;
+`callStarted`/`callEnded` events and `meetings` snapshot reconciliation (a missing row, another
+call, no call) never stop it; there is no `RELOAD_GRACE_MS` hold; it is never a false start
+(`FALSE_START_MS`), never discarded automatically and shows no automatic-start notification.
+It still counts as an active recording: while it runs, GNOME's PipeWire fallback does not
+start ("nothing recording" is false). Its `pageState` is browser-owned: `navigating` from a
+top-frame commit until the browser reports the tab loaded, then `present` (no relay is needed),
+and a new capture starts from the tab's own load state. It ends only on:
+
+- the person's Stop (popup or app) or an app Stop (any reason);
+- the tab closing: the extension sends its own terminal Stop with `reason: "tabClosed"`
+  (not a `failureReason: "lost"` loss); an app that sees `pageState: "closed"` first
+  stops it as `tabClosed` after the ordinary two seconds;
+- the tab navigating to another address: the extension stops it with
+  `reason: "pageGone"`. The address is the tab's full URL, fragment included (a
+  hash-route change is navigation), compared on every browser URL update independently
+  of call identity. A reload of the identical address and an in-page call change keep
+  recording, since the tab capture survives them;
+- a capture failure the extension reports (`failureReason: "lost"`). The app
+  finalizes the recording and never starts a computer-sound fallback for it. A report from
+  the capture after its Stop began (the person's, the app's, navigation or a closed tab)
+  is the expected end of that Stop, never a loss, and never affects another recording.
+
+If the whole-tab capture's audio transport closes without a Stop, there is nothing
+to restore or resume (resume-capture-v1 is for separate tracks): the app stops it
+as `error`. `conformance/control/whole-tab-lifecycle-vectors.json` gives literal
+timed cases, checked by `conformance/check-call-lifecycle.py`; each app runs them
+with its own policy, alongside the call vectors.
 
 ## D52 multi-stream lifecycle (extension 0.2.6)
 
@@ -733,6 +1022,36 @@ companion example: control lost at 25 s and computer-sound fallback at 27 s;
 the audio transport closed at 45 s (`PCM_STALE_AFTER`); `pageGone` at 145 s if the browser never
 returns, or restoration once it returns with a new audio transport.
 
+## Extension reconnect budget (D-1401; extension 0.2.45)
+
+A host, broker service or connection that keeps going away must never turn into a
+relaunch loop. On 2026-12-10 two installations each replaced the other's browser
+service about 2.5 times a second; every control connection lived long enough for a ping,
+the ping reset the extension's retry to 1 s, and Chrome relaunched the control host each
+time. The ordinary 1–30 s retry and its reset on a ping or command stay as they are; on
+top of them a churn budget bounds extension reconnects:
+
+- Every connection that ends, and every launch or spawn that fails or exits, before
+  `HEALTHY_AFTER` (60 s) of life is a short end. `CHURN_LIMIT` (3) short ends within
+  `CHURN_WINDOW` (60 s) trip the budget. From then on every short end holds the next
+  attempt for `HOLD_BASE` (30 s), doubling up to `HOLD_MAX` (5 min). One connection that
+  lives `HEALTHY_AFTER`, or `HEALTHY_AFTER` of quiet after the last hold ended, clears it.
+  A ping or command does not: a flapping peer answers pings too.
+- The state is wall-clock milliseconds, persisted so it survives a process or MV3
+  worker restart (the extension uses `storage.session`, key `cassiniControlBudget`). A missing or malformed
+  record is a fresh budget; ends in the future do not count; a hold that a backwards clock
+  left longer than `HOLD_MAX` is clamped when checked, and the clamped record is
+  persisted. Nothing connects (start, retry or alarm) until the persisted record is loaded.
+- The extension waits `max(retry delay, hold)` before `connectNative`, and its one-minute
+  alarm does not connect while a hold lasts. It logs one console warning per episode
+  (no path, URL or identifier), not one per reconnect.
+
+Service admission follows “Host and broker lifecycle” above.
+
+Literal cases: `conformance/control/reconnect-budget-vectors.json`, independent oracle
+`reconnect_budget.py`. `ended` steps record an end and its lifetime; `check` steps reload
+the persisted record (or a literal `stored` one) and give the remaining hold.
+
 ## Result codes (D58 / R79; extension 0.2.10)
 
 An `ok:false` result MAY carry `code`, a string matching `^[A-Za-z]{1,32}$` as a whole
@@ -778,6 +1097,8 @@ Shared wire cases: the `wire` list in `conformance/refusals/writer.json`.
 
 ## Tab readiness (`tab-readiness-v1`, extension 0.2.17)
 
+> Superseded on a `calls-v2` connection by "Simple call signals (`calls-v2`, D-1441)".
+
 Native control connectivity does not prove that an open meeting tab can reach the
 worker. Chromium can leave an old isolated content-script realm behind when the
 extension reloads or updates, while its MAIN-world WebRTC hook keeps discovering
@@ -792,7 +1113,7 @@ optional fields and the new capability.
 Each status (including a successful result's nested status) adds `browserHealth`:
 
 ```json
-{"worker":"ready","nativeControl":"connected","extensionVersion":"0.2.17","extensionInstance":"extension-load-1","state":"reloadRequired","tabs":[{"tabId":2,"state":"reloadRequired","hookSeen":true,"relayAlive":false,"message":"Reload the meeting tab so Cassini can record it.","action":"reloadMeetingTab"}]}
+{"worker":"ready","nativeControl":"connected","extensionVersion":"0.2.17","extensionInstance":"extension-load-1","state":"reloadRequired","tabs":[{"tabId":2,"state":"reloadRequired","hookSeen":true,"relayAlive":false,"message":"Reload the meeting tab so Zirmeto can record it.","action":"reloadMeetingTab"}]}
 ```
 
 - `worker` is `ready`: this status was produced by the worker. Worker loss is
@@ -999,9 +1320,8 @@ reload refusals, relay policy, wire version and capabilities are unchanged.
 ## Status popup (extension 0.2.20)
 
 The browser companion popup displays active-tab source readiness independently
-from the native app-control connection. It has no mode controls; since extension
-0.2.30 its Start/Stop asks the app (see "Popup Start and Stop" below) and never
-uses the direct capture RPC, which remains available to isolated browser fixtures.
+from the native app-control connection. The separate-track Start/Stop asks the app (see "Popup Start and Stop" below).
+The whole-tab fallback uses the direct capture RPC and, since 0.2.47, starts an independent service capture when the connected app configured `whole-tab-service-v1` (see "Whole-tab service capture").
 This is a presentation change, with no wire-version, capability, audio, or
 recording-policy change.
 
@@ -1031,17 +1351,20 @@ the popup does not infer or fabricate them.
 ## Popup Start and Stop (`popup-record-v1`, extension 0.2.30, D-983)
 
 The popup offers **Start recording** for the browser-owned current tab and, while
-that tab is recording or starting, **Stop recording**. The popup never records by
-itself: it asks the connected app, which applies its own manual Record/Stop rules
+that tab is recording or starting, **Stop recording**. For separate tracks the popup asks the connected app, which applies its own manual Record/Stop rules
 (capture choices, Library entry, manual-Stop memory, native ownership) and acts
-through its ordinary control `command`. Whole-tab capture is not offered.
+through its ordinary control `command`. The explicit whole-tab fallback uses a separate browser action.
+
+On a `calls-v2` connection, use the [Simple call signals](#simple-call-signals-calls-v2-d-1441)
+Start fields and skip the following opt-in exchange. Request correlation, results
+and the distinction between acceptance and capture still apply.
 
 Hello advertises `popup-record-v1`. An adopting app opts in on each control
 connection, after hello, with `{"type":"recordRequests","enabled":true}`; the
 extension always answers `{"type":"recordRequestsConfigured","enabled":B}` (false
 when unsupported). `enabled:false` revokes. Malformed opt-ins (non-boolean,
 extra fields) are ignored. Reconnect starts opted out. Without the opt-in the
-popup's button is disabled and explains that this Cassini version cannot start
+popup's button is disabled and explains that this Zirmeto version cannot start
 recordings from the browser; nothing is sent.
 
 After the initial snapshot of an opted-in connection, a popup click sends one of:
@@ -1077,7 +1400,7 @@ precedes the `meetings`/`status` snapshot that introduces its `tabId`,
 
 ```json
 {"type":"recordRequestResult","requestId":"popup-1731500000000-1","ok":true}
-{"type":"recordRequestResult","requestId":"popup-1731500000000-3","ok":false,"error":"Cassini needs microphone access before it can record. Open Cassini to allow it.","code":"permission"}
+{"type":"recordRequestResult","requestId":"popup-1731500000000-3","ok":false,"error":"Zirmeto needs microphone access before it can record. Open Zirmeto to allow it.","code":"permission"}
 ```
 
 `ok:true` means the app accepted the ask and has sent (or promptly sends) its own
@@ -1126,16 +1449,20 @@ It uses no viewport-unit cap that feeds Chrome's provisional viewport back into
 its preferred-size calculation, and no hard minimum that overflows at 300% zoom.
 There are no protocol or capture-policy changes.
 
-### Popup brand look (extension 0.2.31, D-976)
+### Popup brand look (extension 0.2.52, D-1559)
 
-The popup header is the cassini-ux `cassini.talk` Saturn (`saturn-nav`) beside the
-lowercase wordmark, and every colour it draws is a cassini-ux brand role in the
+The popup header is the approved Pinecone (`icons/icon-32.svg`) beside the
+Zirmeto wordmark, and every colour it draws is a shared UX brand role in the
 active light or dark mode, generated from the vendored `ux/brand/tokens.json`
 (pinned in `ux/UPSTREAM.json`). Start and Stop share the Record red. The footer adds
 the catalog's companion privacy line. There are no protocol or capture-policy changes.
 
 
 ### Popup status, roster and actions (extension 0.2.37)
+
+> For the current worker, see [Current popup messages](#current-popup-messages).
+> The collector, document-start evidence and reload instructions below describe
+> the earlier worker.
 
 These are popup-to-worker messages and popup rendering rules. They are not app protocol: nothing here changes
 the control port, capture policy or admission. Only the extension's own popup page may send them.
@@ -1147,7 +1474,7 @@ the control port, capture policy or admission. Only the extension's own popup pa
   later notices. A plain `status` runs no script in the meeting tab and shows the last open-check evidence only for
   the same browser document; for a replaced document the evidence is `unknown`.
 - **Call verdict is independent of the app.** The popup's call verdict (active, unverified, no call) comes from the
-  page's collector alone. It is shown whether or not the Cassini app link is connected, open or running, and the
+  page's collector alone. It is shown whether or not the Zirmeto app link is connected, open or running, and the
   open check does not wait for the profile identity that is only used to publish to the app. With the link down,
   the verdict text adds that the *app link* is not connected, so the popup cannot ask it to record; it never claims
   that nothing is being recorded (the app may be open, and a whole-tab recording uses a separate host). While a
@@ -1158,7 +1485,7 @@ the control port, capture policy or admission. Only the extension's own popup pa
   the same document). The open check also reads the page once before binding when the page's generations are not
   yet known (a freshly woken worker), so a handshake read still in flight cannot discard it. Only the open check
   does this; the published call evidence reads the page once per round, as before.
-- **No timer.** The popup does not poll. The worker pushes `{type:"changed"}` over a `cassini-popup` port (accepted
+- **No timer.** The popup does not poll. The worker pushes `{type:"changed"}` over a `zirmeto-popup` port (accepted
   only from the extension's own popup page) when its state changes, including app connection, disconnection, the
   record opt-in, and (since extension 0.2.38) when an accepted `recordRequest` settles (including after a rejected
   app command) or expires after its 10-second settle window; the popup answers with a plain `status`.
@@ -1174,7 +1501,9 @@ the control port, capture policy or admission. Only the extension's own popup pa
   bounded to 64 names of 200 code points inside the page world. They are shown only while the worker has meeting
   sources for the tab, are never evidence, and are never part of the copied diagnostics.
 - **Whole-tab fallback.** **Record the whole tab instead** is the person's own browser click, offered beside Start
-  and never during a capture. Its `start` message names the displayed `tabId`; its Stop names the displayed `tabId`
+  and never during a capture. Its `start` message names the displayed `tabId` (with an app that configured
+  `whole-tab-service-v1` the worker makes it an independent whole-tab capture with the microphone off,
+  see "Whole-tab service capture"); its Stop names the displayed `tabId`
   and `captureId` and is refused (`gone`) if that recording already ended or was replaced. It is disabled while any
   other recording runs, because the worker refuses a second one.
 - **Manual capture reaches every ready frame.** A child frame that reports no receivers still receives Start, so
@@ -1242,6 +1571,8 @@ and a new Start still waits for the old hook's stopped/flush acknowledgement.
 
 ## D74 call signals and remote-audio classification
 
+> Superseded on a `calls-v2` connection by "Simple call signals (`calls-v2`, D-1441)".
+
 Extension0.2.25 first increment implements connection-scoped negotiation, stable
 profile identity, snapshots and the generic trusted-adapter/classification boundary.
 The ONLY production descriptor is web.whatsapp.com: mixed design, ALWAYS unknown/
@@ -1251,7 +1582,7 @@ framework paths are exercised only by trusted extension test fixtures. No AudioN
 hooks, page-audio capture or app policy/timer implementation. Native protocol is
 unchanged; old consumers get no callSignals without configure.
 
-D74 supersedes D73's graph-capture proposal. A site with one mixed remote feed
+D74 supersedes D73's graph-capture proposal. Under D74, a site with a reviewed mixed-audio descriptor
 (D74 examples: Teams and WhatsApp Web Audio) is SIGNAL-ONLY: the extension records
 no audio from that site. It reports positive call lifecycle evidence; the app
 records Others from system audio and its own independently selected microphone.
@@ -1443,6 +1774,8 @@ No extension/native runtime or capability advertisement changes in this draft.
 
 ## D80.3: verified generic automatic admission and explicit document binding
 
+> Superseded on a `calls-v2` connection by "Simple call signals (`calls-v2`, D-1441)".
+
 This proposed additive amendment separates source observation from automatic
 admission. It is not implemented by companion0.2.25. Do not ship a blanket
 browser-auto-start guard as an interim fix: fast-track the generic producer/SPEC,
@@ -1465,6 +1798,9 @@ progress belong to the same current browser document and frame. The producer's
 `webrtc-interactive` adapter version `2` denotes this revised rule; the private
 native snapshot is version 2 and older snapshot versions cannot grant admission.
 No hostname/label registry or SDP/server-identity join supplies evidence or routing.
+For this generic adapter, `separated` identifies the existing per-receiver RTP capture
+route. A receiver may itself contain mixed speakers. A Teams topology fixture describes
+one observed call and does not register a D74 mixed-site adapter.
 
 ### Qualification and negotiation
 
@@ -1504,11 +1840,43 @@ microphone in a silent room does). For the terminal check, an output track is en
 when its context closed, or when every source track that ever fed it a rooted
 microphone has ended (through nested outputs too, each walked once per check
 under a work budget whose exhaustion means not ended); disconnecting or suspending a
-graph is not an end. Not covered:
-microphone audio carried outside the graph (AudioWorklet or ScriptProcessor message
-ports, `MediaStreamTrackProcessor`/`Generator`, Insertable Streams) and nodes made by
-constructors reached through a prototype's `constructor`; these stay unknown, with
-manual recording preserved. Edges are bounded per node; an unrecorded edge can only
+graph is not an end.
+
+**Worker pipeline lineage (extension 0.2.41, D-1278).** Google Meet now carries the
+microphone through a dedicated `Worker`: the readable of a `MediaStreamTrackProcessor`
+on the microphone goes in, and the worker writes either a `MediaStreamTrackGenerator`
+that the page sends (its lowpass path) or the encoded writable of an `RTCRtpSender`
+that never has a track (its WebAssembly encoder path, `createEncodedStreams()` on a
+sendonly transceiver). The collector records these links only from native calls that
+succeeded in its own document/frame: an audio `MediaStreamTrackProcessor` (constructor,
+options read once as own data properties) maps its native `readable` to its source
+track; an audio `MediaStreamTrackGenerator` maps its native `writable` to the generator
+track; `RTCRtpSender.prototype.createEncodedStreams()` maps the returned unlocked
+`writable` to that sender. A `Worker.prototype.postMessage` transfer links a recorded
+stream to that worker only when the transfer list is an array (or an own data
+`transfer` array in the options bag) whose elements are own data properties; the
+collector hands the native call its own copy with its own iterator, and each stream
+must go from unlocked to locked across the successful call. A generator track whose
+writable went to a worker, and a trackless encoded sender whose writable went to a
+worker, are rooted while that worker received a processor readable whose track is
+live, enabled, unmuted and itself rooted (recursively, each worker walked at most once
+per read under the shared depth and work budget). The trackless sender's captured
+endpoint for the terminal check is its worker itself, read at each check rather than
+copied at qualification: it ends only when every processor track that worker holds has
+ended and the worker never overflowed; a worker-fed generator ends natively or under
+the same worker rule. Terminating a worker or cancelling a stream is not an end. A worker keeps at
+most 16 processor tracks (ended ones retired first); beyond that it never qualifies a
+trackless sender and never ends. Like the WebAudio rule this is structural: it does
+not prove the worker wrote the microphone into the sink. A page that hands a live,
+enabled, captured microphone and a sender's sink to the same worker and then sends
+other audio qualifies, as it already would by sending the microphone (D80.4); a
+worker holding only generated, received or display audio, a microphone held by a
+different worker, a disabled microphone, a main-thread pipe and a transfer list read
+through a getter stay negative (`tests/rtc-evidence-pipelines.mjs`). Not covered:
+microphone audio carried outside the graph and these worker links (AudioWorklet or
+ScriptProcessor message ports, `MessagePort`, `SharedWorker`, `RTCRtpScriptTransform`,
+main-thread stream pipes) and nodes or streams made by constructors reached through a
+prototype's `constructor`; these stay unknown, with manual recording preserved. Edges are bounded per node; an unrecorded edge can only
 withhold lineage. A `disconnect()` made through another frame's or realm's
 `AudioNode` methods is invisible to this collector, so the edge it removed can keep
 an output rooted. Exploiting that requires a live, enabled, captured microphone in
@@ -1525,6 +1893,8 @@ at least one connected PC there must have live received-media progress in the
 same fresh observation window. These may be the same PC or separate PCs. The
 window is the existing 2500 ms maximum for BOTH directional progress proofs;
 expiry uses the older of the two selected proofs, including browser read latency.
+A held received observation (see "Received-media hold" below) is a received
+progress proof for this window.
 A newly progressing receiver cannot renew an old sender, or vice versa.
 
 The worker binds each protected read to Chrome's exact `documentId` and `frameId`,
@@ -1677,7 +2047,10 @@ Start must be refused without input/output allocation, even if a later explicit
 manual ask names the same call. Never join by callGeneration alone, reclassify an
 old automatic packet as the newer manual ask, or renew authorization from native
 arrival. Unknown/missing IDs cannot satisfy a pending host command; any separate
-explicit popup/manual route needs its own authorization. Native and control
+explicit popup/manual route needs its own authorization. The popup's whole-tab
+capture is such a route: an app that configured `whole-tab-service-v1` admits its
+requestId-less `mode: "tab"` start only under "Whole-tab service capture" (microphone
+and captureLocal false, never claiming a pending ask, tab tracks only). Native and control
 transport delivery may be reordered. The shared nativeStartCorrelation vectors
 in conformance/control/call-signals-vectors.json cover a later manual packet
 arriving before the retired automatic packet for the exact same call.
@@ -1693,11 +2066,13 @@ media-progress verification, and the consumer owns the receipt-time expiry below
 | --- | --- |
 | Maximum age of each direction's native qualifying progress when publishing active | 2500 ms, including asynchronous collection/read delay |
 | Maximum interval between media-backed active refresh snapshots while qualifying progress continues | 2000 ms |
-| Producer deadline to post unknown after either direction stops progressing | 5000 ms after the older of the last qualifying received-progress and captured-sender-progress times |
+| Producer deadline to post unknown after either direction stops progressing | 5000 ms after the older of the last qualifying received-progress (or held received observation) and captured-sender-progress times |
+| Received-media hold after the last received burst | 30000 ms (extension 0.2.42, D-1279; below) |
 | Consumer active-proof expiry | 5000 ms after receipt of the last accepted media-backed active row; expired at elapsed >=5000 ms |
 
 Each active refresh MUST earn fresh qualifying counter progress in BOTH directions
-since that row's preceding active publication, with current live tracks/session and
+since that row's preceding active publication (on the received side, a held
+received observation under "Received-media hold" below also qualifies), with current live tracks/session and
 identity rechecked. A newer collector poll/revision, unchanged counter, cached
 boolean, increased snapshot sequence, or healthy transport alone is insufficient.
 The 2500 ms age check also applies at actual publication after async reads/queues;
@@ -1738,6 +2113,56 @@ Explicit manual recording remains subject to its existing controls, not this
 automatic-admission lease. Shared freshness vectors cover exact boundaries,
 healthy-heartbeat expiry, cached refresh refusal, media-backed renewal, revocation
 and unchanged owner/route behavior.
+
+#### Received-media hold (extension 0.2.42, D-1279)
+
+Some relays send no inbound RTP at all while no other participant speaks. A live
+Microsoft Teams web meeting (teams.live.com, observed 2026-12-07) forwards zero
+audio packets to a listener during remote silence, with no comfort noise, while
+the local captured microphone keeps sending DTX packets. Without a hold, active
+evidence lasted only while someone else was speaking and the popup check usually
+landed in a silence.
+
+The collector therefore counts a **held received observation** as received
+progress, under all of these conditions:
+
+* The same receiver, on the same live receiver track, in the same collector
+  generation, earned a qualifying burst at most 30000 ms earlier: two consecutive
+  fresh samples (each at most 2500 ms old and at most 2500 ms apart) whose
+  inbound-rtp audio `packetsReceived` rose by at least 10, the floor that already
+  rejects isolated DTX packets. Smaller increases are progress but never arm or
+  extend the hold.
+* Every one-second sample since that burst found the same report id fresh, at
+  most 2500 ms after the previous sample, with `packetsReceived` unchanged or
+  progressing. A missing, stale, late, failed or decreasing sample, a replaced
+  track, a closed or disconnected peer, or an address/generation fence ends the
+  hold until a new burst re-arms it. A tracked receiver that any sample skips or
+  invalidates (peer not connected, receive direction removed, receiver or track
+  replaced or ended, including while its stats were pending) also loses its last
+  received-progress time and counter continuity: once it returns it needs two
+  fresh samples to prove progress again, and silence alone never renews it.
+* The held observation's time is that sample's fresh report timestamp, so the
+  2500 ms age rule and producer withdrawal apply unchanged; an expired hold
+  withdraws within those bounds.
+
+The hold renews only the received half. The captured-sender half still needs its
+own fresh counter progress, so a muted, disabled, ended or replaced microphone
+withdraws active exactly as before, and a passive viewer, preview or synthetic
+sender stays negative. A held received observation is never vote evidence for
+the legacy `heard` latch. Its accepted cost: a remote side that has gone silent
+(or left without closing the transport) keeps an interactive session active for
+at most 30 s plus the withdrawal bounds while the local microphone sends.
+
+#### Open-popup verdict mirroring (extension 0.2.43, D-1363)
+
+When the extension finalizes a verified `callSignals` snapshot for the app, it
+mirrors each tab's finalized verdict (`callEvidence` and `remoteAudio`, bound to
+that tab's current Chrome `browserDocumentId`) into its local popup cache and
+notifies open popup ports only when a tab's verdict or capture capability
+actually changes. An open popup therefore updates automatically when same-call
+qualifying evidence withdraws or returns without re-reading the page, reloading,
+rejoining, or relaxing admission proof; unchanged active renewals do not emit
+extra popup notifications.
 
 ### Three namespaces and the wire mapping
 
@@ -1844,3 +2269,273 @@ addition alone is not a backwards-compatible security fix. Confirm version pairi
 first publication/pre-ack, reconnect/downgrade and explicit manual behavior in the
 consumer review before rollout. Canonical schemas/vectors in this PR do not enable
 any producer capability or change current app policy.
+
+## Simple call signals (`calls-v2`, D-1441)
+
+Implemented by extension 0.2.46. Starting with extension 0.2.48, a track Start
+directs its relay probe to frame 0. If the probe stalls for 2.5 seconds, Start
+returns `pageUnreachable` before opening the native audio host. During track
+recording, extension 0.2.49 samples inbound audio packet counters to enforce
+the receiver admission rule in SPEC.md. Call discovery runs independently of
+these recording scans.
+
+This section is controlling for every control connection that configured `calls-v2`,
+and for the extension release that implements it. It replaces, on such a connection,
+the call evidence, proof and admission machinery of "Page discovery interface"
+(`heard`), "D74 call signals", "D80.3" (including the received-media hold and
+open-popup verdict mirroring), "Tab readiness" reload requests and the popup ask
+details of `popup-record-v1`. Everything else in this document and the audio SPEC
+stays in force. Decisions (Silvio, 11 Dec 2026): **simpler call signals win**, so an
+occasional false start is accepted in exchange for far less code, CPU and breakage,
+and the "page might be forging a call" threat model is dropped; **one extension and
+one protocol** serve GNOME and macOS, with no per-platform detection variants; a
+**Linux-only PipeWire fallback** may record the browser's output and the microphone.
+
+### Where the hook runs
+
+The call hook runs only on meeting sites. A frame is hooked when **its own URL**
+matches the built-in list or a site the user enabled; nothing else gets a content
+script, timer or port. The built-in list is
+[`conformance/calls/meeting-origins.json`](conformance/calls/meeting-origins.json)
+(schema `schemas/meeting-origins.schema.json`): sites with an `id`, a display
+`service` name and Chrome match patterns in a small subset (https only; an exact
+host, `*.domain` for a domain and its subdomains, or `*` for any host only with a
+specific path such as Nextcloud Talk's `/call/*`). The list changes only with an
+extension release and is never fetched. The extension that implements `calls-v2`
+ships a byte-identical copy as `extension/meeting-origins.json` and registers its scripts from it with
+`chrome.scripting.registerContentScripts` (document start, all frames, about:blank
+and srcdoc children of a matching frame): there is no static `http(s)://*/*`
+content script. Zoom Web is deliberately absent: its media is WASM/WebTransport,
+which a hook cannot split.
+
+A user enables a **site**, the scheme and host of the current tab (every port and
+path of that host, no subdomains), with the popup action **Detect calls on this
+site** (its copy lands in the shared UX string catalog before the extension ships
+it). Enabled sites live in `chrome.storage.local` (at most 100) and are registered
+and unregistered at once; turning a site off detaches nothing already recording.
+A built-in match wins over a user site. `origin-vectors.json` fixes the decision for
+literal URLs; `origins.py` is its oracle.
+
+There is one hook script (the former `rtc-evidence.js` and `page-hook.js`), which
+wraps each prototype once per realm and is idempotent. Already-open tabs never
+need a reload: when a listed tab was open before install, update or enabling, the
+worker injects the hook on demand when the tab becomes audible
+(`tabs.onUpdated` `audible`) or when the user opens the popup on it. When a same-document navigation enters a listed path, the worker also injects
+the hook on demand. A late hook
+finds existing peer connections through the prototype methods the page keeps
+calling on them (`getStats`, `getReceivers`, `getTransceivers`, `getSenders`,
+`addIceCandidate`, `setRemoteDescription`). A hook revision change never blocks a
+recording or asks for a reload: a relay that cannot use a page's hook reports
+`hook: "unavailable"` and the app falls back (below). Under `calls-v2`
+a completed, incompatible handshake gives the tab health state `unavailable`.
+Overall health is `ready` if any tab is ready, then `checking` if any handshake
+is pending, then `unavailable` if rows remain, otherwise `idle`.
+`browserHealth.state` is never `reloadRequired`.
+
+**Push, no sweeps.** The relay pushes hook changes over its port as they happen.
+The worker makes no periodic `tabs.query`, `executeScript` or discovery alarm, and
+has nothing to do while no listed tab changes; the existing one-minute control
+reconnect alarm (subject to the reconnect budget) does no tab work. A hooked frame
+runs no periodic timer except the call-end grace below and the timers of a running
+capture.
+
+### Signals
+
+The extension reports the call of each listed tab's top frame (a subframe call,
+such as embedded Jitsi, is reported for its tab while the top frame has none):
+
+- **Start**: a peer connection in `connectionState` `"connected"` with at least one
+  live remote audio track (receiver track `readyState` `"live"` on a transceiver
+  that can receive). Packet counts, energy and a sending microphone are not
+  required: joining muted starts.
+- **End**, once started: `peersClosed` when every peer connection the hook has seen
+  has been `"closed"` for `CALL_END_GRACE_MS = 2000` (any non-closed connection,
+  including a new one, cancels it; `"disconnected"` and `"failed"` are not closed);
+  `reloaded` (the top document was replaced by the same URL without fragment) or
+  `navigated` (any other top-document replacement), at once; `tabClosed`
+  (`tabs.onRemoved`), at once. Same-document URL changes end nothing.
+- **Mute and silence never end a call**, nor does everyone else leaving while the
+  connection stays open. They are not signals at all.
+
+Each call has a `callId`: an opaque random token (1–200 UTF-8 bytes) the hook
+creates at start, so it survives a worker restart. A new call, in the same
+document or not, gets a new id. On Linux the app's PipeWire view of the browser
+holding a microphone stream is a supporting signal for the fallback only; it never
+changes these rules. `producer-vectors.json` holds the literal event timelines and
+`producer.py` their oracle; the extension must publish each event at most 500 ms
+after it is due.
+
+### Wire
+
+Hello adds the capability `calls-v2` (the envelope version stays 1). An app opts in
+on each connection with `{"type":"configure","capabilities":["calls-v2"]}`; the
+extension answers `{"type":"configured","capabilities":["calls-v2"]}` (empty when
+unsupported). `calls-v2` is exclusive: it is never configured with
+`call-signals-v1`/`verified-auto-admission-v1`, and no `callSignals` snapshot is
+sent on its connection. `whole-tab-service-v1` may join it (see "Whole-tab service
+capture"); a session whose `mode` is `"tab"` is outside the App policy below. Reconnect starts unconfigured.
+
+`meetings` stays the one inventory. Its rows are the listed tabs (plus any
+recording tab), and on a `calls-v2` connection they add:
+
+| Field | Meaning |
+| --- | --- |
+| `service` | built-in site's service name (1–80 characters); absent for a user site |
+| `hook` | `ready` (running in the top frame), `pending` (not injected yet) or `unavailable` (blocked or incompatible) |
+| `callId` | current call (see Signals); absent when the tab has no call |
+
+`sourceCount` is the number of live remote audio tracks of the tab's connected peer
+connections, and `heard` is true exactly while `callId` is present (so a legacy
+reader of the same snapshot gets the simple signal). The extension pushes each
+transition at once, before the `meetings` snapshot that reflects it:
+
+```json
+{"type":"callStarted","tabId":2,"callId":"6f1c…"}
+{"type":"callEnded","tabId":2,"callId":"6f1c…","reason":"peersClosed"}
+```
+
+`reason` is `peersClosed`, `navigated`, `reloaded` or `tabClosed`. Events are not
+replayed on reconnect: the fresh snapshot reconciles. Popup Record and Stop on a
+`calls-v2` connection need no `recordRequests` opt-in and are answered by the
+existing `recordRequestResult`. The app already has the tab's row for title and
+URL, so a `calls-v2` Start carries `callId` when the tab has a call and none of
+`callGeneration`, `title`, `url`, `documentGeneration` or `pageState`; Stop is
+unchanged (`captureId`, or none while the Start is pending) and never carries
+`callId`. The schema accepts either Start form, never a mix:
+
+```json
+{"type":"recordRequest","requestId":"popup-1731500000000-1","action":"start","tabId":2,"callId":"6f1c…"}
+{"type":"recordRequest","requestId":"popup-1731500000000-2","action":"start","tabId":5}
+{"type":"recordRequest","requestId":"popup-1731500000000-3","action":"stop","tabId":2,"captureId":"capture-1"}
+```
+
+The hook sends `discovery` with `sourceCount` and `callId` (null outside a call).
+The relay checks both fields and derives `heard` from the presence of a call ID.
+A page cannot start, stop or name a recording.
+
+### App policy (both apps)
+
+[`policy-vectors.json`](conformance/calls/policy-vectors.json) holds literal
+timelines and `policy.py` their independent oracle; both apps run the inputs
+against their production policy. With automatic recording on:
+
+- `callStarted` (or a snapshot row with a `callId` the app does not record) starts a
+  browser recording of that tab, one per tab, unless the user stopped that call.
+- The recording ends on its call's end signal: `peersClosed` stops as `callEnded`,
+  `navigated` as `pageGone`, `tabClosed` as `tabClosed`. `reloaded` holds it
+  `RELOAD_GRACE_MS = 30000` for the same tab's next call, which continues it in the
+  same folder; expiry stops it as `pageGone`. An end for another `callId` is ignored.
+- Losing the control link stops nothing. Every `meetings` snapshot reconciles,
+  which matters after a reconnect because events are not replayed: a recording
+  bound to a call stops as `pageGone` when its tab row is missing, and as
+  `callEnded` when the row names another call or **no call** (the call ended while
+  the link was down). A recording in a reload hold keeps its hold, and a manual
+  recording that has not adopted a call is left alone. These stops follow the
+  false-start rule below like any other signal.
+- User Stop is `reason: "user"` and suppresses that call only; a new `callId` in the
+  same tab may start. Stop and Discard also hold across routes (see the Linux
+  fallback). Manual Record works on any listed tab with automatic recording on or
+  off; a manual recording adopts the tab's next call and ends on its signals.
+- No mute, silence, packet or energy timer exists. The D33/D52 navigation timers,
+  the 120 s evidence-loss grace and the call-evidence policy do not apply.
+
+**False starts.** Every automatic start shows a notification with **Stop** and
+**Discard** (copy from the shared UX catalog). An automatic recording that a signal
+(not the user) ends within `FALSE_START_MS = 60000` of its start, and whose others
+audio never carried remote speech, is discarded: it goes to the Library trash, not
+the list. Remote speech is at least one second in total of 20 ms others-audio frames
+at or above −50 dBFS RMS. Manual recordings and user Stops are never discarded
+automatically.
+
+**Linux fallback (GNOME only).** When per-participant capture is unavailable
+(unlisted site, hook unavailable, WASM/WebTransport media, page not hooked yet, or
+the app-initiated whole-tab case that MV3 `tabCapture` forbids without a click),
+GNOME records the browser's PipeWire output stream and the microphone as its
+existing two-track system recording (Me / The others). With automatic recording on
+and nothing recording, it starts once the browser has held both a microphone and an
+output stream for `FALLBACK_START_MS = 2000`, and ends (`callEnded`) once it has held
+neither for `FALLBACK_END_MS = 10000`; muting keeps the output stream, so it never
+ends a call.
+
+A user Stop or Discard on **either** route blocks the fallback until the browser
+has released both its microphone and its output stream, so stopping a browser
+recording never lets the fallback record the same call. A Stop or Discard of the
+fallback, which cannot tell which call it heard, also suppresses every call the
+hook announces before that release (a late hook of the call the user just stopped);
+a call it suppresses stays suppressed.
+
+A hooked call supersedes the fallback only when the fallback is still a possible
+false start: started less than `FALSE_START_MS` ago with no speech on either track
+(local speech is the same measure on the microphone track). It is then stopped as
+`superseded`, discarded, and the browser recording starts. Any other fallback, one
+that has run for `FALSE_START_MS` or carried remote or local speech, keeps the call
+to its normal end and the hooked call is not recorded twice. macOS has no fallback
+and ignores these inputs.
+
+### Diagnostics
+
+The extension and each app keep a bounded history of the last **32** call
+transitions for diagnostics (D-1360): monotonic milliseconds since the producer
+started, a tab alias (1, 2, … in order of first appearance, never a tabId), the
+event (`hooked`, `hookUnavailable`, `callStarted`, `callEnded`, `recordingStarted`,
+`recordingStopped`, `discarded`, `fallbackStarted`) and its reason. It is part of
+Copy details. It never includes URLs, titles, call or document ids, paths or audio.
+
+### Current popup messages
+
+The popup sends private runtime messages with `target: "background"`. The
+worker checks the extension ID and popup URL. These messages are separate from
+the native control wire.
+
+| Popup message | Worker behavior |
+| --- | --- |
+| `status` with `tabId` | Returns capture state, browser health, site settings and the tab's active or inactive call evidence. With `fresh: true`, also injects missing eligible hooks on demand and reads the roster. A `changed` notice on the `zirmeto-popup` port triggers a plain status read. |
+| `detectSite` with `tabId`, `site`, `enabled` | Checks the scheme and hostname against the current tab before changing the user site list. The popup refreshes with `fresh: true` after success. |
+| `recordRequest` with `tabId`, `action` | Asks the app to start or stop separate tracks using the negotiated request format. The worker supplies the request ID and resolves the call or capture. |
+| `start` with `tabId`, `mode: "tab"` | Starts whole-tab capture from the browser gesture. |
+| `stop` with `tabId` and, when available, `captureId` | Stops the displayed whole-tab capture directly. |
+
+In extension 0.2.50 the Start checks also cover the asynchronous tab lookup.
+If the control connection changes during lookup, the click fails locally with
+`appUnavailable`. If the call or main document changes before publication,
+the worker refuses the stale request with `gone` instead of sending it to the app.
+
+The current worker does not emit `reloadRequired` or handle the legacy
+`reloadMeetingTab` popup action. An incompatible hook reports `unavailable`.
+
+### Removed under `calls-v2`
+
+The extension that implements `calls-v2` removes: the `<all_urls>` content scripts;
+the call-evidence proof, binding leases and qualification (`call-evidence-v1`
+packet votes, `webrtc-interactive` admission, native start binding, received-media
+hold); `callSignals` snapshots and `call-signals-v1`/`verified-auto-admission-v1`;
+document, hook and call generation/epoch tokens other than `callId` (Chrome's
+`documentId` may still fence a stale relay port); the in-page drift/regression
+detector unless a conformance vector shows it is needed; periodic sweeps and tab
+repair; the `popup-record-v1` opt-in round trip; and the reload requirement. Page to
+relay audio moves to a private `MessagePort` with transferable `ArrayBuffer`s (no
+`window.postMessage("*")`, no Base64 in the page, no size checks by
+`JSON.stringify`). The native audio wire (SPEC.md) is unchanged: binary frames and
+windowed acknowledgements between a native host and its service are app-internal.
+
+### Migration
+
+The envelope version stays 1, because every deployed app refuses another version;
+the `calls-v2` capability is the protocol bump. During rollout:
+
+- **New extension, old app.** The old app never configures `calls-v2`. It keeps
+  receiving `meetings` with `sourceCount` and `heard` (now the simple signal) and its
+  commands work unchanged. The extension no longer advertises `call-signals-v1` or
+  `verified-auto-admission-v1`, so an app that requires them for automatic starts
+  records manually only until it updates; its own mute timers (D-1360) also remain
+  until then.
+- **Old extension, new app.** Without `calls-v2` in hello the app does not start
+  browser recordings automatically: it offers manual Record, shows the
+  companion-update state and, on GNOME, may use the PipeWire fallback. New apps need
+  not keep the D74/D80.3 policy code.
+- GNOME vendors this repository at a pinned commit and replaces the installed
+  companion with a strictly newer version; macOS adopts it through its companion
+  update path (D-1388). Order: this contract, then the extension, then GNOME
+  (thin hosts, push to the app, PipeWire fallback), then macOS.
+
+`conformance/calls/README.md` lists the vectors and who runs them.

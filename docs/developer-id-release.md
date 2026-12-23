@@ -11,13 +11,13 @@ Sparkle's standard UI owns update permissions/preferences.
 The sandboxed app uses Sparkle’s downloader/installer XPC services; no new network
 client entitlement is given to the main app. No system profile is sent.
 
-All credentials remain in `~/.config/cassini/secrets` (directory0700/files0600).
-Developer ID uses `cassini-signing.keychain-db`, never the login keychain.
+All credentials remain in `~/.config/zirmeto/secrets` (directory0700/files0600).
+Developer ID uses `zirmeto-signing.keychain-db`, never the login keychain.
 `scripts/setup-signing-keychain.py` imports the returned `developerID_application.cer`
 and matching `developer-id-application.key.pem`, grants codesign/productbuild
 access, adds only that keychain to the existing search list and proves signing
 without running its generated Mach-O. Its random password is retained in
-`cassini-signing-keychain.password`. Release unlocks it and sets a6-hour timeout.
+`zirmeto-signing-keychain.password`. Release unlocks it and sets a6-hour timeout.
 Do not copy credentials into environment variables, source control or logs. Every tool call
 in `release.py` and `setup-signing-keychain.py` goes through `scripts/safe_process.py`: a
 failing, hung or interrupted (Ctrl-C) command reports only its tool and subcommand, never
@@ -33,10 +33,10 @@ seed derives that public key before building. Do not replace it for routine buil
 For example (use approved version/build values):
 
 ```sh
-python3 scripts/release.py --version 0.1.0 --build 2 \
-  --base-url https://cassini.talk/download/mac \
-  --release-notes Distribution/release-notes/0.1.0.html \
-  --output build/release-2
+python3 scripts/release.py --version 0.1.4 --build 16 \
+  --base-url https://zirmeto.talk/download/mac \
+  --release-notes Distribution/release-notes/0.1.4.html \
+  --output build/release-16
 ```
 
 The output directory must not already exist. The build log and safe notary
@@ -49,34 +49,34 @@ inside-out before the app, while engine/worker signatures are made before their
 `bundle-sha256.json` files. There is no post-build re-signing. The download/archive
 signature is made after stapling the DMG. The appcast itself is also signed.
 
-The base URL is configurable; the script derives the feed, versioned DMG,
-latest copy and notes paths from it. Output includes the immutable
-`Cassini-talk-<version>.dmg`, a byte-identical `Cassini-talk.dmg` copy, `appcast.xml`,
+The feed stays pinned. The configurable base URL determines the versioned DMG,
+latest copy and notes paths. Output includes the immutable
+`Zirmeto-<version>.dmg`, a byte-identical `Zirmeto.dmg` copy, `appcast.xml`,
 `SHA256SUMS`, `release.json`, and the ordered `publication.json` checklist.
 Both DMGs are checked against the public Ed25519 key. Required
 `--release-notes path/to/notes.html` copies that HTML to
 `notes/<version>.html` and adds the appcast link. The staged application is named
-`Cassini talk.app` before notarization; developer build paths keep `Cassini.app`.
+`Zirmeto.app` before notarization; developer build paths keep `Zirmeto.app`.
 No versioned artifact or existing staging directory is overwritten.
 
 **Publishing (D34.1).** `scripts/publish-release.py` runs `publication.json` with rclone
-into the Mac-owned prefix `download/mac/` of the cassini.talk bucket, and nothing else:
-it only runs `rclone copyto` to keys under that prefix, never `sync`, delete or move, and
+into the Mac-owned prefix `download/mac/` of the existing `cassinitalk:cassini-talk/` remote.
+It only runs `rclone copyto` to keys under that prefix, never `sync`, delete or move, and
 never touches the site's `index.html` or `404.html`. Credentials stay in
-`~/.config/cassini-talk/r2.env` (see the coordination repo's CASSINI-TALK-PUBLISHING.md);
-the script sources them inside `sh -c` and never prints them.
+`~/.config/cassini-talk/r2.env` (see the coordination repo's ZIRMETO-PUBLISHING.md).
+The script sources them inside `sh -c` and never prints them.
 
 A dry run is the default and changes nothing:
 
 ```sh
-python3 scripts/publish-release.py build/release-2
+python3 scripts/publish-release.py build/release-16
 ```
 
 An upload is public at once. Run it only after notarization and clean-VM QA have passed
 on this exact DMG and the coordinator has confirmed the release:
 
 ```sh
-python3 scripts/publish-release.py build/release-2 --publish 0.1.0 --clean-vm-qa-passed
+python3 scripts/publish-release.py build/release-16 --publish 0.1.4 --clean-vm-qa-passed
 ```
 
 It checks every file against `SHA256SUMS` and the release's base URL. Before any upload,
@@ -88,11 +88,11 @@ lock on `~/.cassini-release.lock` is held from that read through the last upload
 publisher on this machine fails at once), and the deployed appcast is read again just
 before the feed upload, which aborts if it changed. Then:
 
-1. Uploads `Cassini-talk-<version>.dmg` with `--immutable`: an existing versioned file is
+1. Uploads `Zirmeto-<version>.dmg` with `--immutable`: an existing versioned file is
    never replaced.
 2. Verifies the actual HTTPS download (`verify-release-download.py`: complete length,
    SHA-256 and Ed25519 with the public app key) before changing the latest copy or feed.
-3. Uploads `Cassini-talk.dmg`, a copy of that same verified DMG.
+3. Uploads `Zirmeto.dmg`, a copy of that same verified DMG.
 4. Uploads `notes/<version>.html` (immutable) before the feed references it.
 5. Uploads `appcast.xml` **last**.
 
@@ -122,7 +122,7 @@ install it with both options to keep each build's DerivedData on an external vol
 
 ```sh
 python3 scripts/install-daily-test-release.py \
-  --derived-root /Volumes/DrMeyers2/cassini-mac-test-releases --aqua "$HOME/bin/guirun"
+  --derived-root /Volumes/DrMeyers2/zirmeto-mac-test-releases --aqua "$HOME/bin/guirun"
 ```
 
 - A LaunchAgent has no access to removable volumes, so the scheduler does not touch that folder. It starts
@@ -131,12 +131,12 @@ python3 scripts/install-daily-test-release.py \
   mount point), a symlinked folder, or less than 25 GiB free there. It makes one private folder per build for both
   `DerivedData` and release/notarization staging, copies only the finished DMG, reports and bounded diagnostic tails
   back into the scheduler's internal folder, and removes the external folder afterwards, whatever the outcome.
-- Because `DerivedData`, `Cassini talk.app`, the notarization ZIP and DMG scratch files all stay on the external volume,
+- Because `DerivedData`, `Zirmeto.app`, the notarization ZIP and DMG scratch files all stay on the external volume,
   `release-resources.py` checks 25 GiB (compile) and 13 GiB (DMG) on the external volume, while the internal disk only
   needs 2 GiB free for the finished DMG (~100 MiB) and logs.
 - When the build ends, in any way, the helper stops every process left in the build's own process group before it
   removes the folder.
 - Setting only one of the two options fails the job before a build number is used.
 
-To change an installed agent, wait for its current job, `launchctl bootout gui/$(id -u)/io.codemyriad.cassini.daily-test-release`,
+To change an installed agent, wait for its current job, `launchctl bootout gui/$(id -u)/io.codemyriad.zirmeto.daily-test-release`,
 then run the installer again.

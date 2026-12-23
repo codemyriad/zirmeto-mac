@@ -12,8 +12,8 @@ args = parser.parse_args()
 assert os.geteuid() == 0, 'Run with sudo for the disposable local-account check'
 archive, report = args.archive.resolve(), args.report.resolve()
 assert archive.is_file()
-name = 'cassini_m3_' + uuid.uuid4().hex[:8]
-workspace = pathlib.Path(tempfile.mkdtemp(prefix='cassini-clean-install-', dir='/private/tmp'))
+name = 'zirmeto_m3_' + uuid.uuid4().hex[:8]
+workspace = pathlib.Path(tempfile.mkdtemp(prefix='zirmeto-clean-install-', dir='/private/tmp'))
 workspace.chmod(0o755)
 home = workspace / 'home'; home.mkdir(mode=0o700)
 account = '/Users/' + name
@@ -23,7 +23,7 @@ def root_run(*command): return subprocess.check_output(command, stderr=subproces
 def as_user(*command, data=None):
     return subprocess.run(['/usr/bin/sudo', '-n', '-H', '-u', name, '/usr/bin/env', '-i',
         'HOME=' + str(home), 'USER=' + name, 'LOGNAME=' + name, 'PATH=/usr/bin:/bin:/usr/sbin:/sbin',
-        'DEVELOPER_DIR=/no-developer-tools-for-cassini-install-test', *map(str, command)],
+        'DEVELOPER_DIR=/no-developer-tools-for-zirmeto-install-test', *map(str, command)],
         input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
 def ok(process):
     assert process.returncode == 0, (process.returncode, process.stdout.decode(errors='replace'), process.stderr.decode(errors='replace'))
@@ -35,20 +35,20 @@ try:
     assert subprocess.run(['/usr/bin/dscl', '.', '-read', account], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0
     root_run('/usr/bin/dscl', '.', '-create', account); created = True
     for key, value in [('UniqueID', str(uid)), ('PrimaryGroupID', '20'), ('UserShell', '/usr/bin/false'),
-                       ('NFSHomeDirectory', str(home)), ('RealName', 'Cassini temporary release installation check'), ('IsHidden', '1')]:
+                       ('NFSHomeDirectory', str(home)), ('RealName', 'Zirmeto temporary release installation check'), ('IsHidden', '1')]:
         root_run('/usr/bin/dscl', '.', '-create', account, key, value)
     os.chown(home, uid, 20)
     root_run('/usr/bin/ditto', '-x', '-k', str(archive), str(workspace))
-    release = workspace / 'Cassini'
-    host = release / 'Cassini.app/Contents/MacOS/cassini-browser-host'
+    release = workspace / 'Zirmeto'
+    host = release / 'Zirmeto.app/Contents/MacOS/zirmeto-browser-host'
     assert not (release/'BrowserExtension').exists() and not (release/'Install Browser Host.command').exists()
     assert (release/'COPYING').read_bytes() == (pathlib.Path(__file__).resolve().parent.parent/'COPYING').read_bytes()
     installer = pathlib.Path(__file__).resolve().parent.parent / 'Distribution/Install Browser Host.command'
     chrome = home / 'Library/Application Support/Google/Chrome'
     ok(as_user('/bin/mkdir', '-p', chrome))
     extension_id = 'a' * 32
-    ok(as_user('/usr/bin/env', 'CASSINI_APP_PATH=' + str(release/'Cassini.app'), '/bin/bash', installer, extension_id))
-    path = chrome / 'NativeMessagingHosts/io.codemyriad.cassini.json'
+    ok(as_user('/usr/bin/env', 'ZIRMETO_APP_PATH=' + str(release/'Zirmeto.app'), '/bin/bash', installer, extension_id))
+    path = chrome / 'NativeMessagingHosts/io.codemyriad.zirmeto.json'
     manifest = json.loads(path.read_text())
     assert pathlib.Path(manifest['path']).resolve() == host.resolve(), manifest
     assert manifest['allowed_origins'] == [f'chrome-extension://{extension_id}/']
@@ -71,7 +71,7 @@ try:
     metadata = json.loads((session / 'session.json').read_text())
     assert metadata['state'] == 'completed' and metadata['tracks'][0]['frames'] == 2
     result['checks'].append('bundled Release host records and finalizes in the actual clean account')
-    ok(as_user('/usr/bin/env', 'CASSINI_APP_PATH=' + str(release/'Cassini.app'), '/bin/bash', installer, '--uninstall'))
+    ok(as_user('/usr/bin/env', 'ZIRMETO_APP_PATH=' + str(release/'Zirmeto.app'), '/bin/bash', installer, '--uninstall'))
     assert not path.exists() and (session / 'session.json').exists()
     result['checks'].append('uninstall removes registration and retains recordings')
     result['status'] = 'passed'

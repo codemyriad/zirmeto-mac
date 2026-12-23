@@ -1,14 +1,14 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Desktop model downloader (D4)
 
-`CassiniModels` supplies the pinned installer used by the optional Parakeet row.
+`ZirmetoModels` supplies the pinned installer used by the optional Parakeet row.
 Whistle remains bundled and selected by default. Only an explicit Download
 starts runtime requests; constructing a downloader and opening Settings/About
 make no network requests. Whistle and Silero build pins and the speech pipeline
 remain unchanged.
 
 The app locates model data with `ModelStorage.appData` (Foundation Application
-Support / Cassini; container-relative in sandbox builds). The service receives
+Support / Zirmeto; container-relative in sandbox builds). The service receives
 access to that directory by bookmark and uses `ModelDownloader(appData:userAgent:)` with
 an explicit `(id, sourceSHA256)`. `plan` fetches schema-v2 manifest metadata;
 `spaceRequired` quotes and checks compressed + decoded staging + bounded metadata
@@ -25,7 +25,7 @@ A bounded partial resumes using Range and If-Range; a full 200 replaces it,
 interruptions retain a partial; an invalid compressed hash is never decoded.
 
 The static decoder is Zstandard 1.5.7 (BSD-3-Clause), pinned under
-Sources/CassiniZstd. It supports the manifest's concatenated frames/skippable
+Sources/ZirmetoZstd. It supports the manifest's concatenated frames/skippable
 seek table, with a 128 MiB window limit and exact raw output size/hash checks.
 All model files and fetched NOTICE.txt are synced in a private staging directory
 before one exclusive rename publishes the revision. Per-revision and global
@@ -56,7 +56,7 @@ The Mac-only loopback initializer and disk-budget injection are internal module
 interfaces used by tests, unavailable to the app's production downloader caller.
 The direct Settings app probe first re-signs the generated Debug host with
 `codesign --force --sign - --options 0 --timestamp=none --entitlements
-Cassini/Cassini.entitlements APP`. Its script verifies the exact profile before
+Zirmeto/Zirmeto.entitlements APP`. Its script verifies the exact profile before
 launch: it must not rely on the extra read-root/test-manager entitlements Xcode
 injects for UI testing. This does not grant any device or OS permission.
 

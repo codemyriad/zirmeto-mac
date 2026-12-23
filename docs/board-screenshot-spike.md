@@ -11,7 +11,7 @@ mode at least 1280×900, applies it, then verifies readback rather than trusting
 possibly unsupported/fallback mode. It refuses non-hosted execution. The workflow
 also preserves system_profiler output and the selected mode in artifacts.
 
-`-CassiniScreenshotSize 1120x720` selects a board-size Debug fixture window. Both
+`-ZirmetoScreenshotSize 1120x720` selects a board-size Debug fixture window. Both
 window edges and exact PNG dimensions are asserted. The same XCUITest capture
 includes the native toolbar and attached sheet; Return/Esc role tests still run.
 The regular W1-M3 job keeps its existing 960×640 default.

@@ -1,0 +1,45 @@
+{
+  "product": "Zirmeto",
+  "website": "zirmeto.talk",
+  "android": {
+    "applicationId": "io.codemyriad.zirmeto",
+    "namespace": "io.codemyriad.zirmeto"
+  },
+  "ios": {
+    "bundleId": "io.codemyriad.zirmeto",
+    "activityBundleId": "io.codemyriad.zirmeto.activity"
+  },
+  "macos": {
+    "bundleId": "io.codemyriad.zirmeto"
+  },
+  "gnome": {
+    "appId": "io.codemyriad.Zirmeto",
+    "developmentId": "io.codemyriad.Zirmeto.Devel",
+    "package": "zirmeto",
+    "command": "zirmeto"
+  },
+  "deepLink": "zirmeto://",
+  "nativeMessagingHosts": {
+    "capture": "io.codemyriad.zirmeto",
+    "control": "io.codemyriad.zirmeto.control"
+  },
+  "legacyNativeMessagingHosts": {
+    "capture": "io.codemyriad.cassini",
+    "control": "io.codemyriad.cassini.control"
+  },
+  "registerBothUntilLegacyExtensionRetired": true,
+  "preserveExtensionSigningKey": true,
+  "opus": {
+    "format": "org.cassini.portable-meeting/1",
+    "readPriority": ["ZIRMETO_", "CASSINI_"],
+    "writePrefix": "CASSINI_",
+    "rewrite": {
+      "stripAllReadPrefixesFirst": true,
+      "caseInsensitive": true,
+      "writeOneCompleteFamily": true,
+      "requireMatchingPayloadRefPrefixes": true,
+      "requireAllWritersBeforePrefixSwitch": true
+    }
+  },
+  "modelHost": "dist.gocassini.com"
+}

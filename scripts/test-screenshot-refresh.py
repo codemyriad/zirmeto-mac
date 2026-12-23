@@ -25,7 +25,7 @@ import os
 import sys
 from pathlib import Path
 
-assert os.environ.get("CASSINI_LOCAL_WORKFLOW_TESTS") == "1", "Missing opt-in env"
+assert os.environ.get("ZIRMETO_LOCAL_WORKFLOW_TESTS") == "1", "Missing opt-in env"
 app = Path(sys.argv[1])
 board = sys.argv[2]
 assert app.is_dir(), app
@@ -81,7 +81,7 @@ class ScreenshotRefreshPinsAndWiring(unittest.TestCase):
     def test_apps_json_and_workflow_wiring_for_mac(self):
         gate = _load_refresh_gate()
         config = gate.load_config(str(REFRESH_DIR / "apps.json"))
-        app_id, app = gate.app_for(config, "codemyriad/cassini-mac")
+        app_id, app = gate.app_for(config, "codemyriad/zirmeto-mac")
         self.assertEqual(app_id, "mac")
         self.assertEqual(app["shots"], ["docs/screenshots"])
         self.assertEqual(app["command"], "scripts/screenshot-refresh.sh")
@@ -113,9 +113,9 @@ class ScreenshotRefreshPinsAndWiring(unittest.TestCase):
 
     def test_refresh_script_regenerates_in_place_and_removes_obsolete(self):
         boards = _script_boards()
-        with tempfile.TemporaryDirectory(prefix="cassini-shot-refresh-test-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="zirmeto-shot-refresh-test-") as tmp:
             root = Path(tmp)
-            fake_app = root / "Cassini.app"
+            fake_app = root / "Zirmeto.app"
             fake_app.mkdir()
             renderer = root / "stub_renderer.py"
             renderer.write_text(STUB_RENDERER, encoding="utf-8")
@@ -128,10 +128,10 @@ class ScreenshotRefreshPinsAndWiring(unittest.TestCase):
 
             env = dict(
                 os.environ,
-                CASSINI_PYTHON=sys.executable,
-                CASSINI_SCREENSHOT_APP=str(fake_app),
-                CASSINI_SCREENSHOT_RENDERER=str(renderer),
-                CASSINI_SCREENSHOT_OUT_DIR=str(shots),
+                ZIRMETO_PYTHON=sys.executable,
+                ZIRMETO_SCREENSHOT_APP=str(fake_app),
+                ZIRMETO_SCREENSHOT_RENDERER=str(renderer),
+                ZIRMETO_SCREENSHOT_OUT_DIR=str(shots),
             )
             done = subprocess.run([str(SCRIPT_PATH)], env=env, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
@@ -142,9 +142,9 @@ class ScreenshotRefreshPinsAndWiring(unittest.TestCase):
                 self.assertEqual((shots / f"{board}.png").read_bytes(), b"\x89PNG\r\n\x1a\n" + f"rendered:{board}".encode("utf-8"))
 
     def test_refresh_script_exits_nonzero_and_preserves_existing_on_failure(self):
-        with tempfile.TemporaryDirectory(prefix="cassini-shot-refresh-fail-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="zirmeto-shot-refresh-fail-") as tmp:
             root = Path(tmp)
-            fake_app = root / "Cassini.app"
+            fake_app = root / "Zirmeto.app"
             fake_app.mkdir()
             renderer = root / "stub_renderer.py"
             renderer.write_text(STUB_RENDERER, encoding="utf-8")
@@ -155,10 +155,10 @@ class ScreenshotRefreshPinsAndWiring(unittest.TestCase):
 
             env = dict(
                 os.environ,
-                CASSINI_PYTHON=sys.executable,
-                CASSINI_SCREENSHOT_APP=str(fake_app),
-                CASSINI_SCREENSHOT_RENDERER=str(renderer),
-                CASSINI_SCREENSHOT_OUT_DIR=str(shots),
+                ZIRMETO_PYTHON=sys.executable,
+                ZIRMETO_SCREENSHOT_APP=str(fake_app),
+                ZIRMETO_SCREENSHOT_RENDERER=str(renderer),
+                ZIRMETO_SCREENSHOT_OUT_DIR=str(shots),
                 STUB_FAIL_BOARD="meeting",
             )
             done = subprocess.run([str(SCRIPT_PATH)], env=env, capture_output=True, text=True)
@@ -168,19 +168,19 @@ class ScreenshotRefreshPinsAndWiring(unittest.TestCase):
             self.assertEqual((shots / "obsolete.png").read_bytes(), b"keep-on-failure")
 
     def test_refresh_script_rejects_missing_app_bundle(self):
-        with tempfile.TemporaryDirectory(prefix="cassini-shot-refresh-missing-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="zirmeto-shot-refresh-missing-") as tmp:
             env = dict(
                 os.environ,
-                CASSINI_PYTHON=sys.executable,
-                CASSINI_SCREENSHOT_APP=str(Path(tmp) / "Missing.app"),
-                CASSINI_SCREENSHOT_OUT_DIR=str(Path(tmp) / "shots"),
+                ZIRMETO_PYTHON=sys.executable,
+                ZIRMETO_SCREENSHOT_APP=str(Path(tmp) / "Missing.app"),
+                ZIRMETO_SCREENSHOT_OUT_DIR=str(Path(tmp) / "shots"),
             )
             done = subprocess.run([str(SCRIPT_PATH)], env=env, capture_output=True, text=True)
             self.assertNotEqual(done.returncode, 0)
-            self.assertIn("Cassini.app not found", done.stderr)
+            self.assertIn("Zirmeto.app not found", done.stderr)
 
     def test_vendored_refresh_gate_cli_runs_isolated(self):
-        with tempfile.TemporaryDirectory(prefix="cassini-shot-gate-cli-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="zirmeto-shot-gate-cli-") as tmp:
             repo = Path(tmp) / "repo"
             repo.mkdir()
             def git(*args: str):
@@ -199,7 +199,7 @@ class ScreenshotRefreshPinsAndWiring(unittest.TestCase):
                 [
                     sys.executable, "-I", str(REFRESH_DIR / "refresh_gate.py"),
                     "--repo", str(repo),
-                    "--repository", "codemyriad/cassini-mac",
+                    "--repository", "codemyriad/zirmeto-mac",
                     "check",
                 ],
                 capture_output=True,
@@ -208,15 +208,15 @@ class ScreenshotRefreshPinsAndWiring(unittest.TestCase):
             )
             self.assertIn('"run": false', done.stdout)
 
-            (repo / "Cassini").mkdir()
-            (repo / "Cassini/View.swift").write_text("// ui change\n", encoding="utf-8")
-            git("add", "Cassini/View.swift")
+            (repo / "Zirmeto").mkdir()
+            (repo / "Zirmeto/View.swift").write_text("// ui change\n", encoding="utf-8")
+            git("add", "Zirmeto/View.swift")
             git("commit", "-m", "ui change")
             done2 = subprocess.run(
                 [
                     sys.executable, "-I", str(REFRESH_DIR / "refresh_gate.py"),
                     "--repo", str(repo),
-                    "--repository", "codemyriad/cassini-mac",
+                    "--repository", "codemyriad/zirmeto-mac",
                     "check",
                 ],
                 capture_output=True,

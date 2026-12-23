@@ -21,7 +21,7 @@ from pathlib import Path
 root, folder, step, mode = sys.argv[1], Path(sys.argv[2]), sys.argv[3], sys.argv[4]
 spec = importlib.util.spec_from_file_location('setup_signing_keychain', root + '/scripts/setup-signing-keychain.py')
 module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-password = (folder/'cassini-signing-keychain.password').read_text()
+password = (folder/'zirmeto-signing-keychain.password').read_text()
 def runner(command, **kwargs):
     assert kwargs.get('timeout'), 'every command has a timeout'
     if command[:2] == ['security', step]:
@@ -52,9 +52,9 @@ class KeychainSecretTests(unittest.TestCase):
     def run_child(self, step, mode, keychain_exists):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
-            (folder/'cassini-signing-keychain.password').write_text(PASSWORD)
+            (folder/'zirmeto-signing-keychain.password').write_text(PASSWORD)
             if keychain_exists:
-                (folder/'cassini-signing.keychain-db').write_bytes(b'')
+                (folder/'zirmeto-signing.keychain-db').write_bytes(b'')
             return subprocess.run([sys.executable, '-c', CHILD, str(ROOT), str(folder), step, mode], capture_output=True, text=True, timeout=60)
 
     def testAHungOrFailingPasswordCommandNeverPrintsThePassword(self):

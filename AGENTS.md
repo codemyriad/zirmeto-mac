@@ -1,4 +1,4 @@
-# AGENTS.md — Working on `cassini-mac`
+# AGENTS.md — Working on `zirmeto-mac`
 
 For cross-app contracts, Linear workflow, PR conventions (`Seat:` line, labels, cross-model review), and the bug-classes checklist (`review/BUG-CLASSES.md`), read [`codemyriad/cassini-ux/AGENTS.md`](https://github.com/codemyriad/cassini-ux/blob/main/AGENTS.md) first.
 

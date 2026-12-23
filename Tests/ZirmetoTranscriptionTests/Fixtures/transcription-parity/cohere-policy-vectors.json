@@ -1,0 +1,243 @@
+{
+  "schema": "cassini.transcription-parity.cohere.v1",
+  "model": "cohere-transcribe-2-nano-q4km-v1@96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
+  "profileSelectionCases": [
+    {
+      "id": "default-when-none",
+      "rawProfile": null,
+      "expected": "cohere-vad-final-v1"
+    },
+    {
+      "id": "default-when-unknown",
+      "rawProfile": "cohere-future-v9",
+      "expected": "cohere-vad-final-v1"
+    },
+    {
+      "id": "explicit-canonical",
+      "rawProfile": "cohere-vad-final-v1",
+      "expected": "cohere-vad-final-v1"
+    },
+    {
+      "id": "retired-preference",
+      "rawProfile": "cohere-final-v1",
+      "expected": "cohere-vad-final-v1"
+    }
+  ],
+  "spanCases": [
+    {
+      "id": "inclusive-pause-and-cap",
+      "spans": [
+        {
+          "startSample": 0,
+          "endSample": 160000,
+          "reason": "silence"
+        },
+        {
+          "startSample": 184000,
+          "endSample": 216000,
+          "reason": "durationPause"
+        },
+        {
+          "startSample": 216000,
+          "endSample": 384000,
+          "reason": "silence"
+        },
+        {
+          "startSample": 384000,
+          "endSample": 400000,
+          "reason": "flush"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "startSample": 0,
+            "endSample": 160000,
+            "reason": "silence"
+          }
+        ],
+        [
+          {
+            "startSample": 184000,
+            "endSample": 216000,
+            "reason": "durationPause"
+          }
+        ],
+        [
+          {
+            "startSample": 216000,
+            "endSample": 384000,
+            "reason": "silence"
+          }
+        ],
+        [
+          {
+            "startSample": 384000,
+            "endSample": 400000,
+            "reason": "flush"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "one-sample-past-pause",
+      "spans": [
+        {
+          "startSample": 0,
+          "endSample": 16000,
+          "reason": "silence"
+        },
+        {
+          "startSample": 40001,
+          "endSample": 56000,
+          "reason": "silence"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "startSample": 0,
+            "endSample": 16000,
+            "reason": "silence"
+          }
+        ],
+        [
+          {
+            "startSample": 40001,
+            "endSample": 56000,
+            "reason": "silence"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "one-sample-past-cap",
+      "spans": [
+        {
+          "startSample": 0,
+          "endSample": 160000,
+          "reason": "silence"
+        },
+        {
+          "startSample": 184000,
+          "endSample": 216000,
+          "reason": "silence"
+        },
+        {
+          "startSample": 216000,
+          "endSample": 384001,
+          "reason": "silence"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "startSample": 0,
+            "endSample": 160000,
+            "reason": "silence"
+          }
+        ],
+        [
+          {
+            "startSample": 184000,
+            "endSample": 216000,
+            "reason": "silence"
+          }
+        ],
+        [
+          {
+            "startSample": 216000,
+            "endSample": 384001,
+            "reason": "silence"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "two-context-rich-neighbors-stay-separate",
+      "spans": [
+        {
+          "startSample": 0,
+          "endSample": 64001,
+          "reason": "silence"
+        },
+        {
+          "startSample": 70000,
+          "endSample": 134001,
+          "reason": "silence"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "startSample": 0,
+            "endSample": 64001,
+            "reason": "silence"
+          }
+        ],
+        [
+          {
+            "startSample": 70000,
+            "endSample": 134001,
+            "reason": "silence"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "four-seconds-is-short",
+      "spans": [
+        {
+          "startSample": 0,
+          "endSample": 64000,
+          "reason": "silence"
+        },
+        {
+          "startSample": 70000,
+          "endSample": 134001,
+          "reason": "silence"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "startSample": 0,
+            "endSample": 64000,
+            "reason": "silence"
+          }
+        ],
+        [
+          {
+            "startSample": 70000,
+            "endSample": 134001,
+            "reason": "silence"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "singleton-preserves-reason",
+      "spans": [
+        {
+          "startSample": 512,
+          "endSample": 240640,
+          "reason": "durationLimit"
+        }
+      ],
+      "expected": [
+        [
+          {
+            "startSample": 512,
+            "endSample": 240640,
+            "reason": "durationLimit"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "empty-track",
+      "spans": [],
+      "expected": []
+    }
+  ]
+}

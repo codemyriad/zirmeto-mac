@@ -11,9 +11,9 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
             for size in ["1120x720", "560x720"] {
-                let app = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: ["-CassiniNoSpeechFixture", "YES"])
+                let app = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: ["-ZirmetoNoSpeechFixture", "YES"])
                 defer { app.terminate() }
-                let window = app.windows["cassini-library-window"]
+                let window = app.windows["zirmeto-library-window"]
                 let transcript = window.descendants(matching: .any)["meeting-transcript"].firstMatch
                 let date = inlineDateElement(in: window)
                 XCTAssertTrue(transcript.waitForExistence(timeout: 20), app.debugDescription)
@@ -49,10 +49,10 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
             fixture: "main",
             size: "1120x720",
             dark: false,
-            extra: ["--fixture-library-rename", "-CassiniRenameID", UUID().uuidString]
+            extra: ["--fixture-library-rename", "-ZirmetoRenameID", UUID().uuidString]
         )
         defer { app.terminate() }
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         let inlineTitle = window.descendants(matching: .any)["meeting-inline-title"].firstMatch
         let inlineDate = inlineDateElement(in: window)
         XCTAssertTrue(inlineTitle.waitForExistence(timeout: 20), app.debugDescription)
@@ -89,7 +89,7 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
             for size in ["1120x720", "920x720", "900x720"] {
                 let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: dark)
                 defer { app.terminate() }
-                let window = app.windows["cassini-library-window"]
+                let window = app.windows["zirmeto-library-window"]
                 XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
 
                 let shot = attachWindowScreenshot(window, name: "b19-item10-\(size)-\(scheme)")
@@ -112,9 +112,9 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
         // Prerequisite / regression: Parakeet notice still shows when enabled and stays inside the detail pane
         // without overlapping the sidebar, search field, or meeting title.
         do {
-            let noticeApp = try launchAcceptance("meeting", fixture: "main", size: "1120x720", dark: false, extra: ["-CassiniShowParakeetNotice", "YES"])
+            let noticeApp = try launchAcceptance("meeting", fixture: "main", size: "1120x720", dark: false, extra: ["-ZirmetoShowParakeetNotice", "YES"])
             defer { noticeApp.terminate() }
-            let noticeWin = noticeApp.windows["cassini-library-window"]
+            let noticeWin = noticeApp.windows["zirmeto-library-window"]
             let notice = noticeWin.descendants(matching: .any)["parakeet-now-default"].firstMatch
             let meetingPane = noticeWin.descendants(matching: .any)["meeting-page"].firstMatch
             let inlineTitle = noticeWin.descendants(matching: .any)["meeting-inline-title"].firstMatch
@@ -153,7 +153,7 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
                     extra: seededRecordingArgs()
                 )
                 defer { app.terminate() }
-                let window = app.windows["cassini-library-window"]
+                let window = app.windows["zirmeto-library-window"]
                 let meetingPane = window.descendants(matching: .any)["meeting-page"].firstMatch
                 XCTAssertTrue(meetingPane.waitForExistence(timeout: 20), app.debugDescription)
 
@@ -203,9 +203,15 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
                     extra: seededRecordingArgs()
                 )
                 defer { app.terminate() }
-                let window = app.windows["cassini-library-window"]
+                let window = app.windows["zirmeto-library-window"]
                 let meetingDate = inlineDateElement(in: window)
                 XCTAssertTrue(meetingDate.waitForExistence(timeout: 20), app.debugDescription)
+                let dismissSetup = window.buttons["library-setup-not-now"]
+                if dismissSetup.exists && dismissSetup.isHittable {
+                    dismissSetup.click()
+                    let gone = NSPredicate { _, _ in !window.descendants(matching: .any)["library-default-setup"].exists }
+                    _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 5)
+                }
                 let meetingDateFrame = meetingDate.frame
 
                 window.buttons["toolbar-record"].firstMatch.click()
@@ -243,10 +249,10 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
                 fixture: "main",
                 size: "1120x720",
                 dark: dark,
-                extra: seededRecordingArgs(extra: ["-CassiniFailCaptureStart", "YES"])
+                extra: seededRecordingArgs(extra: ["-ZirmetoFailCaptureStart", "YES"])
             )
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let meetingPane = window.descendants(matching: .any)["meeting-page"].firstMatch
             let searchField = sidebarSearchField(in: window)
             XCTAssertTrue(meetingPane.waitForExistence(timeout: 20), app.debugDescription)
@@ -306,13 +312,13 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
                 dark: dark,
                 extra: [
                     "--fixture-library-recording",
-                    "-CassiniCaptureID", UUID().uuidString,
-                    "-CassiniFixtureActivity", "none",
-                    "-CassiniFailCaptureStart", "YES",
+                    "-ZirmetoCaptureID", UUID().uuidString,
+                    "-ZirmetoFixtureActivity", "none",
+                    "-ZirmetoFailCaptureStart", "YES",
                 ]
             )
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let firstRun = window.descendants(matching: .any)["first-run-library"].firstMatch
             let recordBtn = window.buttons["first-run-record"].firstMatch
             XCTAssertTrue(firstRun.waitForExistence(timeout: 20), app.debugDescription)
@@ -373,10 +379,10 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
                 fixture: "main",
                 size: "1120x720",
                 dark: dark,
-                extra: seededRecordingArgs(extra: ["-CassiniPartialCaptureFailure", "YES"])
+                extra: seededRecordingArgs(extra: ["-ZirmetoPartialCaptureFailure", "YES"])
             )
             defer { app.terminate() }
-            let window = app.windows["cassini-library-window"]
+            let window = app.windows["zirmeto-library-window"]
             let meetingPane = window.descendants(matching: .any)["meeting-page"].firstMatch
             let searchField = sidebarSearchField(in: window)
             XCTAssertTrue(meetingPane.waitForExistence(timeout: 20), app.debugDescription)
@@ -466,11 +472,11 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
             fixture: "main",
             size: "1120x720",
             dark: false,
-            extra: ["-CassiniLongMeetingFixture", "YES", "-CassiniFixtureActivity", "none"]
+            extra: ["-ZirmetoLongMeetingFixture", "YES", "-ZirmetoFixtureActivity", "none"]
         )
         defer { app.terminate() }
 
-        let window = app.windows["cassini-library-window"]
+        let window = app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
         let scroll = window.scrollViews["meeting-transcript"].firstMatch
         let findButton = window.buttons["meeting-find-button"].firstMatch

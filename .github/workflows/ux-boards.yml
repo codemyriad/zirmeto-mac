@@ -9,7 +9,7 @@ name: UX Library boards
       mode:
         type: string
         default: all
-        description: Slice to execute (all, boards, or spectrogram)
+        description: Slice to execute (all, boards, spectrogram, or acceptance)
   workflow_dispatch:
     inputs:
       mode:
@@ -19,6 +19,7 @@ name: UX Library boards
         - all
         - boards
         - spectrogram
+        - acceptance
         description: Slice to execute
 permissions:
   contents: read
@@ -47,6 +48,7 @@ jobs:
         python-version: '3.12'
     - run: python3 -I scripts/check-brand-tokens.py
     - run: python3 scripts/check-ux-copy.py
+    - run: python3 scripts/test-ux-copy.py
     - name: Prepare hosted display (fixtures are in the shared app)
       run: |
         python3 scripts/hosted-display.py
@@ -55,19 +57,19 @@ jobs:
       # exceeded eight minutes on release validation; allow hosted-runner variance.
       timeout-minutes: 12
       env:
-        TEST_RUNNER_CASSINI_HOSTED_SCREENSHOTS: '1'
-        TEST_RUNNER_CASSINI_LIBRARY_BOARDS: '1'
+        TEST_RUNNER_ZIRMETO_HOSTED_SCREENSHOTS: '1'
+        TEST_RUNNER_ZIRMETO_LIBRARY_BOARDS: '1'
       run: |
         set -o pipefail
         qa_failed=0
         for scheme in light dark; do
           rm -rf "build/QA-$scheme.xcresult" "build/qa-attachments-$scheme"
-          TEST_RUNNER_CASSINI_SCREENSHOT_SCHEME="$scheme" xcodebuild test-without-building \
+          TEST_RUNNER_ZIRMETO_SCREENSHOT_SCHEME="$scheme" xcodebuild test-without-building \
             -xctestrun "$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)" \
             -destination 'platform=macOS' -parallel-testing-enabled NO \
-            -only-testing:CassiniWindowScreenshots/LibraryBoards/testQAConsecutiveRecordingsRetireLiveRows \
-            -only-testing:CassiniWindowScreenshots/LibraryBoards/testQAImportFormatsThroughOpenPanel \
-            -only-testing:CassiniWindowScreenshots/LibraryBoards/testQASettingsPagesAndSavedVoicesMenu \
+            -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testQAConsecutiveRecordingsRetireLiveRows \
+            -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testQAImportFormatsThroughOpenPanel \
+            -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testQASettingsPagesAndSavedVoicesMenu \
             -resultBundlePath "build/QA-$scheme.xcresult" \
             2>&1 | tee "build/qa-$scheme.log" || qa_failed=1
         done
@@ -92,7 +94,7 @@ jobs:
     - name: Beta 19 acceptance UI tests
       timeout-minutes: 20
       env:
-        TEST_RUNNER_CASSINI_HOSTED_SCREENSHOTS: '1'
+        TEST_RUNNER_ZIRMETO_HOSTED_SCREENSHOTS: '1'
       run: |
         set -o pipefail
         rm -rf build/B19Acceptance.xcresult build/b19-acceptance-attachments
@@ -100,12 +102,12 @@ jobs:
           -xctestrun "$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)" \
           -destination 'platform=macOS' -parallel-testing-enabled NO \
           -collect-test-diagnostics never \
-          -only-testing:CassiniWindowScreenshots/D1196BluetoothUITests \
-          -only-testing:CassiniWindowScreenshots/D1197FocusAndControlsTests \
-          -only-testing:CassiniWindowScreenshots/D1198MeetingListTests \
-          -only-testing:CassiniWindowScreenshots/D1199SidebarAndToolbarTests \
-          -skip-testing:CassiniWindowScreenshots/D1199SidebarAndToolbarTests/testStep1SidebarTransitionRecordings \
-          -only-testing:CassiniWindowScreenshots/D1200MeetingAndRecordingPageTests \
+          -only-testing:ZirmetoWindowScreenshots/D1196BluetoothUITests \
+          -only-testing:ZirmetoWindowScreenshots/D1197FocusAndControlsTests \
+          -only-testing:ZirmetoWindowScreenshots/D1198MeetingListTests \
+          -only-testing:ZirmetoWindowScreenshots/D1199SidebarAndToolbarTests \
+          -skip-testing:ZirmetoWindowScreenshots/D1199SidebarAndToolbarTests/testStep1SidebarTransitionRecordings \
+          -only-testing:ZirmetoWindowScreenshots/D1200MeetingAndRecordingPageTests \
           -resultBundlePath build/B19Acceptance.xcresult \
           2>&1 | tee build/b19-acceptance.log
     - name: Export and verify Beta 19 acceptance screenshots
@@ -127,7 +129,7 @@ jobs:
       if: ${{ !cancelled() }}
       shell: bash
       env:
-        TEST_RUNNER_CASSINI_HOSTED_SCREENSHOTS: '1'
+        TEST_RUNNER_ZIRMETO_HOSTED_SCREENSHOTS: '1'
       run: |
         set -o pipefail
         ORIG_XCTESTRUN="$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)"
@@ -155,7 +157,7 @@ jobs:
         step1_status=0
         xcodebuild test-without-building -xctestrun "$PATCHED_XCTESTRUN" \
           -destination 'platform=macOS' -parallel-testing-enabled NO \
-          -only-testing:CassiniWindowScreenshots/D1199SidebarAndToolbarTests/testStep1SidebarTransitionRecordings \
+          -only-testing:ZirmetoWindowScreenshots/D1199SidebarAndToolbarTests/testStep1SidebarTransitionRecordings \
           -resultBundlePath build/Step1Recordings.xcresult \
           2>&1 | tee build/d1199-step1-macos15.log || step1_status=$?
         if [ -d build/Step1Recordings.xcresult ]; then
@@ -179,16 +181,16 @@ jobs:
       # not performance assertions; retain10 min for native proofs and artifacts.
       timeout-minutes: 35
       env:
-        TEST_RUNNER_CASSINI_HOSTED_SCREENSHOTS: '1'
-        TEST_RUNNER_CASSINI_LIBRARY_BOARDS: '1'
+        TEST_RUNNER_ZIRMETO_HOSTED_SCREENSHOTS: '1'
+        TEST_RUNNER_ZIRMETO_LIBRARY_BOARDS: '1'
       run: |
         set -o pipefail
         rm -rf build/UXBoards.xcresult build/ux-attachments
         xcodebuild test-without-building -xctestrun "$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)" \
-          -destination 'platform=macOS' -parallel-testing-enabled NO -only-testing:CassiniWindowScreenshots/LibraryBoards \
-          -skip-testing:CassiniWindowScreenshots/LibraryBoards/testQAConsecutiveRecordingsRetireLiveRows \
-          -skip-testing:CassiniWindowScreenshots/LibraryBoards/testQAImportFormatsThroughOpenPanel \
-          -skip-testing:CassiniWindowScreenshots/LibraryBoards/testQASettingsPagesAndSavedVoicesMenu \
+          -destination 'platform=macOS' -parallel-testing-enabled NO -only-testing:ZirmetoWindowScreenshots/LibraryBoards \
+          -skip-testing:ZirmetoWindowScreenshots/LibraryBoards/testQAConsecutiveRecordingsRetireLiveRows \
+          -skip-testing:ZirmetoWindowScreenshots/LibraryBoards/testQAImportFormatsThroughOpenPanel \
+          -skip-testing:ZirmetoWindowScreenshots/LibraryBoards/testQASettingsPagesAndSavedVoicesMenu \
           -resultBundlePath build/UXBoards.xcresult \
           2>&1 | tee build/ux-boards.log
     - name: Render dark Library boards
@@ -198,49 +200,49 @@ jobs:
       # run in Render Library boards) and give an outer 20 min hang guard.
       timeout-minutes: 20
       env:
-        TEST_RUNNER_CASSINI_HOSTED_SCREENSHOTS: '1'
-        TEST_RUNNER_CASSINI_LIBRARY_BOARDS: '1'
-        TEST_RUNNER_CASSINI_SCREENSHOT_SCHEME: dark
+        TEST_RUNNER_ZIRMETO_HOSTED_SCREENSHOTS: '1'
+        TEST_RUNNER_ZIRMETO_LIBRARY_BOARDS: '1'
+        TEST_RUNNER_ZIRMETO_SCREENSHOT_SCHEME: dark
       run: |
         set -o pipefail
         dark_start=$SECONDS
         rm -rf build/UXBoardsDark.xcresult build/ux-attachments-dark
         xcodebuild test-without-building -xctestrun "$(find build/Build/Products -maxdepth 1 -name '*.xctestrun' -print -quit)" \
           -destination 'platform=macOS' -parallel-testing-enabled NO \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testFrenchLibraryAndFirstRunFitAtBoardSize \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testMoveToTrashMenusAndFirstRun \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testRecordingDetailsFromTheMoreMenu \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testRecordingDetailsScrollsManySources \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testMeetingTrashAndSearchKeyboardGuard \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testCompanionSetupBoard \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testWhatIsRecordedBoard \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testRenameFromFileAndWindowTitle \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testSpeakerNamesClearMergeUndoAndReopen \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testListeningBarOffersPlayAgainAfterItsLastTurn \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testTranscriptTimePlaysAndSpeakerNameStartsListening \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testPhase2VoicesQuestionAndRememberPreference \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testPhase2SavedVoicesRowsAndMenuActions \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testPhase2BrowserReadyState \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testPhase2AboutAndLocalLicences \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testSettingsTranscriptionModelChoices \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testParakeetRecommendationCapabilityAndPersistedDismissal \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testSettingsRecordingPreferenceAndTabs \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testStarsPersistAndSearchCarriesLibraryChoiceThenResetsOtherFilters \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testLibrary \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testFirstRun \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testSearchBoardFiltersAndOpeningTheHit \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testReceivedBoard \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testOpenAndFinderRoutingWithLibraryClosed \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testExportBoardAndKeyboardChoices \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testExportReceivedAudioThroughAFileOnlySaveGrant \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testRecordingBoard \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testRecordingNonSilentBoard \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testRecordFirstBoard \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testActiveTranscribingStatusDetailsAndStopKeepsProgress \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testMeetingBoard \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testMeetingSummaryIsFirstAndFindOpensTranscript \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testMeetingFindIsLocalAndKeepsTransportAndSidebar \
-          -only-testing:CassiniWindowScreenshots/LibraryBoards/testMeetingScrolledHeaderKeepsFindAndFloatingPlayerReachable \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testFrenchLibraryAndFirstRunFitAtBoardSize \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testMoveToTrashMenusAndFirstRun \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testRecordingDetailsFromTheMoreMenu \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testRecordingDetailsScrollsManySources \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testMeetingTrashAndSearchKeyboardGuard \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testCompanionSetupBoard \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testWhatIsRecordedBoard \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testRenameFromFileAndWindowTitle \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testSpeakerNamesClearMergeUndoAndReopen \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testListeningBarOffersPlayAgainAfterItsLastTurn \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testTranscriptTimePlaysAndSpeakerNameStartsListening \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testPhase2VoicesQuestionAndRememberPreference \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testPhase2SavedVoicesRowsAndMenuActions \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testPhase2BrowserReadyState \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testPhase2AboutAndLocalLicences \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testSettingsTranscriptionModelChoices \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testParakeetRecommendationCapabilityAndPersistedDismissal \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testSettingsRecordingPreferenceAndTabs \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testStarsPersistAndSearchCarriesLibraryChoiceThenResetsOtherFilters \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testLibrary \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testFirstRun \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testSearchBoardFiltersAndOpeningTheHit \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testReceivedBoard \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testOpenAndFinderRoutingWithLibraryClosed \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testExportBoardAndKeyboardChoices \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testExportReceivedAudioThroughAFileOnlySaveGrant \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testRecordingBoard \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testRecordingNonSilentBoard \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testRecordFirstBoard \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testActiveTranscribingStatusDetailsAndStopKeepsProgress \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testMeetingBoard \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testMeetingSummaryIsFirstAndFindOpensTranscript \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testMeetingFindIsLocalAndKeepsTransportAndSidebar \
+          -only-testing:ZirmetoWindowScreenshots/LibraryBoards/testMeetingScrolledHeaderKeepsFindAndFloatingPlayerReachable \
           -resultBundlePath build/UXBoardsDark.xcresult \
           2>&1 | tee build/ux-boards-dark.log
         echo "Dark Library boards: $((SECONDS - dark_start)) s wall" >> "$GITHUB_STEP_SUMMARY"
@@ -293,29 +295,29 @@ jobs:
           build/ux-attachments-dark
     - name: Real app search without playback
       if: always()
-      run: python3 scripts/test-search-app.py build/Build/Products/Debug/Cassini.app --output build/ux-boards/search-app.json
+      run: python3 scripts/test-search-app.py build/Build/Products/Debug/Zirmeto.app --output build/ux-boards/search-app.json
     - name: Real app meeting-page turn preparation (off the main actor, outage and recovery)
       if: always()
-      run: python3 scripts/test-meeting-preparation-app.py build/Build/Products/Debug/Cassini.app --output build/ux-boards/meeting-preparation-app.json
+      run: python3 scripts/test-meeting-preparation-app.py build/Build/Products/Debug/Zirmeto.app --output build/ux-boards/meeting-preparation-app.json
     - name: Listening announcements and shortcuts after sheets and editing
       if: always()
-      run: python3 scripts/test-listening-app.py build/Build/Products/Debug/Cassini.app --output build/ux-boards/listening-app.json
+      run: python3 scripts/test-listening-app.py build/Build/Products/Debug/Zirmeto.app --output build/ux-boards/listening-app.json
     - name: Real recording controls without devices
       if: always()
-      run: python3 scripts/test-recording-comfort.py build/Build/Products/Debug/Cassini.app --output build/ux-boards
+      run: python3 scripts/test-recording-comfort.py build/Build/Products/Debug/Zirmeto.app --output build/ux-boards
     - name: Private stopped recording clock without devices or windows
-      run: python3 scripts/test-recording-saving.py build/Build/Products/Debug/Cassini.app --output build/ux-boards/saving-clock.json
+      run: python3 scripts/test-recording-saving.py build/Build/Products/Debug/Zirmeto.app --output build/ux-boards/saving-clock.json
     - name: Private import and queue lifecycle without devices
       if: always()
-      run: python3 scripts/test-import-lifecycle.py build/Build/Products/Debug/Cassini.app --output build/ux-boards/import-lifecycle.json
+      run: python3 scripts/test-import-lifecycle.py build/Build/Products/Debug/Zirmeto.app --output build/ux-boards/import-lifecycle.json
     - name: Actual sandbox Trash, Undo and Finder Put Back without devices
       if: always()
-      run: python3 scripts/test-trash-app.py build/Build/Products/Debug/Cassini.app --output build/ux-boards/trash-app.json
+      run: python3 scripts/test-trash-app.py build/Build/Products/Debug/Zirmeto.app --output build/ux-boards/trash-app.json
     - name: Private Settings and Library relocation without devices
       if: always()
       run: |
-        codesign --force --sign - --options 0 --timestamp=none --entitlements Cassini/Cassini.entitlements build/Build/Products/Debug/Cassini.app
-        python3 scripts/test-settings-app.py build/Build/Products/Debug/Cassini.app --output build/ux-boards/settings-app.json
+        codesign --force --sign - --options 0 --timestamp=none --entitlements Zirmeto/Zirmeto.entitlements build/Build/Products/Debug/Zirmeto.app
+        python3 scripts/test-settings-app.py build/Build/Products/Debug/Zirmeto.app --output build/ux-boards/settings-app.json
     - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always()
@@ -325,7 +327,7 @@ jobs:
         path: build/ux-boards
     - name: Preserve hosted app diagnostics
       if: failure()
-      run: /usr/bin/log show --style compact --last 10m --predicate 'process == "Cassini"' > build/cassini-app.log
+      run: /usr/bin/log show --style compact --last 10m --predicate 'process == "Zirmeto"' > build/zirmeto-app.log
     - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: failure()
@@ -337,7 +339,7 @@ jobs:
           build/UXBoardsDark.xcresult
           build/ux-boards.log
           build/ux-boards-dark.log
-          build/cassini-app.log
+          build/zirmeto-app.log
           build/display-*
     name: Library boards
   # D66: 52 UI tests took 14.9 min, then native A–E/profiling took another
@@ -368,31 +370,34 @@ jobs:
       with:
         release: 'true'
     - name: Require qualified GUI session
+      shell: bash
       run: python3 scripts/gui_session.py
-    - run: command -v displayplacer >/dev/null || brew install displayplacer
+    - name: Install display tools if missing
+      shell: bash
+      run: command -v displayplacer >/dev/null || python3 scripts/ci-heavy.py brew install displayplacer
     - uses: actions/setup-python@v7
       if: runner.environment == 'github-hosted'
       with:
         python-version: '3.12'
     - name: Prepare qualified display
+      shell: bash
       run: python3 scripts/hosted-display.py
-    - name: Pure hosted budget policy boundaries (D36.2)
-      run: |
-        swiftc Spikes/Spectrogram/Budget.swift Spikes/Spectrogram/CheckBudget.swift -o "$RUNNER_TEMP/spectrogram-budget"
-        "$RUNNER_TEMP/spectrogram-budget"
     - name: Production spectrogram A–E budgets and native views without devices
+      # Compile the D36.2 policy check and measure the native app under one host lock.
       # Includes 45 minutes for the host lock and one minute for cancellation.
       timeout-minutes: 58
       run: |
+        swiftc Spikes/Spectrogram/Budget.swift Spikes/Spectrogram/CheckBudget.swift -o "$RUNNER_TEMP/spectrogram-budget"
+        "$RUNNER_TEMP/spectrogram-budget"
         python3 scripts/test-spectrogram-harness.py
         swiftc Spikes/Spectrogram/Host.swift Spikes/Spectrogram/CheckHost.swift -o build/check-spectrogram-host
         build/check-spectrogram-host
         xcrun swiftc -O -parse-as-library Spikes/Spectrogram/PixelOracle.swift Spikes/Spectrogram/CheckPixelOracle.swift -o build/check-spectrogram-pixels
         build/check-spectrogram-pixels
-        xcrun swiftc -O -parse-as-library Tests/CassiniRecordingTests/SpectrogramFixtureClock.swift Spikes/Spectrogram/CheckSampleClock.swift -o build/check-spectrogram-clock
+        xcrun swiftc -O -parse-as-library Tests/ZirmetoRecordingTests/SpectrogramFixtureClock.swift Spikes/Spectrogram/CheckSampleClock.swift -o build/check-spectrogram-clock
         build/check-spectrogram-clock
-        python3 scripts/build-spectrogram-probe.py build/Build/Products/Release build/Build/Products/Release/cassini-spectrogram-probe.app --scheduling-output build/check-spectrogram-scheduling
-        python3 scripts/test-spectrogram-app.py build/Build/Products/Release/cassini-spectrogram-probe.app --phase budgets --scheduling-checker build/check-spectrogram-scheduling --output build/ux-boards/spectrogram
+        python3 scripts/build-spectrogram-probe.py build/Build/Products/Release build/Build/Products/Release/zirmeto-spectrogram-probe.app --scheduling-output build/check-spectrogram-scheduling
+        python3 scripts/test-spectrogram-app.py build/Build/Products/Release/zirmeto-spectrogram-probe.app --phase budgets --scheduling-checker build/check-spectrogram-scheduling --output build/ux-boards/spectrogram
     - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always()
@@ -411,7 +416,7 @@ jobs:
     timeout-minutes: 15
     steps:
     - name: Clean interrupted profiling DerivedData
-      run: rm -rf -- "$RUNNER_TEMP/cassini-native-profiling-derived-data"
+      run: rm -rf -- "$RUNNER_TEMP/zirmeto-native-profiling-derived-data"
     - uses: actions/checkout@v5
     - uses: ./.github/actions/ci-products
       with:
@@ -426,10 +431,10 @@ jobs:
     - name: Required real motion, Time Profiler and allocation proofs without devices
       timeout-minutes: 12
       env:
-        CASSINI_SPECTRO_DERIVED_DATA: ${{ runner.temp }}/cassini-native-profiling-derived-data
+        ZIRMETO_SPECTRO_DERIVED_DATA: ${{ runner.temp }}/zirmeto-native-profiling-derived-data
       run: |
-        python3 scripts/build-spectrogram-probe.py build/Build/Products/Release build/Build/Products/Release/cassini-spectrogram-probe.app --scheduling-output build/check-spectrogram-scheduling
-        python3 scripts/test-spectrogram-app.py build/Build/Products/Release/cassini-spectrogram-probe.app --phase diagnostics --output build/ux-boards/spectrogram-diagnostics
+        python3 scripts/build-spectrogram-probe.py build/Build/Products/Release build/Build/Products/Release/zirmeto-spectrogram-probe.app --scheduling-output build/check-spectrogram-scheduling
+        python3 scripts/test-spectrogram-app.py build/Build/Products/Release/zirmeto-spectrogram-probe.app --phase diagnostics --output build/ux-boards/spectrogram-diagnostics
     - uses: actions/upload-artifact@v7
       continue-on-error: true
       if: always()
@@ -439,18 +444,24 @@ jobs:
         path: build/ux-boards/spectrogram-diagnostics
     - name: Clean profiling DerivedData after artifact upload
       if: always()
-      run: rm -rf -- "$RUNNER_TEMP/cassini-native-profiling-derived-data"
-  # D-1203: Run the Beta 19 acceptance suites (UITests/Acceptance/) on the
-  # self-hosted GUI runner (macOS 27) built with the same Xcode as the nightly
+      run: rm -rf -- "$RUNNER_TEMP/zirmeto-native-profiling-derived-data"
+  # D-1203 / D-1650: Run the Beta 19 acceptance suites (UITests/Acceptance/) on
+  # the self-hosted GUI runner (macOS 27) built with the same Xcode as the nightly
   # (Xcode 27), keeping the macOS 15 run in `boards` alongside it so both OS/SDK
-  # paths stay verified. Fork PRs fall back to hosted `macos-26`; artifact names
-  # and summaries record `sw_vers` directly so they cannot drift.
+  # paths stay verified. Decoupled into `mode: acceptance` so main pushes do not
+  # queue on the single GUI runner while nightly, full-ci, and PRs touching Beta
+  # 19 paths keep full coverage. Fork PRs fall back to hosted `macos-26`; artifact
+  # names and summaries record `sw_vers` directly so they cannot drift.
   acceptance_macos27:
     name: Beta 19 acceptance (macOS 27, Xcode 27)
     needs: [build]
-    if: ${{ always() && !cancelled() && (inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'boards') && (inputs.products_ready || needs.build.result == 'success') }}
+    if: ${{ always() && !cancelled() && (inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'acceptance') && (inputs.products_ready || needs.build.result == 'success') }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_GUI_RUNNER || 'macos-26' }}
-    timeout-minutes: 81
+    # Allow an hour for an iOS simulator phase before each of restore and build,
+    # in addition to the 36 minutes for the work itself.
+    timeout-minutes: 156
+    env:
+      ZIRMETO_CI_LOCK_SECONDS: '3600'
     permissions:
       contents: read
       pull-requests: write
@@ -460,7 +471,7 @@ jobs:
     steps:
     - name: Clean interrupted Beta 19 macOS 27 DerivedData
       shell: bash
-      run: rm -rf -- "$RUNNER_TEMP/cassini-b19-macos27-derived-data"
+      run: rm -rf -- "$RUNNER_TEMP/zirmeto-b19-macos27-derived-data"
     - uses: actions/checkout@v5
     - uses: ./.github/actions/ci-products
       if: runner.environment != 'github-hosted'
@@ -468,39 +479,53 @@ jobs:
         assets: 'true'
         runtime: 'true'
     - name: Select nightly Xcode (Xcode 27)
+      shell: bash
       id: xcode27
       env:
         CI_XCODE_PREFER: '27'
       run: bash scripts/ci-select-xcode.sh
     - name: Verify nightly Xcode and macOS version
+      shell: bash
       id: host_env
       run: |
         os_version="$(sw_vers -productVersion)"
         os_build="$(sw_vers -buildVersion)"
         xcode_version="$(xcodebuild -version | tr '\n' ' ' | sed 's/  */ /g; s/ $//')"
-        echo "os_version=${os_version}" >> "$GITHUB_OUTPUT"
-        echo "os_build=${os_build}" >> "$GITHUB_OUTPUT"
-        echo "xcode_version=${xcode_version}" >> "$GITHUB_OUTPUT"
+        {
+          echo "os_version=${os_version}"
+          echo "os_build=${os_build}"
+          echo "xcode_version=${xcode_version}"
+        } >> "$GITHUB_OUTPUT"
         sw_vers
         xcodebuild -version
         swift --version
     - name: Require qualified GUI session
+      shell: bash
       run: python3 scripts/gui_session.py
     - name: Install build and display tools
+      shell: bash
       run: |
-        command -v displayplacer >/dev/null || brew install displayplacer
-        command -v xcodegen >/dev/null || brew install xcodegen
+        command -v displayplacer >/dev/null || python3 scripts/ci-heavy.py brew install displayplacer
+        command -v xcodegen >/dev/null || python3 scripts/ci-heavy.py brew install xcodegen
     - uses: actions/setup-python@v7
       if: runner.environment == 'github-hosted'
       with:
         python-version: '3.12'
     - name: Prepare qualified display
+      shell: bash
       run: python3 scripts/hosted-display.py
-    - name: Prepare bundled fixtures and Xcode project
+    - name: Build ZirmetoScreenshots with nightly Xcode
+      # Keep fixture preparation, project generation and compilation in one slot.
+      # Includes 60 minutes for the host lock and one minute for cancellation.
+      timeout-minutes: 76
+      env:
+        ZIRMETO_CI_GUI_SLOT: ${{ runner.environment == 'self-hosted' && '1' || '' }}
+        ZIRMETO_CI_ASSETS: ${{ runner.environment != 'github-hosted' && format('{0}/build', github.workspace) || '' }}
       run: |
+        set -o pipefail
         python3 scripts/fetch-sparkle.py
         python3 scripts/fetch-sparkle.py --spm-cache "$HOME/Library/Caches/org.swift.swiftpm/artifacts"
-        python3 Tests/CassiniLibraryTests/LibraryVectors/make.py UITests/Fixtures/Library
+        python3 Tests/ZirmetoLibraryTests/LibraryVectors/make.py UITests/Fixtures/Library
         python3 - <<'PY'
         from pathlib import Path
         import shutil
@@ -508,34 +533,27 @@ jobs:
             if case.name not in ('main', 'empty', 'first-record', 'received-only'): shutil.rmtree(case)
         PY
         xcodegen generate
-    - name: Build CassiniScreenshots with nightly Xcode
-      # Includes 45 minutes for the host lock and one minute for cancellation.
-      timeout-minutes: 61
-      env:
-        CASSINI_CI_ASSETS: ${{ runner.environment != 'github-hosted' && format('{0}/build', github.workspace) || '' }}
-      run: |
-        set -o pipefail
         mkdir -p build
-        xcodebuild build-for-testing -project Cassini.xcodeproj -scheme CassiniScreenshots -configuration Debug \
+        xcodebuild build-for-testing -project Zirmeto.xcodeproj -scheme ZirmetoScreenshots -configuration Debug \
           -destination 'platform=macOS' \
-          -derivedDataPath "$RUNNER_TEMP/cassini-b19-macos27-derived-data" \
+          -derivedDataPath "$RUNNER_TEMP/zirmeto-b19-macos27-derived-data" \
           ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-          CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES CASSINI_APP_HARDENED_RUNTIME=NO \
+          CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES ZIRMETO_APP_HARDENED_RUNTIME=NO \
           2>&1 | tee build/b19-macos27-build.log
-    - name: Package Xcode 27 Cassini.app bundle for review
+    - name: Package Xcode 27 Zirmeto.app bundle for review
       shell: bash
       run: |
         set -euo pipefail
         mkdir -p build/app-xcode27
-        APP_PATH="$RUNNER_TEMP/cassini-b19-macos27-derived-data/Build/Products/Debug/Cassini.app"
+        APP_PATH="$RUNNER_TEMP/zirmeto-b19-macos27-derived-data/Build/Products/Debug/Zirmeto.app"
         test -d "$APP_PATH"
-        ditto -c -k --keepParent "$APP_PATH" build/app-xcode27/Cassini-macos27-xcode27.zip
+        ditto -c -k --keepParent "$APP_PATH" build/app-xcode27/Zirmeto-macos27-xcode27.zip
     - uses: actions/upload-artifact@v7
       continue-on-error: true
       with:
         retention-days: 14
-        name: cassini-app-xcode27-macos${{ steps.host_env.outputs.os_version || '27' }}
-        path: build/app-xcode27/Cassini-macos27-xcode27.zip
+        name: zirmeto-app-xcode27-macos${{ steps.host_env.outputs.os_version || '27' }}
+        path: build/app-xcode27/Zirmeto-macos27-xcode27.zip
         compression-level: 0
     - name: Beta 19 acceptance UI tests (macOS 27)
       id: acceptance_tests
@@ -544,21 +562,21 @@ jobs:
       timeout-minutes: 20
       shell: bash
       env:
-        TEST_RUNNER_CASSINI_HOSTED_SCREENSHOTS: '1'
+        TEST_RUNNER_ZIRMETO_HOSTED_SCREENSHOTS: '1'
       run: |
         set -euo pipefail
         rm -rf build/B19AcceptanceMacOS27.xcresult build/b19-acceptance-attachments-macos27
         "$DEVELOPER_DIR/usr/bin/xcodebuild" test-without-building \
-          -xctestrun "$(find "$RUNNER_TEMP/cassini-b19-macos27-derived-data/Build/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)" \
+          -xctestrun "$(find "$RUNNER_TEMP/zirmeto-b19-macos27-derived-data/Build/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)" \
           -destination 'platform=macOS' -parallel-testing-enabled NO \
           -collect-test-diagnostics never \
-          -derivedDataPath "$RUNNER_TEMP/cassini-b19-macos27-derived-data" \
-          -only-testing:CassiniWindowScreenshots/D1196BluetoothUITests \
-          -only-testing:CassiniWindowScreenshots/D1197FocusAndControlsTests \
-          -only-testing:CassiniWindowScreenshots/D1198MeetingListTests \
-          -only-testing:CassiniWindowScreenshots/D1199SidebarAndToolbarTests \
-          -skip-testing:CassiniWindowScreenshots/D1199SidebarAndToolbarTests/testStep1SidebarTransitionRecordings \
-          -only-testing:CassiniWindowScreenshots/D1200MeetingAndRecordingPageTests \
+          -derivedDataPath "$RUNNER_TEMP/zirmeto-b19-macos27-derived-data" \
+          -only-testing:ZirmetoWindowScreenshots/D1196BluetoothUITests \
+          -only-testing:ZirmetoWindowScreenshots/D1197FocusAndControlsTests \
+          -only-testing:ZirmetoWindowScreenshots/D1198MeetingListTests \
+          -only-testing:ZirmetoWindowScreenshots/D1199SidebarAndToolbarTests \
+          -skip-testing:ZirmetoWindowScreenshots/D1199SidebarAndToolbarTests/testStep1SidebarTransitionRecordings \
+          -only-testing:ZirmetoWindowScreenshots/D1200MeetingAndRecordingPageTests \
           -resultBundlePath build/B19AcceptanceMacOS27.xcresult \
           2>&1 | tee build/b19-acceptance-macos27.log
     - name: Beta 19 acceptance summary and PR comment (macOS 27)
@@ -580,6 +598,7 @@ jobs:
           --artifact-name "$ARTIFACT_NAME" \
           --pr-number "$PR_NUMBER"
     - name: Export and verify Beta 19 acceptance screenshots (macOS 27)
+      shell: bash
       if: ${{ !cancelled() }}
       run: |
         if [ -d build/B19AcceptanceMacOS27.xcresult ]; then
@@ -602,12 +621,14 @@ jobs:
           build/b19-macos27-build.log
     - name: Record D-1199 Step 1 Option E transitions via Xcode screen recording (macOS 27)
       if: ${{ !cancelled() }}
+      # Use the same prebuilt UI suite as acceptance, on the serialized GUI runner.
+      timeout-minutes: 10
       shell: bash
       env:
-        TEST_RUNNER_CASSINI_HOSTED_SCREENSHOTS: '1'
+        TEST_RUNNER_ZIRMETO_HOSTED_SCREENSHOTS: '1'
       run: |
         set -o pipefail
-        ORIG_XCTESTRUN="$(find "$RUNNER_TEMP/cassini-b19-macos27-derived-data/Build/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)"
+        ORIG_XCTESTRUN="$(find "$RUNNER_TEMP/zirmeto-b19-macos27-derived-data/Build/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)"
         PATCHED_XCTESTRUN="$(dirname "$ORIG_XCTESTRUN")/Step1RecordingsMacOS27.xctestrun"
         python3 - "$ORIG_XCTESTRUN" "$PATCHED_XCTESTRUN" <<'PYEOF'
         import plistlib, sys
@@ -630,9 +651,9 @@ jobs:
         PYEOF
         rm -rf build/Step1RecordingsMacOS27.xcresult build/d1199-step1-recordings-macos27
         step1_status=0
-        xcodebuild test-without-building -xctestrun "$PATCHED_XCTESTRUN" \
+        "$DEVELOPER_DIR/usr/bin/xcodebuild" test-without-building -xctestrun "$PATCHED_XCTESTRUN" \
           -destination 'platform=macOS' -parallel-testing-enabled NO \
-          -only-testing:CassiniWindowScreenshots/D1199SidebarAndToolbarTests/testStep1SidebarTransitionRecordings \
+          -only-testing:ZirmetoWindowScreenshots/D1199SidebarAndToolbarTests/testStep1SidebarTransitionRecordings \
           -resultBundlePath build/Step1RecordingsMacOS27.xcresult \
           2>&1 | tee build/d1199-step1-macos27.log || step1_status=$?
         if [ -d build/Step1RecordingsMacOS27.xcresult ]; then
@@ -653,4 +674,4 @@ jobs:
     - name: Clean Beta 19 macOS 27 DerivedData after artifact upload
       if: always()
       shell: bash
-      run: rm -rf -- "$RUNNER_TEMP/cassini-b19-macos27-derived-data"
+      run: rm -rf -- "$RUNNER_TEMP/zirmeto-b19-macos27-derived-data"

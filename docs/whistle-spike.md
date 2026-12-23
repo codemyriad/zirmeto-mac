@@ -7,7 +7,7 @@ combined into a universal dylib. The build signs it and the sandbox-inheriting
 worker, and records final shipped checksums separately from unsigned source pins.
 Whistle is bundled inside the app; no runtime download code is present.
 
-The Swift C-API wrapper uses dlopen only in cassini-whistle-worker. Privacy values
+The Swift C-API wrapper uses dlopen only in zirmeto-whistle-worker. Privacy values
 NEEDLE_TELEMETRY=0, DO_NOT_TRACK=1 and ORT_DISABLE_TELEMETRY=1 must be set before the
 library loads. Both worker entry point and wrapper enforce this. A constructor
 sentinel regression proves that omitting any setting prevents all library code
@@ -25,7 +25,7 @@ The C API's model state is process-global and is never used concurrently.
 - `swift test --filter WhistlePrivacyTests`: unsafe environment overrides and
   unchanged shared JFK fixture hashes.
 - `scripts/fetch-whistle.py --output build/Whistle`: build-time fetch and pins.
-- `scripts/test-whistle-worker.py --worker .build/debug/cassini-whistle-worker
+- `scripts/test-whistle-worker.py --worker .build/debug/zirmeto-whistle-worker
   --bundle build/Whistle --report build/whistle.json`: constructor guard and two
   identical transcriptions in one child, entirely offline after artifact fetch.
 - `scripts/check-whistle-bundle.py APP`: shipped checksums, signatures, licences

@@ -8,7 +8,7 @@ A session may contain up to 1000 ordered `selection` and `othersSource` events.
 `CaptureSourceState` projects them at a meeting-relative time. Older folders have
 no inferred selection or fallback. Unknown event types/fields and malformed optional
 provenance do not destroy playable audio or manufacture source history. Events are
-not added to Cassini-file exports.
+not added to Zirmeto-file exports.
 
 `RecordingSession.transition` publishes ended sources, new source/WAV pairs and
 their events through one existing sync/temporary-file/rename checkpoint. It validates
@@ -35,11 +35,11 @@ pipeline test uses the real pinned Silero segmentation and deterministic recogni
 to check source-to-speaker routing across two spans; existing goldens still test the
 real speech engines.
 
-The build-only `cassini-session-transition-probe` pauses at each persistence boundary.
+The build-only `zirmeto-session-transition-probe` pauses at each persistence boundary.
 Its XCTest parent sends SIGKILL to that exact private child and reopens the folder.
 Before metadata publication, the previous manifest is byte-identical; afterward,
 the new fallback event and system track are both present. The test covers four
 boundaries and real process death, not power loss. The probe accepts only a generated
 private test root, has a 10-second watchdog, opens no capture device or UI, and is
-never embedded in Cassini.app. The checkpoint observer is a testing SPI with no
+never embedded in Zirmeto.app. The checkpoint observer is a testing SPI with no
 native-messaging or app-setting entry point.

@@ -1,10 +1,10 @@
-"""D-976 (Wave 5): the companion popup follows the cassini-ux brand and copy contracts.
+"""D-976 (Wave 5): the companion popup follows the shared UX brand and copy contracts.
 
-- ux/UPSTREAM.json pins the vendored cassini-ux files by commit and SHA-256; a local edit fails.
+- ux/UPSTREAM.json pins the vendored shared UX files by commit and SHA-256; a local edit fails.
 - extension/brand-tokens.css is generated from the vendored tokens and has not drifted.
 - The popup draws colours only through --cx-* roles that exist in the file (no literals), and every
   text/background pairing it draws reaches 4.5:1 in light and dark.
-- The header is the cassini.talk Saturn (saturn-nav) with the lowercase wordmark (L-04, L-15).
+- The header is the Zirmeto Pinecone with the Zirmeto wordmark (L-04, L-15).
 - Copy shared with the apps is the catalog's text, verbatim.
 """
 import hashlib
@@ -63,6 +63,8 @@ class Header(html.parser.HTMLParser):
             self.inside += 1
         if self.inside and tag == 'img':
             self.images.append(attrs)
+        if tag in ('img', 'input'):
+            return  # Void elements cannot own text following them.
         if self.inside and tag == 'h1':
             self.current, self.h1 = 'h1', ''
         if attrs.get('id') or attrs.get('class'):
@@ -82,7 +84,7 @@ class Header(html.parser.HTMLParser):
 
 
 class VendoredPin(unittest.TestCase):
-    def test_pin_names_one_cassini_ux_commit(self):
+    def test_pin_names_one_zirmeto_ux_commit(self):
         self.assertEqual(PIN['repository'], 'codemyriad/cassini-ux')
         self.assertRegex(PIN['commit'], r'^[0-9a-f]{40}$')
 
@@ -91,12 +93,19 @@ class VendoredPin(unittest.TestCase):
             with self.subTest(upstream=upstream):
                 data = (ROOT / entry['path']).read_bytes()
                 self.assertEqual(hashlib.sha256(data).hexdigest(), entry['sha256'],
-                                 f'{entry["path"]} differs from cassini-ux {upstream}: change cassini-ux, then bump the pin')
+                                 f'{entry["path"]} differs from shared UX {upstream}: change shared UX, then bump the pin')
 
-    def test_the_mark_is_the_header_size_saturn(self):
-        self.assertIn('brand/mark/saturn-nav.svg', PIN['files'])
-        svg = (ROOT / PIN['files']['brand/mark/saturn-nav.svg']['path']).read_text()
-        self.assertIn('viewBox="0 0 184 120"', svg)
+    def test_pinecone_assets_match_d1559_archive(self):
+        digests = {
+            'icon-128.png': '24aa39edd14a0043cc3ace06b6d0bb4a141b13d4768616d7f74b44cc76fc2005',
+            'icon-16.png': '0a78ef09c74b9f4d79364a51c2d5f9fbb7856f3eef37bd39fcbecd417772cfb7',
+            'icon-32.png': 'a7c68bacfe09c38dd7d58d29c3e97b54c1734096940a9ad57e95943801ca91ee',
+            'icon-32.svg': 'b32202654fd8b096c210b42d04057823f81e6d0c252dc32d0126c92735c1e311',
+            'icon-48.png': 'c2313e803e0ef9626e192883a7254e6f928ea5db7f25d40f4a6bba1e6ec9b98e',
+        }
+        for name, digest in digests.items():
+            with self.subTest(name=name):
+                self.assertEqual(hashlib.sha256((EXTENSION / 'icons' / name).read_bytes()).hexdigest(), digest)
 
 
 class Tokens(unittest.TestCase):
@@ -183,11 +192,11 @@ class Wordmark(unittest.TestCase):
         self.header = Header()
         self.header.feed(POPUP_HTML)
 
-    def test_header_is_the_saturn_and_lowercase_wordmark(self):
-        self.assertEqual(self.header.h1, 'cassini.talk')
+    def test_header_is_the_pinecone_and_product_wordmark(self):
+        self.assertEqual(self.header.h1, 'Zirmeto')
         self.assertEqual(len(self.header.images), 1)
         mark = self.header.images[0]
-        self.assertEqual(mark['src'], 'brand/saturn-nav.svg')
+        self.assertEqual(mark['src'], 'icons/icon-32.svg')
         self.assertEqual(mark['alt'], '', 'the wordmark names the product; the mark is decorative')
         self.assertTrue((EXTENSION / mark['src']).is_file())
 
@@ -198,7 +207,7 @@ class Wordmark(unittest.TestCase):
         self.assertNotRegex(css, r'\.wordmark \{[^}]*text-transform: (?:capitalize|uppercase)')
 
     def test_old_placeholder_mark_is_gone(self):
-        self.assertNotIn('<h1>Cassini</h1>', POPUP_HTML)
+        self.assertNotIn('<h1>Zirmeto</h1>', POPUP_HTML)
         self.assertNotIn('border-radius: 50%; background: #', POPUP_HTML)
 
 
@@ -207,13 +216,30 @@ class SharedCopy(unittest.TestCase):
         self.header = Header()
         self.header.feed(POPUP_HTML)
 
-    def test_subtitle_is_the_catalog_name_for_the_companion(self):
-        self.assertEqual(self.header.text['subtitle'], CATALOG['settings.tab.browserCompanion']['en'])
+    def test_shared_popup_copy_matches_catalog_in_english_and_has_translations(self):
+        for element, key in (
+            ('subtitle', 'settings.tab.browserCompanion'),
+            ('detect-site-label', 'companion.detectCallsOnSite'),
+            ('privacy', 'companion.privacy.folder'),
+        ):
+            with self.subTest(key=key):
+                entry = CATALOG[key]
+                self.assertEqual(self.header.text[element].strip(), entry['en'].replace('{folder}', 'your Zirmeto Library'))
+                for locale in ('it', 'fr', 'es', 'pt-BR', 'pt-PT'):
+                    with self.subTest(locale=locale):
+                        text = entry['l10n'][locale]['text']
+                        self.assertIsInstance(text, str)
+                        self.assertTrue(text.strip())
+        self.assertEqual(CATALOG['companion.privacy.folder']['status'], 'drawn')
 
-    def test_privacy_promise_is_the_companion_line_verbatim(self):
-        entry = CATALOG['companion.privacy']
-        self.assertEqual(entry['status'], 'drawn')
-        self.assertEqual(self.header.text['privacy'], entry['en'])
+    def test_manifest_and_popup_title_use_the_catalog_companion_name(self):
+        manifest = json.loads((EXTENSION / 'manifest.json').read_text())
+        name = CATALOG['settings.tab.browserCompanion']['en']
+        title = f'Zirmeto {name.lower()}'
+        self.assertEqual(manifest['name'], f'Zirmeto {name.title()}')
+        self.assertEqual(manifest['action']['default_title'], title)
+        self.assertEqual(manifest['commands']['_execute_action']['description'], f'Open {title}')
+        self.assertIn(f'<title>{title}</title>', POPUP_HTML)
 
     def test_no_copy_contradicts_the_privacy_promise(self):
         for name, text in POPUP_SOURCES.items():

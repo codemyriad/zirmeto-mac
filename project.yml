@@ -1,6 +1,6 @@
-name: Cassini
+name: Zirmeto
 options:
-  bundleIdPrefix: io.codemyriad.cassini
+  bundleIdPrefix: io.codemyriad.zirmeto
   deploymentTarget:
     macOS: "15.0"
   createIntermediateGroups: true
@@ -8,7 +8,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.1.3"
     CURRENT_PROJECT_VERSION: "1"
     MACOSX_DEPLOYMENT_TARGET: "15.0"
     CODE_SIGN_STYLE: Manual
@@ -16,26 +16,26 @@ settings:
     DEVELOPMENT_TEAM: ""
     OTHER_CODE_SIGN_FLAGS: "$(inherited) --timestamp"
     CODE_SIGN_INJECT_BASE_ENTITLEMENTS: false
-    CASSINI_APP_HARDENED_RUNTIME: YES
-    CASSINI_UPDATE_FEED: https://cassini.talk/download/mac/appcast.xml
-    CASSINI_UPDATES_ENABLED: NO
+    ZIRMETO_APP_HARDENED_RUNTIME: YES
+    ZIRMETO_UPDATE_FEED: https://cassini.talk/download/mac/appcast.xml
+    ZIRMETO_UPDATES_ENABLED: NO
     SWIFT_STRICT_CONCURRENCY: targeted
-    CASSINI_STORE_LISTING_PUBLIC: NO
+    ZIRMETO_STORE_LISTING_PUBLIC: NO
 packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: 2.10.1
-  CassiniKit:
+  ZirmetoKit:
     path: .
 targets:
-  Cassini:
+  Zirmeto:
     type: application
     platform: macOS
     sources:
-      - path: Cassini
+      - path: Zirmeto
         excludes:
           - "Info.plist"
-          - "Cassini.entitlements"
+          - "Zirmeto.entitlements"
           - "Resources"
       - path: Components/StatusBadge
         excludes:
@@ -47,19 +47,19 @@ targets:
       - path: Components/MeetingCard
         excludes:
           - "README.md"
-      - path: Cassini/Assets.xcassets
+      - path: Zirmeto/Assets.xcassets
         buildPhase: resources
       - path: COPYING
         buildPhase: resources
-      - path: Cassini/Resources/Licenses
+      - path: Zirmeto/Resources/Licenses
         type: folder
         buildPhase: resources
-      - path: Cassini/Resources/Localization
+      - path: Zirmeto/Resources/Localization
         buildPhase: resources
-      - path: Cassini/Resources/Brand
+      - path: Zirmeto/Resources/Brand
         type: folder
         buildPhase: resources
-      - path: Cassini/Resources/UX
+      - path: Zirmeto/Resources/UX
         type: folder
         buildPhase: resources
       - path: UITests/Fixtures
@@ -68,65 +68,68 @@ targets:
     dependencies:
       - package: Sparkle
         product: Sparkle
-      - package: CassiniKit
-        product: CassiniKit
-      - package: CassiniKit
-        product: CassiniLibrary
-      - package: CassiniKit
-        product: CassiniLibraryWatchers
-      - package: CassiniKit
-        product: CassiniPlayback
-      - package: CassiniKit
-        product: CassiniWhistle
-      - package: CassiniKit
-        product: CassiniTranscription
-      - package: CassiniKit
-        product: CassiniRecording
-      - package: CassiniKit
-        product: CassiniSpectrogram
-      - package: CassiniKit
-        product: CassiniBrowserControl
-      - package: CassiniKit
-        product: CassiniBrowserSetup
-      - package: CassiniKit
-        product: CassiniExport
-      - package: CassiniKit
-        product: CassiniModels
-      - package: CassiniKit
-        product: CassiniParakeet
-      - package: CassiniKit
-        product: CassiniSearch
-      - target: CassiniModelDownloads
+      - package: ZirmetoKit
+        product: ZirmetoKit
+      - package: ZirmetoKit
+        product: ZirmetoLibrary
+      - package: ZirmetoKit
+        product: ZirmetoLibraryWatchers
+      - package: ZirmetoKit
+        product: ZirmetoPlayback
+      - package: ZirmetoKit
+        product: ZirmetoWhistle
+      - package: ZirmetoKit
+        product: ZirmetoTranscription
+      - package: ZirmetoKit
+        product: ZirmetoRecording
+      - package: ZirmetoKit
+        product: ZirmetoSpectrogram
+      - package: ZirmetoKit
+        product: ZirmetoBrowserControl
+      - package: ZirmetoKit
+        product: ZirmetoBrowserSetup
+      - package: ZirmetoKit
+        product: ZirmetoExport
+      - package: ZirmetoKit
+        product: ZirmetoModels
+      - package: ZirmetoKit
+        product: ZirmetoParakeet
+      - package: ZirmetoKit
+        product: ZirmetoCohere
+      - package: ZirmetoKit
+        product: ZirmetoSearch
+      - package: ZirmetoKit
+        product: ZirmetoSummary
+      - target: ZirmetoModelDownloads
         embed: true
-      - target: CassiniBrowserSetup
+      - target: ZirmetoBrowserSetup
         embed: true
-      - target: CassiniQuickLook
-      - target: CassiniBrowserHost
+      - target: ZirmetoQuickLook
+      - target: ZirmetoBrowserHost
         link: false
         embed: false
-      - target: CassiniControlHost
+      - target: ZirmetoControlHost
         link: false
         embed: false
-      - target: CassiniWhistleWorker
+      - target: ZirmetoParakeetWorker
         link: false
         embed: false
-      - target: CassiniParakeetWorker
+      - target: ZirmetoCohereWorker
         link: false
         embed: false
     postBuildScripts:
       - name: Render offline companion paste hint
         inputFiles:
-          - $(SRCROOT)/Cassini/Resources/Cassini.html
-          - $(SRCROOT)/Cassini/Resources/UX/strings.json
-          - $(SRCROOT)/Cassini/Resources/Brand/tokens.json
-          - $(SRCROOT)/Cassini/Resources/Brand/saturn-nav.svg
+          - $(SRCROOT)/Zirmeto/Resources/Zirmeto.html
+          - $(SRCROOT)/Zirmeto/Resources/UX/strings.json
+          - $(SRCROOT)/Zirmeto/Resources/Brand/tokens.json
           - $(SRCROOT)/scripts/bundle-companion-page.py
         outputFiles:
-          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Cassini.html
-        script: '"${CASSINI_PYTHON:-python3}" "$SRCROOT/scripts/bundle-companion-page.py" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Cassini.html"'
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Zirmeto.html
+        script: '"${ZIRMETO_PYTHON:-python3}" "$SRCROOT/scripts/bundle-companion-page.py" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Zirmeto.html"'
       - name: Bundle reviewed browser companion
         basedOnDependencyAnalysis: false
-        script: '"${CASSINI_PYTHON:-python3}" "$SRCROOT/scripts/bundle-browser-companion.py" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/BrowserCompanion"'
+        script: '"${ZIRMETO_PYTHON:-python3}" "$SRCROOT/scripts/bundle-browser-companion.py" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/BrowserCompanion"'
       - name: Bundle pinned Opus encoder
         script: bash "$SRCROOT/scripts/bundle-opus.sh"
         basedOnDependencyAnalysis: false
@@ -134,28 +137,31 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           mkdir -p "$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH"
-          cp "$BUILT_PRODUCTS_DIR/cassini-browser-host" "$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/cassini-browser-host"
-          cp "$BUILT_PRODUCTS_DIR/cassini-control-host" "$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/cassini-control-host"
+          cp "$BUILT_PRODUCTS_DIR/zirmeto-browser-host" "$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/zirmeto-browser-host"
+          cp "$BUILT_PRODUCTS_DIR/zirmeto-control-host" "$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/zirmeto-control-host"
         inputFiles:
-          - "$(BUILT_PRODUCTS_DIR)/cassini-browser-host"
-          - "$(BUILT_PRODUCTS_DIR)/cassini-control-host"
+          - "$(BUILT_PRODUCTS_DIR)/zirmeto-browser-host"
+          - "$(BUILT_PRODUCTS_DIR)/zirmeto-control-host"
         outputFiles:
-          - "$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/cassini-browser-host"
-          - "$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/cassini-control-host"
-      - name: Bundle pinned Whistle worker and engine
+          - "$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/zirmeto-browser-host"
+          - "$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/zirmeto-control-host"
+      - name: Bundle pinned shared VAD runtime
         script: bash "$SRCROOT/scripts/bundle-whistle.sh"
         basedOnDependencyAnalysis: false
       - name: Bundle pinned Parakeet runtime and worker
         script: bash "$SRCROOT/scripts/bundle-parakeet.sh"
         basedOnDependencyAnalysis: false
+      - name: Bundle pinned Cohere runtime and worker
+        script: bash "$SRCROOT/scripts/bundle-cohere.sh"
+        basedOnDependencyAnalysis: false
       - name: Sign Sparkle nested helpers
         script: bash "$SRCROOT/scripts/sign-sparkle.sh"
         basedOnDependencyAnalysis: false
     info:
-      path: Cassini/Info.plist
+      path: Zirmeto/Info.plist
       properties:
-        SUFeedURL: "$(CASSINI_UPDATE_FEED)"
-        CassiniUpdatesEnabled: "$(CASSINI_UPDATES_ENABLED)"
+        SUFeedURL: "$(ZIRMETO_UPDATE_FEED)"
+        ZirmetoUpdatesEnabled: "$(ZIRMETO_UPDATES_ENABLED)"
         SUPublicEDKey: C/yBLLXnCHyydg2/EBmbuSC8ijeLtnga8VX/lCSUEiY=
         SUEnableInstallerLauncherService: true
         SUEnableDownloaderService: true
@@ -163,9 +169,9 @@ targets:
         SURequireSignedFeed: true
         SUShowReleaseNotes: true
         SUEnableSystemProfiling: false
-        CFBundleName: Cassini talk
-        CFBundleDisplayName: Cassini talk
-        CassiniStoreListingPublic: "$(CASSINI_STORE_LISTING_PUBLIC)"
+        CFBundleName: Zirmeto
+        CFBundleDisplayName: Zirmeto
+        ZirmetoStoreListingPublic: "$(ZIRMETO_STORE_LISTING_PUBLIC)"
         CFBundleIconName: AppIcon
         CFBundleLocalizations: [en, it, fr, es, pt-BR, pt-PT]
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
@@ -234,11 +240,13 @@ targets:
                 - audio/ogg
                 - audio/opus
     entitlements:
-      path: Cassini/Cassini.entitlements
+      path: Zirmeto/Zirmeto.entitlements
       properties:
+        com.apple.security.temporary-exception.files.home-relative-path.read-only:
+          - /Library/Containers/io.codemyriad.cassini/Data/Library/Application Support/Cassini/voices/
         com.apple.security.temporary-exception.mach-lookup.global-name:
-          - io.codemyriad.cassini-spks
-          - io.codemyriad.cassini-spki
+          - io.codemyriad.zirmeto-spks
+          - io.codemyriad.zirmeto-spki
         com.apple.security.app-sandbox: true
         com.apple.security.files.bookmarks.app-scope: true
         com.apple.security.files.user-selected.read-write: true
@@ -246,124 +254,132 @@ targets:
         com.apple.security.assets.music.read-write: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.cassini
+        "OTHER_LDFLAGS[sdk=macosx26*]": "$(inherited) -weak_framework FoundationModels"
+        "OTHER_LDFLAGS[sdk=macosx27*]": "$(inherited) -weak_framework FoundationModels"
+        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.zirmeto
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        PRODUCT_NAME: Cassini
-        ENABLE_HARDENED_RUNTIME: "$(CASSINI_APP_HARDENED_RUNTIME)"
+        PRODUCT_NAME: Zirmeto
+        ENABLE_HARDENED_RUNTIME: "$(ZIRMETO_APP_HARDENED_RUNTIME)"
         COMBINE_HIDPI_IMAGES: true
         GENERATE_INFOPLIST_FILE: false
-  CassiniWindowScreenshots:
+  ZirmetoWindowScreenshots:
     type: bundle.ui-testing
     platform: macOS
     sources:
       - path: UITests
         excludes: [Fixtures]
     dependencies:
-      - target: Cassini
+      - target: Zirmeto
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.cassini.screenshots
+        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.zirmeto.screenshots
         GENERATE_INFOPLIST_FILE: true
-        TEST_TARGET_NAME: Cassini
+        TEST_TARGET_NAME: Zirmeto
         CODE_SIGN_INJECT_BASE_ENTITLEMENTS: true
         ENABLE_HARDENED_RUNTIME: false
-  CassiniBrowserHost:
+  ZirmetoBrowserHost:
     type: tool
     platform: macOS
     sources:
-      - path: Sources/cassini-browser-host
+      - path: Sources/zirmeto-browser-host
     dependencies:
-      - package: CassiniKit
-        product: CassiniBrowserControl
-      - package: CassiniKit
-        product: CassiniRecording
-      - package: CassiniKit
-        product: CassiniLibrary
+      - package: ZirmetoKit
+        product: ZirmetoBrowserControl
+      - package: ZirmetoKit
+        product: ZirmetoRecording
+      - package: ZirmetoKit
+        product: ZirmetoLibrary
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.cassini.browser-host
+        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.zirmeto.browser-host
         OTHER_CODE_SIGN_FLAGS: "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)"
-        PRODUCT_NAME: cassini-browser-host
+        PRODUCT_NAME: zirmeto-browser-host
         SKIP_INSTALL: true
         CODE_SIGN_ENTITLEMENTS: BrowserSetup/NativeHost.entitlements
         ENABLE_HARDENED_RUNTIME: true
-  CassiniControlHost:
+  ZirmetoControlHost:
     type: tool
     platform: macOS
     sources:
-      - path: Sources/cassini-control-host
+      - path: Sources/zirmeto-control-host
     dependencies:
-      - package: CassiniKit
-        product: CassiniBrowserControl
+      - package: ZirmetoKit
+        product: ZirmetoBrowserControl
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.cassini.control-host
+        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.zirmeto.control-host
         OTHER_CODE_SIGN_FLAGS: "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)"
-        PRODUCT_NAME: cassini-control-host
+        PRODUCT_NAME: zirmeto-control-host
         SKIP_INSTALL: true
         CODE_SIGN_ENTITLEMENTS: BrowserSetup/NativeHost.entitlements
         ENABLE_HARDENED_RUNTIME: true
-  CassiniBrowserSetup:
+  ZirmetoBrowserSetup:
     type: xpc-service
     platform: macOS
     sources:
       - path: BrowserSetup
         excludes: ["Info.plist", "*.entitlements"]
     dependencies:
-      - package: CassiniKit
-        product: CassiniBrowserSetup
+      - package: ZirmetoKit
+        product: ZirmetoBrowserSetup
     settings:
       base:
         ENABLE_HARDENED_RUNTIME: true
-        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.cassini.browser-setup
-        PRODUCT_NAME: CassiniBrowserSetup
-        PRODUCT_MODULE_NAME: CassiniBrowserSetupService
+        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.zirmeto.browser-setup
+        PRODUCT_NAME: ZirmetoBrowserSetup
+        PRODUCT_MODULE_NAME: ZirmetoBrowserSetupService
         CODE_SIGN_ENTITLEMENTS: BrowserSetup/BrowserSetup.entitlements
     info:
       path: BrowserSetup/Info.plist
       properties:
-        CFBundleDisplayName: Cassini browser setup
+        CFBundleDisplayName: Zirmeto browser setup
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         XPCService:
           ServiceType: Application
-  CassiniWhistleWorker:
+  ZirmetoParakeetWorker:
     type: tool
     platform: macOS
     sources:
-      - path: Sources/cassini-whistle-worker
+      - path: Sources/zirmeto-parakeet-worker
     dependencies:
-      - package: CassiniKit
-        product: CassiniWhistle
-      - package: CassiniKit
-        product: CassiniTranscription
+      - package: ZirmetoKit
+        product: ZirmetoParakeet
+      - package: ZirmetoKit
+        product: ZirmetoTranscription
+      - package: ZirmetoKit
+        product: ZirmetoWhistle
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.cassini.whistle-worker
+        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.zirmeto.parakeet-worker
         OTHER_CODE_SIGN_FLAGS: "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)"
-        PRODUCT_NAME: cassini-whistle-worker
+        PRODUCT_NAME: zirmeto-parakeet-worker
         SKIP_INSTALL: true
         ENABLE_HARDENED_RUNTIME: true
-  CassiniParakeetWorker:
+  ZirmetoCohereWorker:
     type: tool
     platform: macOS
     sources:
-      - path: Sources/cassini-parakeet-worker
+      - path: Sources/zirmeto-cohere-worker
     dependencies:
-      - package: CassiniKit
-        product: CassiniParakeet
-      - package: CassiniKit
-        product: CassiniTranscription
-      - package: CassiniKit
-        product: CassiniWhistle
+      - package: ZirmetoKit
+        product: ZirmetoCohere
+      - package: ZirmetoKit
+        product: ZirmetoParakeet
+      - package: ZirmetoKit
+        product: ZirmetoTranscription
+      - package: ZirmetoKit
+        product: ZirmetoWhistle
+      - package: ZirmetoKit
+        product: ZirmetoLibrary
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.cassini.parakeet-worker
+        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.zirmeto.cohere-worker
         OTHER_CODE_SIGN_FLAGS: "$(inherited) -i $(PRODUCT_BUNDLE_IDENTIFIER)"
-        PRODUCT_NAME: cassini-parakeet-worker
+        PRODUCT_NAME: zirmeto-cohere-worker
         SKIP_INSTALL: true
         ENABLE_HARDENED_RUNTIME: true
-  CassiniQuickLook:
+  ZirmetoQuickLook:
     type: app-extension
     platform: macOS
     sources:
@@ -372,17 +388,17 @@ targets:
           - "Info.plist"
           - "*.entitlements"
     dependencies:
-      - package: CassiniKit
-        product: CassiniKit
+      - package: ZirmetoKit
+        product: ZirmetoKit
       # D50: the preview reads the shared six-language catalog.
-      - package: CassiniKit
-        product: CassiniLibrary
+      - package: ZirmetoKit
+        product: ZirmetoLibrary
       - sdk: Quartz.framework
     info:
       path: QuickLook/Info.plist
       properties:
-        CFBundleName: Cassini Transcript Preview
-        CFBundleDisplayName: Cassini Transcript Preview
+        CFBundleName: Zirmeto Transcript Preview
+        CFBundleDisplayName: Zirmeto Transcript Preview
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSHumanReadableCopyright: "© 2026 Codemyriad OÜ"
@@ -395,59 +411,59 @@ targets:
             QLSupportsSearchableItems: false
             QLIsDataBasedPreview: false
     entitlements:
-      path: QuickLook/CassiniQuickLook.entitlements
+      path: QuickLook/ZirmetoQuickLook.entitlements
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.files.user-selected.read-only: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.cassini.quicklook
-        PRODUCT_NAME: CassiniQuickLook
+        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.zirmeto.quicklook
+        PRODUCT_NAME: ZirmetoQuickLook
         ENABLE_HARDENED_RUNTIME: true
         GENERATE_INFOPLIST_FILE: false
-  CassiniModelDownloads:
+  ZirmetoModelDownloads:
     type: xpc-service
     platform: macOS
     sources:
       - path: ModelDownloads
         excludes: ["Info.plist", "*.entitlements"]
     dependencies:
-      - package: CassiniKit
-        product: CassiniModels
+      - package: ZirmetoKit
+        product: ZirmetoModels
     settings:
       base:
         ENABLE_HARDENED_RUNTIME: true
-        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.cassini.models
-        PRODUCT_NAME: CassiniModelDownloads
+        PRODUCT_BUNDLE_IDENTIFIER: io.codemyriad.zirmeto.models
+        PRODUCT_NAME: ZirmetoModelDownloads
         CODE_SIGN_ENTITLEMENTS: ModelDownloads/ModelDownloads.entitlements
     info:
       path: ModelDownloads/Info.plist
       properties:
-        CFBundleDisplayName: Cassini model downloads
+        CFBundleDisplayName: Zirmeto model downloads
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         XPCService:
           ServiceType: Application
 
 schemes:
-  Cassini:
+  Zirmeto:
     build:
       targets:
-        Cassini: all
+        Zirmeto: all
     run:
       config: Debug
-  CassiniScreenshots:
+  ZirmetoScreenshots:
     build:
       targets:
-        Cassini: all
-        CassiniWindowScreenshots: [test]
+        Zirmeto: all
+        ZirmetoWindowScreenshots: [test]
     test:
       config: Debug
       targets:
-        - CassiniWindowScreenshots
+        - ZirmetoWindowScreenshots
       gatherCoverageData: false
 
-  CassiniModelDownloads:
+  ZirmetoModelDownloads:
     build:
       targets:
-        CassiniModelDownloads: all
+        ZirmetoModelDownloads: all

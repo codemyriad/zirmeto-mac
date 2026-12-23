@@ -12,7 +12,7 @@ PIN = '32f37a6200c88bdd4d23c1f44497f1761f3401da'
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('reference',type=Path)
 parser.add_argument('cases',type=Path)
-parser.add_argument('--stereo-source',type=Path,default=Path(__file__).resolve().parent.parent/'Tests/CassiniExportTests/Fixtures/stereo-tone.opus')
+parser.add_argument('--stereo-source',type=Path,default=Path(__file__).resolve().parent.parent/'Tests/ZirmetoExportTests/Fixtures/stereo-tone.opus')
 args = parser.parse_args()
 assert subprocess.check_output(['git','-C',str(args.reference),'rev-parse','HEAD'],text=True).strip() == PIN
 subprocess.run(['git','-C',str(args.reference),'diff','--quiet','HEAD','--','tools/cassini-read-pure.py','tools/cassini-opus-digest.py'],check=True)
@@ -21,8 +21,8 @@ def module(name,path):
     spec=importlib.util.spec_from_file_location(name,path)
     value=importlib.util.module_from_spec(spec);sys.modules[name]=value;spec.loader.exec_module(value);return value
 
-metadata=module('cassini_reference_metadata',args.reference/'tools/cassini-read-pure.py')
-audio=module('cassini_reference_audio',args.reference/'tools/cassini-opus-digest.py')
+metadata=module('zirmeto_reference_metadata',args.reference/'tools/cassini-read-pure.py')
+audio=module('zirmeto_reference_audio',args.reference/'tools/cassini-opus-digest.py')
 stereo=audio.compute(str(args.stereo_source))
 # Expectations follow the test INPUTS, not the writer's self-reported output.
 expected={'stereo':(2,48000,0),'opaque-x':(2,48000,0),

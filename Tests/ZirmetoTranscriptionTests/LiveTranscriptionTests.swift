@@ -1,0 +1,943 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import Foundation
+import Testing
+@testable import ZirmetoTranscription
+import ZirmetoLibrary
+import ZirmetoRecording
+import ZirmetoWhistle
+
+struct LiveTranscriptionTests {
+    private static let gib: UInt64 = 1024 * 1024 * 1024
+    private static let mib: UInt64 = 1024 * 1024
+
+    // MARK: - LiveTranscriptionGate
+
+    @Test func gateDefersOnSmallHostAndInitialBaselineSample() {
+        var gate = LiveTranscriptionGate()
+
+        // 2-core host never allows live transcription.
+        #expect(gate.evaluate(.init(thermal: .nominal, processorCount: 2, freeCPUs: 2.0, availableMemoryBytes: 8 * Self.gib)) == .pause)
+        // Baseline sample (freeCPUs == nil) defers until a real CPU delta is observed.
+        #expect(gate.evaluate(.init(thermal: .nominal, processorCount: 8, freeCPUs: nil, availableMemoryBytes: 8 * Self.gib)) == .pause)
+        // Low memory (< 1.5 GiB) defers start.
+        #expect(gate.evaluate(.init(thermal: .nominal, processorCount: 8, freeCPUs: 6.0, availableMemoryBytes: 1200 * Self.mib)) == .pause)
+        // Thermal serious defers start.
+        #expect(gate.evaluate(.init(thermal: .serious, processorCount: 8, freeCPUs: 6.0, availableMemoryBytes: 8 * Self.gib)) == .pause)
+        // Roomy sample allows initial start.
+        #expect(gate.evaluate(.init(thermal: .fair, processorCount: 8, freeCPUs: 3.5, availableMemoryBytes: 2 * Self.gib)) == .allow)
+    }
+
+    @Test func gateAppliesCPUBusyAndResumeHysteresis() {
+        var gate = LiveTranscriptionGate()
+        // Start at ASR-only headroom so CPU busy hysteresis pauses live ASR after 2 busy samples.
+        let roomy = SystemResourceSample(thermal: .nominal, processorCount: 8, freeCPUs: 3.1, availableMemoryBytes: 1800 * Self.mib)
+        let busy = SystemResourceSample(thermal: .nominal, processorCount: 8, freeCPUs: 1.2, availableMemoryBytes: 1800 * Self.mib)
+
+        #expect(gate.evaluate(roomy) == .allow)
+
+        // Single busy sample does not pause (hysteresis = 2).
+        #expect(gate.evaluate(busy) == .allow)
+        // Recovering resets busy streak.
+        #expect(gate.evaluate(roomy) == .allow)
+        // Two consecutive busy samples pause.
+        #expect(gate.evaluate(busy) == .allow)
+        #expect(gate.evaluate(busy) == .pause)
+
+        // Single roomy sample does not resume (roomySamplesToResume = 2).
+        #expect(gate.evaluate(roomy) == .pause)
+        // Second consecutive roomy sample resumes.
+        #expect(gate.evaluate(roomy) == .allow)
+    }
+
+    @Test func gatePausesImmediatelyOnThermalOrLowMemory() {
+        var gate = LiveTranscriptionGate()
+        let roomy = SystemResourceSample(thermal: .nominal, processorCount: 8, freeCPUs: 5.0, availableMemoryBytes: 4 * Self.gib)
+        #expect(gate.evaluate(roomy) == .allow)
+
+        // Thermal serious pauses immediately on a single sample.
+        #expect(gate.evaluate(.init(thermal: .serious, processorCount: 8, freeCPUs: 5.0, availableMemoryBytes: 4 * Self.gib)) == .pause)
+        // Resume requires two roomy samples.
+        #expect(gate.evaluate(roomy) == .pause)
+        #expect(gate.evaluate(roomy) == .allow)
+
+        // Memory below 768 MiB pauses immediately on a single sample.
+        #expect(gate.evaluate(.init(thermal: .nominal, processorCount: 8, freeCPUs: 5.0, availableMemoryBytes: 512 * Self.mib)) == .pause)
+        // Still paused between 768 MiB and 1.5 GiB.
+        #expect(gate.evaluate(.init(thermal: .nominal, processorCount: 8, freeCPUs: 5.0, availableMemoryBytes: 1024 * Self.mib)) == .pause)
+        #expect(gate.evaluate(.init(thermal: .nominal, processorCount: 8, freeCPUs: 5.0, availableMemoryBytes: 1024 * Self.mib)) == .pause)
+        // Resumes after two samples >= 1.5 GiB.
+        #expect(gate.evaluate(roomy) == .pause)
+        #expect(gate.evaluate(roomy) == .allow)
+    }
+
+    @Test func freeCPUsExcludesRecognitionChildUsage() {
+        // 8-core host at 75% busy (6.0 CPUs busy), child using 4.5 CPUs -> other busy = 1.5 -> 6.5 free.
+        let free = LiveTranscriptionGate.computeFreeCPUs(processorCount: 8, hostBusyFraction: 0.75, childCPUs: 4.5)
+        #expect(abs(free - 6.5) < 0.001)
+
+        // Child accounting can never push freeCPUs above processorCount.
+        let capped = LiveTranscriptionGate.computeFreeCPUs(processorCount: 8, hostBusyFraction: 0.25, childCPUs: 4.0)
+        #expect(abs(capped - 8.0) < 0.001)
+
+        // Saturated by other processes (child = 0) -> 0 free CPUs.
+        let saturated = LiveTranscriptionGate.computeFreeCPUs(processorCount: 4, hostBusyFraction: 1.0, childCPUs: 0.0)
+        #expect(abs(saturated - 0.0) < 0.001)
+    }
+
+    @Test func systemResourceProbeProducesValidSamples() {
+        let probe = LiveSystemResourceProbe()
+        let first = probe.sample(childPID: nil)
+        #expect(first.processorCount >= 1)
+        #expect(first.freeCPUs == nil)
+
+        // Second probe yields either nil (if ticks did not advance within the microsecond)
+        // or a finite value bounded within [0, processorCount].
+        let second = probe.sample(childPID: getpid())
+        #expect(second.processorCount >= 1)
+        if let free = second.freeCPUs {
+            #expect(free >= 0.0 && free <= Double(second.processorCount))
+        }
+    }
+
+    // MARK: - LiveTranscriptStore
+
+    @Test func storeOrdersBySessionTimeDeduplicatesAndCapsRecordings() {
+        let store = LiveTranscriptStore(maxRecordings: 4)
+        let rec = "/tmp/rec-a"
+
+        // Out-of-order arrivals across two tracks.
+        #expect(store.append(.init(key: "k2", trackId: "remote", startMs: 12_000, endMs: 15_000, text: "Second line"), for: rec))
+        #expect(store.append(.init(key: "k1", trackId: "mic", startMs: 3_000, endMs: 7_000, text: "  First line  "), for: rec))
+        #expect(store.append(.init(key: "k3", trackId: "mic", startMs: 8_000, endMs: 11_000, text: "Middle line"), for: rec))
+
+        // Duplicate (trackId, key) is ignored.
+        #expect(!store.append(.init(key: "k1", trackId: "mic", startMs: 3_000, endMs: 7_000, text: "First line"), for: rec))
+        // Blank text is ignored.
+        #expect(!store.append(.init(key: "k4", trackId: "mic", startMs: 16_000, endMs: 18_000, text: "   \n "), for: rec))
+
+        let snap = store.snapshot(for: rec)
+        #expect(snap.map(\.text) == ["First line", "Middle line", "Second line"])
+        #expect(snap.map(\.startMs) == [3_000, 8_000, 12_000])
+
+        // Adding 4 more recordings evicts the oldest-touched one (`rec-a`).
+        for idx in 1...4 {
+            store.append(.init(key: "s", trackId: "mic", startMs: 1000, endMs: 2000, text: "Rec \(idx)"), for: "/tmp/rec-\(idx)")
+        }
+        #expect(store.recordingCount == 4)
+        #expect(store.snapshot(for: rec).isEmpty)
+        #expect(store.snapshot(for: "/tmp/rec-4").count == 1)
+
+        // Clear removes only the requested recording.
+        store.clear(folderPath: "/tmp/rec-4")
+        #expect(store.snapshot(for: "/tmp/rec-4").isEmpty)
+        #expect(store.snapshot(for: "/tmp/rec-3").count == 1)
+    }
+
+    @Test func storeBoundedSnapshotReturnsNewest300OnTenThousandSegments() {
+        let store = LiveTranscriptStore()
+        let rec = "/tmp/long-meeting"
+        let total = 10_000
+        for i in 0..<total {
+            let startMs = Int64(i * 4_000)
+            store.append(
+                .init(key: "k\(i)", trackId: i % 2 == 0 ? "mic" : "remote", startMs: startMs, endMs: startMs + 3_000, text: "Line \(i)"),
+                for: rec
+            )
+        }
+        #expect(store.count(for: rec) == total)
+        let snap = store.snapshot(for: rec, limit: 300)
+        #expect(snap.count == 300)
+        #expect(snap.first?.text == "Line 9700")
+        #expect(snap.last?.text == "Line 9999")
+    }
+
+    // MARK: - SessionFollower pause/resume, live segment emission, and Stop-to-final reuse/fallback
+
+    private final class SimpleDetector: SpeechProbabilityProvider {
+        private var hpf = SileroInputHighPass()
+        func reset() { hpf = SileroInputHighPass() }
+        func probability(_ frame: [Float]) throws -> Float {
+            let filtered = hpf.process(frame)
+            var sumSq: Float = 0
+            for s in filtered { sumSq += s * s }
+            let rms = (sumSq / Float(filtered.count)).squareRoot()
+            return rms >= 0.05 ? 0.92 : 0.02
+        }
+    }
+
+    private static func pcm16Chunk(sampleRate: Int, seconds: Double, frequencyHz: Double?) -> Data {
+        let frames = Int((seconds * Double(sampleRate)).rounded())
+        var data = Data(count: frames * 2)
+        data.withUnsafeMutableBytes { raw in
+            let samples = raw.bindMemory(to: Int16.self)
+            for f in 0..<frames {
+                if let freq = frequencyHz {
+                    let s = sin(2.0 * .pi * freq * Double(f) / Double(sampleRate)) * 0.35
+                    samples[f] = Int16(max(-32767, min(32767, Int((s * 32767.0).rounded()))))
+                } else {
+                    samples[f] = 0
+                }
+            }
+        }
+        return data
+    }
+
+    private static func pureRecognize(tag: String) -> @Sendable ([Float]) -> WhistleTranscript {
+        return { samples in
+            let hash = SegmentRecognitionCache.pcmF32Sha256(samples) ?? "invalid"
+            let token = "\(tag)_\(hash.prefix(8))"
+            let dur = Double(samples.count) / 16000.0
+            return WhistleTranscript(
+                text: "\(token) hello",
+                language: "en",
+                words: [
+                    .init(word: token, start: 0.05, end: min(0.3, dur * 0.4), probability: 0.99),
+                    .init(word: "hello", start: min(0.35, dur * 0.5), end: min(dur, max(0.4, dur * 0.85)), probability: 0.99)
+                ]
+            )
+        }
+    }
+
+    private final class SegmentCollector: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [LiveTranscriptSegment] = []
+        func append(_ segment: LiveTranscriptSegment) {
+            lock.lock()
+            items.append(segment)
+            lock.unlock()
+        }
+        var snapshot: [LiveTranscriptSegment] {
+            lock.lock()
+            defer { lock.unlock() }
+            return items
+        }
+    }
+
+    private static func speechSession(in root: URL, mic: [Double], system: [Double] = []) throws -> RecordingSession {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let session = try RecordingSession(parent: root, title: "Live gaps", source: "macos")
+        for (id, kind, tones) in [("mic", "microphone", mic), ("sys", "system", system)] where !tones.isEmpty {
+            try session.addTrack(id: id, label: id, kind: kind, sampleRate: 16000, channels: 1)
+            var audio = pcm16Chunk(sampleRate: 16000, seconds: 0.4, frequencyHz: nil)
+            for tone in tones {
+                audio += pcm16Chunk(sampleRate: 16000, seconds: 1, frequencyHz: tone)
+                audio += pcm16Chunk(sampleRate: 16000, seconds: 1, frequencyHz: nil)
+            }
+            // Write successive one-second PCM16 chunks within the capture sink's per-append limit.
+            let bytesPerSecond = 16_000 * MemoryLayout<Int16>.stride
+            for start in stride(from: 0, to: audio.count, by: bytesPerSecond) {
+                let end = min(start + bytesPerSecond, audio.count)
+                try session.appendNative(
+                    id: id, pcm: audio.subdata(in: start..<end),
+                    offsetMs: Double(start) * 1000 / Double(bytesPerSecond)
+                )
+            }
+        }
+        return session
+    }
+
+    private static func drainBounded(_ follower: SessionFollower) throws {
+        for _ in 0..<32 {
+            if try !follower.step() { return }
+        }
+        Issue.record("Live follower did not reach the committed frontier in 32 steps")
+    }
+
+    @Test func backlogMeasuresSafeFramesAndRecoversOneRungAtATime() throws {
+        var now = 0.0
+        let progress = LiveSpeechBacklog(clock: { now })
+        func observe(_ frames: Int, resource: LiveSheddingLevel = .full) -> LiveSheddingLevel {
+            progress.observe([.init(committedFrames: frames + 48, readableFrames: frames,
+                                    consumedFrames: 0, sampleRate: 48_000, state: .catchingUp)])
+            return progress.snapshot(resource: resource).level
+        }
+        #expect(observe(36_000) == .noVoiceMatch)
+        #expect(observe(31_000) == .noVoiceMatch)
+        #expect(observe(96_000) == .asrOnly)
+        #expect(observe(42_000) == .asrOnly)
+        #expect(observe(0) == .noVoiceMatch)
+        #expect(observe(0) == .full)
+        #expect(observe(0, resource: .paused) == .paused)
+        #expect(observe(0, resource: .asrOnly) == .asrOnly)
+        #expect(observe(0, resource: .noVoiceMatch) == .noVoiceMatch)
+        progress.pending(count: 2, since: now)
+        now += 0.875
+        progress.decode(samples: 16_000) { now += 0.625 }
+        #expect(progress.snapshot(resource: .full).worstClosedWait == 0.875)
+        #expect(observe(0) == .asrOnly)
+        progress.pending(count: 0, since: nil)
+        #expect(observe(0) == .noVoiceMatch)
+        #expect(observe(0) == .full)
+        #expect(observe(24_000) == .noVoiceMatch)
+        // A single outlier drops out of the eight-call window.
+        for _ in 0..<8 { progress.decode(samples: 16_000) { now += 0.125 } }
+        #expect(progress.snapshot(resource: .full).recentDecodeSecondsPerAudioSecond == 0.125)
+        #expect(observe(0) == .full)
+    }
+
+    @Test func anExpensiveShortAnswerOnlySlowsSpeakerWorkWhileThereIsALag() {
+        var now = 0.0
+        let backlog = LiveSpeechBacklog(clock: { now })
+        backlog.decode(samples: 8_000) { now += 0.5 }
+        func observe(_ frames: Int) -> LiveSheddingLevel {
+            backlog.observe([.init(committedFrames: frames, readableFrames: frames,
+                                  consumedFrames: 0, sampleRate: 16_000, state: .catchingUp)])
+            return backlog.snapshot(resource: .full).level
+        }
+        #expect(observe(0) == .full)
+        #expect(observe(16_000) == .asrOnly)
+        #expect(observe(0) == .noVoiceMatch)
+        #expect(observe(0) == .full)
+        #expect(backlog.snapshot(resource: .full).recentDecodeSecondsPerAudioSecond == 1)
+        now += 6
+        #expect(observe(16_000) == .noVoiceMatch)
+    }
+
+    @Test func followerSeparatesSilenceStallLookaheadAndIntentionalPause() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let session = try RecordingSession(parent: root, title: "Test", source: "macos")
+        try session.addTrack(id: "mic", label: "Mic", kind: "microphone", sampleRate: 48_000, channels: 1)
+        let silence = Self.pcm16Chunk(sampleRate: 48_000, seconds: 1, frequencyHz: nil)
+        try session.appendNative(id: "mic", pcm: silence, offsetMs: 0)
+        var now = 50.0
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 48_000, clock: { now }, makeDetector: { SimpleDetector() },
+            recognize: { _ in Issue.record("silence is not a recognition request"); throw CancellationError() }
+        )
+        #expect(try follower.step())
+        let track = try #require(follower.speechDiagnostics.tracks.first)
+        #expect(track.committedFrames == 48_000)
+        #expect(track.readableFrames == 47_952)
+        #expect(track.consumedFrames == 47_952)
+        #expect(track.lookaheadFrames == 48)
+        #expect(track.state == .quiet)
+        #expect(follower.speechDiagnostics.maximumLag == 0)
+        follower.setSheddingLevel(.paused)
+        now += 90
+        #expect(try !follower.step())
+        #expect(follower.speechDiagnostics.tracks.first?.state == .paused)
+        follower.setSheddingLevel(.full)
+        #expect(try !follower.step())
+        #expect(follower.speechDiagnostics.tracks.first?.state == .quiet)
+        now += 2
+        #expect(try !follower.step())
+        #expect(follower.speechDiagnostics.tracks.first?.state == .stalled)
+        #expect(follower.speechDiagnostics.level == .full)
+
+        // An unavailable file must not keep throttling every other track
+        // with the last observed (and now unreadable) backlog.
+        for index in 1...4 {
+            try session.appendNative(id: "mic", pcm: silence, offsetMs: Double(index * 1_000))
+        }
+        #expect(try follower.step())
+        #expect(follower.speechDiagnostics.maximumLag == 3)
+        let files = try FileManager.default.contentsOfDirectory(at: session.directory, includingPropertiesForKeys: nil)
+        let file = try #require(files.first { $0.pathExtension == "wav" })
+        let temporary = root.appendingPathComponent("held.wav")
+        try FileManager.default.moveItem(at: file, to: temporary)
+        #expect(try !follower.step())
+        #expect(follower.speechDiagnostics.maximumLag == 0)
+        #expect(follower.speechDiagnostics.tracks.first?.state == .stalled)
+        #expect(try !follower.step())
+        #expect(follower.speechDiagnostics.level == .full)
+        try FileManager.default.moveItem(at: temporary, to: file)
+        while try follower.step() {}
+        #expect(follower.speechDiagnostics.tracks.first?.consumedFrames == 5 * 48_000 - 48)
+    }
+
+    @Test func decoderInFlightIncludesWaitWithoutChargingPausedTime() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440])
+        var now = 0.0
+        weak var active: SessionFollower?
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, clock: { now }, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                now += 3
+                let during = try #require(active?.speechDiagnostics)
+                #expect(during.pendingCount == 1)
+                #expect(during.oldestPendingAge == 3)
+                #expect(during.currentDecodeAge == 3)
+                #expect(during.level == .asrOnly)
+                active?.pause()
+                now += 120
+                #expect(active?.speechDiagnostics.oldestPendingAge == 3)
+                return Self.pureRecognize(tag: "test")(samples)
+            }
+        )
+        active = follower
+        #expect(try follower.step())
+        #expect(follower.speechDiagnostics.currentDecodeAge == nil)
+        #expect(follower.speechDiagnostics.level == .paused)
+        #expect(follower.speechDiagnostics.pendingCount == 1)
+        follower.resume()
+        #expect(try follower.step())
+        #expect(follower.stats.cacheHits == 1)
+        #expect(follower.speechDiagnostics.pendingCount == 0)
+        #expect(follower.speechDiagnostics.recentDecodeSecondsPerAudioSecond > 1)
+        #expect(follower.speechDiagnostics.level == .asrOnly)
+        now += 6
+        #expect(try !follower.step())
+        #expect(follower.speechDiagnostics.level == .noVoiceMatch)
+        #expect(try !follower.step())
+        #expect(follower.speechDiagnostics.level == .full)
+    }
+
+    @Test func transientRecognitionErrorYieldsToPressureThenEmitsOnce() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440])
+        let collector = SegmentCollector()
+        var calls = 0
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                calls += 1
+                if calls == 1 { throw TranscriptionFailure.runtime("transient") }
+                return Self.pureRecognize(tag: "live")(samples)
+            },
+            onSegment: { collector.append($0) }
+        )
+        #expect(try follower.step())
+        #expect(calls == 1)
+        #expect(follower.nextPollDelay(didWork: true, interval: 0.1) == 0.1)
+        #expect(collector.snapshot.isEmpty)
+        follower.setSheddingLevel(.paused)
+        #expect(try follower.step() == false)
+        #expect(calls == 1)
+        follower.resume()
+        try Self.drainBounded(follower)
+        #expect(calls == 2)
+        #expect(collector.snapshot.count == 1)
+        #expect(follower.stats.segmentsRecognized == 1)
+    }
+
+    @Test func permanentLiveGapLeavesAMissAndBothTracksProgress() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440, 660], system: [880])
+        let collector = SegmentCollector()
+        var first: [Float] = []
+        var attempts = 0
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                if first.isEmpty { first = samples }
+                if first == samples {
+                    attempts += 1
+                    throw TranscriptionFailure.runtime("one bad span")
+                }
+                return Self.pureRecognize(tag: "live")(samples)
+            },
+            onSegment: { collector.append($0) }
+        )
+        try Self.drainBounded(follower)
+        #expect(attempts == 2)
+        #expect(collector.snapshot.map(\.trackId).sorted() == ["mic", "sys"])
+        #expect(Set(collector.snapshot.map(\.key)).count == 2)
+        let cache = SegmentRecognitionCache.Store.load(directory: session.directory, modelIdentity: WhistleAssets.modelIdentity)
+        #expect(cache.lookup(samples: first) == nil)
+        follower.cancel()
+        #expect(try follower.step() == false)
+        let prefixes = follower.takeVerifiedPrefixes()
+        #expect(prefixes.count == 2)
+        #expect(prefixes.values.flatMap(\.segments).count == 3)
+    }
+
+    @Test func cancellationDuringRecognitionCannotAppendAnEntryAfterStop() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440, 660])
+        let collector = SegmentCollector()
+        var calls = 0
+        weak var ref: SessionFollower?
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                calls += 1
+                if calls == 2 { ref?.cancel() }
+                return Self.pureRecognize(tag: "live")(samples)
+            },
+            onSegment: { collector.append($0) }
+        )
+        ref = follower
+        try Self.drainBounded(follower)
+        #expect(calls == 2)
+        #expect(collector.snapshot.count == 1)
+        let saved = SegmentRecognitionCache.Store.load(directory: session.directory, modelIdentity: WhistleAssets.modelIdentity)
+        #expect(saved.count == 1)
+        let log = session.directory.appendingPathComponent(SegmentRecognitionCache.journalFilename)
+        #expect(!FileManager.default.fileExists(atPath: log.path))
+    }
+
+    @Test func failingLiveRecognizerStopsAfterThreeDistinctSpansAndHandsOff() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440, 550, 660, 770, 880])
+        var attempts: [String: Int] = [:]
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                let key = SegmentRecognitionCache.pcmF32Sha256(samples) ?? "invalid"
+                attempts[key, default: 0] += 1
+                throw TranscriptionFailure.runtime("engine unavailable")
+            }
+        )
+        try Self.drainBounded(follower)
+        let blocks = follower.stats.blocksDecoded
+        follower.resume()
+        for _ in 0..<4 { #expect(try follower.step() == false) }
+        #expect(attempts.values.sorted() == [2, 2, 2])
+        #expect(follower.stats.blocksDecoded == blocks)
+        #expect(follower.stats.segmentsRecognized == 0)
+        #expect(!FileManager.default.fileExists(atPath: session.directory.appendingPathComponent(SegmentRecognitionCache.filename).path))
+        follower.cancel()
+        #expect(follower.takeVerifiedPrefixes().values.flatMap(\.segments).count >= 3)
+    }
+
+    @Test func anUnavailableEngineBacksOffAndCanRecoverWithoutLosingEarlierSpans() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: (1...10).map { Double($0) * 110 })
+        let collector = SegmentCollector()
+        var now = 0.0, available = false
+        var calls: [String: Int] = [:]
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, clock: { now }, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                let key = SegmentRecognitionCache.pcmF32Sha256(samples) ?? "invalid"
+                calls[key, default: 0] += 1
+                guard available else { throw TranscriptionFailure.runtime("temporarily unavailable") }
+                return Self.pureRecognize(tag: "live")(samples)
+            }, onSegment: { collector.append($0) }
+        )
+        try Self.drainBounded(follower)
+        let delays: [TimeInterval] = [5, 10, 20, 40, 60, 60]
+        for (index, delay) in delays.enumerated() {
+            #expect(calls.values.sorted() == Array(repeating: 2, count: 3 + index))
+            #expect(follower.nextPollDelay(didWork: true, interval: 0.1) == delay)
+            #expect(follower.speechDiagnostics.level == .asrOnly)
+            #expect(follower.speechDiagnostics.tracks.first?.state == .suspended)
+            now += delay - 1
+            #expect(try !follower.step())
+            now += 1
+            available = index == delays.count - 1
+            try Self.drainBounded(follower)
+        }
+        #expect(calls.values.sorted() == [1, 1] + Array(repeating: 2, count: 8))
+        #expect(follower.speechDiagnostics.tracks.first?.state != .suspended)
+        #expect(follower.nextPollDelay(didWork: true, interval: 0.1) == 0)
+        #expect(collector.snapshot.count == 2)
+        follower.cancel()
+        let prefixes = follower.takeVerifiedPrefixes()
+        #expect(prefixes.values.flatMap(\.segments).count == 10)
+    }
+
+    @Test func onlyAnActualPauseCanEndAnEngineBackoffEarly() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440, 550, 660, 770])
+        var calls = 0
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, clock: { 0 }, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                calls += 1
+                if calls <= 6 { throw TranscriptionFailure.runtime("unavailable") }
+                return Self.pureRecognize(tag: "live")(samples)
+            }
+        )
+        try Self.drainBounded(follower)
+        follower.resume()
+        follower.setSheddingLevel(.full)
+        #expect(try !follower.step())
+        #expect(calls == 6)
+        follower.setSheddingLevel(.paused)
+        #expect(try !follower.step())
+        follower.setSheddingLevel(.noVoiceMatch)
+        try Self.drainBounded(follower)
+        #expect(calls == 7)
+        #expect(follower.stats.segmentsRecognized == 1)
+    }
+
+    @Test func stopDuringRecognitionSuppressesDeliveryAndRetainsClosedSpeech() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try Self.speechSession(in: root, mic: [440, 660])
+        let collector = SegmentCollector()
+        weak var control: SessionFollower?
+        var calls = 0
+        let follower = try SessionFollower(
+            directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000, makeDetector: { SimpleDetector() },
+            recognize: { samples in
+                calls += 1
+                control?.cancel()
+                return Self.pureRecognize(tag: "late")(samples)
+            },
+            onSegment: { collector.append($0) }
+        )
+        control = follower
+        #expect(try follower.step())
+        #expect(try follower.step() == false)
+        #expect(calls == 1)
+        #expect(collector.snapshot.isEmpty)
+        #expect(follower.takeVerifiedPrefixes().values.flatMap(\.segments).count == 1)
+    }
+
+    @Test func followerPauseStopsWorkUntilResumeAndStopReusesSegmentsWithFallbackOnModelChange() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ZirmetoLiveTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let liveParent = root.appendingPathComponent("live", isDirectory: true)
+        let batchParent = root.appendingPathComponent("batch", isDirectory: true)
+        try FileManager.default.createDirectory(at: liveParent, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: batchParent, withIntermediateDirectories: true)
+
+        let sessionLive = try RecordingSession(parent: liveParent, title: "Live test", source: "macos")
+        let sessionBatch = try RecordingSession(parent: batchParent, title: "Live test", source: "macos")
+        try sessionLive.addTrack(id: "mic", label: "Me", kind: "microphone", sampleRate: 16000, channels: 1)
+        try sessionBatch.addTrack(id: "mic", label: "Me", kind: "microphone", sampleRate: 16000, channels: 1)
+
+        let dirLive = sessionLive.directory
+        let dirBatch = sessionBatch.directory
+
+        let seg1Audio = Self.pcm16Chunk(sampleRate: 16000, seconds: 0.4, frequencyHz: nil)
+            + Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: 440)
+            + Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: nil)
+        let seg2Audio = Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: 660)
+            + Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: nil)
+
+        try sessionLive.appendNative(id: "mic", pcm: seg1Audio, offsetMs: 500)
+        try sessionBatch.appendNative(id: "mic", pcm: seg1Audio, offsetMs: 500)
+
+        let collector = SegmentCollector()
+        let recognizeWhistle = Self.pureRecognize(tag: "whistle")
+
+        let follower = try SessionFollower(
+            directory: dirLive,
+            modelIdentity: WhistleAssets.modelIdentity,
+            makeDetector: { SimpleDetector() },
+            recognize: recognizeWhistle,
+            onSegment: { seg in collector.append(seg) }
+        )
+
+        // Drain segment 1 while running.
+        while try follower.step() {}
+        let collected = collector.snapshot
+        #expect(follower.stats.segmentsRecognized == 1)
+        #expect(collected.count == 1)
+        #expect(collected[0].trackId == "mic")
+        #expect(collected[0].startMs >= 0 && collected[0].endMs > collected[0].startMs)
+        #expect(collected[0].text.contains("whistle_"))
+
+        // Pause follower: appending segment 2 must NOT be decoded or recognized while paused.
+        follower.pause()
+        #expect(follower.isPaused)
+        try sessionLive.appendNative(id: "mic", pcm: seg2Audio, offsetMs: 2900)
+        try sessionBatch.appendNative(id: "mic", pcm: seg2Audio, offsetMs: 2900)
+        #expect(try follower.step() == false)
+        #expect(follower.stats.segmentsRecognized == 1)
+
+        // Stop while paused -> hand off partial prefix (seg 1 cached, seg 2 unfollowed).
+        try sessionLive.finish()
+        try sessionBatch.finish()
+        try MeetingMetadataWriter(directory: dirLive, id: sessionLive.manifest.id).createIfNeeded()
+        try MeetingMetadataWriter(directory: dirBatch, id: sessionBatch.manifest.id).createIfNeeded()
+        follower.cancel()
+        let prefixes = follower.takeVerifiedPrefixes()
+        #expect(!prefixes.isEmpty)
+
+        // Copy batch directory (preserving its `Recording-<uuid>` folder name) before transcribing it
+        // so we have a clean unsettled directory for cache-hit and model-change fallback checks.
+        let restartParent = root.appendingPathComponent("restart", isDirectory: true)
+        try FileManager.default.createDirectory(at: restartParent, withIntermediateDirectories: true)
+        let dirRestart = restartParent.appendingPathComponent(dirBatch.lastPathComponent, isDirectory: true)
+        try FileManager.default.copyItem(at: dirBatch, to: dirRestart)
+
+        // Finalize live (with warm prefixes + cache) and batch (cold) with Whistle -> exact match!
+        try MeetingTranscriber.run(
+            directory: dirLive,
+            detector: SimpleDetector(),
+            model: "whistle",
+            modelIdentity: WhistleAssets.modelIdentity,
+            initialETA: 0.15,
+            initialLanguage: "en",
+            me: "Me",
+            others: "Others",
+            precomputedPrefixes: prefixes,
+            recognize: recognizeWhistle
+        )
+        try MeetingTranscriber.run(
+            directory: dirBatch,
+            detector: SimpleDetector(),
+            model: "whistle",
+            modelIdentity: WhistleAssets.modelIdentity,
+            initialETA: 0.15,
+            initialLanguage: "en",
+            me: "Me",
+            others: "Others",
+            recognize: recognizeWhistle
+        )
+
+        let liveTranscript = try Data(contentsOf: dirLive.appendingPathComponent("transcript.json"))
+        let batchTranscript = try Data(contentsOf: dirBatch.appendingPathComponent("transcript.json"))
+        #expect(liveTranscript == batchTranscript)
+
+        // Restarted follower on a directory that already has `.recognition-cache.json` emits cached segments too.
+        let primer = try SessionFollower(
+            directory: dirRestart,
+            modelIdentity: WhistleAssets.modelIdentity,
+            makeDetector: { SimpleDetector() },
+            recognize: recognizeWhistle
+        )
+        while try primer.step() {}
+        primer.cancel()
+
+        let cachedCollector = SegmentCollector()
+        let restarted = try SessionFollower(
+            directory: dirRestart,
+            modelIdentity: WhistleAssets.modelIdentity,
+            makeDetector: { SimpleDetector() },
+            recognize: recognizeWhistle,
+            onSegment: { seg in cachedCollector.append(seg) }
+        )
+        while try restarted.step() {}
+        #expect(restarted.stats.cacheHits >= 1)
+        #expect(!cachedCollector.snapshot.isEmpty)
+
+        // Fallback on model change: run MeetingTranscriber with a different model identity (Parakeet)
+        // on a folder whose cache was written by Whistle -> cleanly re-recognizes with Parakeet.
+        let parakeetID = "parakeet-ultra-0.6b-int8-v2@test"
+        try MeetingTranscriber.run(
+            directory: dirRestart,
+            detector: SimpleDetector(),
+            model: parakeetID,
+            modelIdentity: parakeetID,
+            initialETA: 0.3,
+            initialLanguage: "en",
+            me: "Me",
+            others: "Others",
+            recognize: Self.pureRecognize(tag: "parakeet")
+        )
+        let fallbackText = try String(contentsOf: dirRestart.appendingPathComponent("transcript.json"), encoding: .utf8)
+        #expect(fallbackText.contains("parakeet_"))
+        #expect(!fallbackText.contains("whistle_"))
+    }
+
+    // MARK: - FollowerControlCoordinator handoff race & drain stability
+
+    private final class AsyncGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var opened = false
+        private var continuations: [CheckedContinuation<Void, Never>] = []
+
+        func open() {
+            lock.lock()
+            opened = true
+            let pending = continuations
+            continuations.removeAll()
+            lock.unlock()
+            for continuation in pending {
+                continuation.resume()
+            }
+        }
+
+        func wait() async {
+            await withCheckedContinuation { continuation in
+                lock.lock()
+                if opened {
+                    lock.unlock()
+                    continuation.resume()
+                } else {
+                    continuations.append(continuation)
+                    lock.unlock()
+                }
+            }
+        }
+    }
+
+    @Test @MainActor func handoffInvalidatesQueuedThermalCallbackAndDrainsUntilControlChainStable() async {
+        let controls = FollowerControlCoordinator()
+        let folderPath = "/tmp/recording-handoff"
+        let generation = controls.beginMonitor(folderPath: folderPath)
+
+        let control1Entered = AsyncGate()
+        let control1Release = AsyncGate()
+        let control2Entered = AsyncGate()
+        let control2Release = AsyncGate()
+        let thermalDelivered = AsyncGate()
+
+        var events: [String] = []
+        var thermalAccepted: Bool?
+
+        // Start an in-flight control command (e.g., followResume) before handoff begins.
+        let started = controls.enqueueControl(generation: generation, folderPath: folderPath, pausedByGuard: false) {
+            events.append("control-1-start")
+            control1Entered.open()
+            await control1Release.wait()
+            events.append("control-1-end")
+        }
+        #expect(started)
+        await control1Entered.wait()
+
+        // Begin handoff: stops the monitor (bumping monitorGeneration) and awaits the control chain.
+        let handoffTask = Task { @MainActor in
+            await controls.stopMonitorAndDrain()
+            events.append("transcribeMeeting")
+        }
+
+        // Deliver a thermal callback that was already queued for the old monitor generation while
+        // handoff is suspended awaiting `control-1`.
+        let thermalTask = Task { @MainActor in
+            thermalAccepted = controls.enqueueControl(generation: generation, folderPath: folderPath, pausedByGuard: true) {
+                events.append("stale-thermal-pause")
+            }
+            thermalDelivered.open()
+        }
+
+        await thermalDelivered.wait()
+        await thermalTask.value
+        #expect(thermalAccepted == false)
+        #expect(!events.contains("stale-thermal-pause"))
+
+        // Also verify drain-until-stable: if another control task is chained onto the active
+        // sequence before `control-1` finishes, `stopMonitorAndDrain()` must await it too before
+        // handoff proceeds to `transcribeMeeting`.
+        controls.enqueueSerialized {
+            events.append("control-2-start")
+            control2Entered.open()
+            await control2Release.wait()
+            events.append("control-2-end")
+        }
+
+        control1Release.open()
+        await control2Entered.wait()
+        #expect(!events.contains("transcribeMeeting"))
+
+        control2Release.open()
+        await handoffTask.value
+
+        #expect(events == [
+            "control-1-start",
+            "control-1-end",
+            "control-2-start",
+            "control-2-end",
+            "transcribeMeeting"
+        ])
+        #expect(!controls.hasPendingControl)
+        #expect(!controls.isPausedByGuard)
+        #expect(controls.monitoredFolderPath == nil)
+    }
+
+    // MARK: - SessionFollower pause inside detector callback
+
+    private final class PausingDetector: SpeechProbabilityProvider {
+        private let inner = SimpleDetector()
+        private let onPause: () -> Void
+        private var sawSpeech = false
+        private var silenceAfterSpeech = 0
+        private var triggered = false
+
+        init(onPause: @escaping () -> Void) {
+            self.onPause = onPause
+        }
+
+        func reset() {
+            inner.reset()
+            sawSpeech = false
+            silenceAfterSpeech = 0
+            triggered = false
+        }
+
+        func probability(_ frame: [Float]) throws -> Float {
+            let prob = try inner.probability(frame)
+            if prob >= 0.5 {
+                sawSpeech = true
+                silenceAfterSpeech = 0
+            } else if sawSpeech && !triggered {
+                silenceAfterSpeech += 1
+                // Pause inside `gate.feed()` as trailing silence closes segment 1.
+                if silenceAfterSpeech >= 15 {
+                    triggered = true
+                    onPause()
+                }
+            }
+            return prob
+        }
+    }
+
+    @Test func followerPausingInsideDetectorCallbackRetainsAndEmitsEveryClosedSegmentOnceAfterResume() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ZirmetoLivePauseDetector-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let session = try RecordingSession(parent: root, title: "Detector pause test", source: "macos")
+        try session.addTrack(id: "mic", label: "Me", kind: "microphone", sampleRate: 16000, channels: 1)
+
+        let audio = Self.pcm16Chunk(sampleRate: 16000, seconds: 0.4, frequencyHz: nil)
+            + Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: 440)
+            + Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: nil)
+            + Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: 660)
+            + Self.pcm16Chunk(sampleRate: 16000, seconds: 1.0, frequencyHz: nil)
+        try session.appendNative(id: "mic", pcm: audio, offsetMs: 0)
+
+        let collector = SegmentCollector()
+        var followerRef: SessionFollower?
+        let follower = try SessionFollower(
+            directory: session.directory,
+            modelIdentity: WhistleAssets.modelIdentity,
+            maxBlockFrames: 40_000,
+            makeDetector: {
+                PausingDetector {
+                    followerRef?.pause()
+                }
+            },
+            recognize: Self.pureRecognize(tag: "whistle"),
+            onSegment: { seg in collector.append(seg) }
+        )
+        followerRef = follower
+
+        // First block contains segment 1 (closed inside `gate.feed()`) and triggers `pause()`
+        // from inside the detector callback before recognition runs.
+        #expect(try follower.step() == true)
+        #expect(follower.isPaused)
+        #expect(follower.stats.segmentsClosed >= 1)
+        #expect(follower.stats.segmentsRecognized == 0)
+        #expect(collector.snapshot.isEmpty)
+
+        // While paused, no further decoding or recognition happens.
+        let blocksWhilePaused = follower.stats.blocksDecoded
+        #expect(try follower.step() == false)
+        #expect(follower.stats.blocksDecoded == blocksWhilePaused)
+        #expect(collector.snapshot.isEmpty)
+
+        // Resume: the very first step drains the retained closed segment(s) before consuming more audio.
+        follower.resume()
+        #expect(try follower.step() == true)
+        #expect(follower.stats.blocksDecoded == blocksWhilePaused)
+        #expect(follower.stats.segmentsRecognized == follower.stats.segmentsClosed)
+        #expect(collector.snapshot.count == follower.stats.segmentsClosed)
+
+        // Drain the rest of the recording.
+        while try follower.step() {}
+
+        let emitted = collector.snapshot
+        #expect(follower.stats.segmentsClosed == 2)
+        #expect(follower.stats.segmentsRecognized == 2)
+        #expect(emitted.count == 2)
+        #expect(Set(emitted.map(\.key)).count == 2)
+        #expect(emitted[0].startMs < emitted[1].startMs)
+    }
+}

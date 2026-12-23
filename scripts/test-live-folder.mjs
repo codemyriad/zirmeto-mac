@@ -3,7 +3,7 @@
 // against the real app, real Chromium and the loaded extension, on disposable hosted Macs only.
 // The folder is judged by browser-protocol/conformance/live-folder/check.py, run by the driver.
 //
-// The app adapter: the app runs --live-folder-self-test (Cassini/Browser/LiveFolderSelfTest.swift)
+// The app adapter: the app runs --live-folder-self-test (Zirmeto/Browser/LiveFolderSelfTest.swift)
 // and answers one JSON command per line. Its native sides are the guarded RAM fixture (a distinct 660 Hz OS
 // microphone tone, no devices). The driver's launchers register the app's production hosts
 // (scenarios/native-launcher.mjs: the audio host's pid recorded, the control host observed on its
@@ -23,16 +23,17 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const protocol = path.join(root, 'browser-protocol');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || '../BrowserExtension/tests/node_modules/playwright/index.mjs');
 const { runLiveFolder } = await import(path.join(protocol, 'scenarios/live-folder.mjs'));
+const { enableFixtureSite } = await import(path.join(protocol, 'tests/support/enable-fixture-site.mjs'));
 const { livePids, writeNativeHost } = await import(path.join(protocol, 'scenarios/native-launcher.mjs'));
 
 const source = path.resolve(process.argv[2]), out = path.resolve(process.argv[3]);
 const EXTENSION = 'pcafdaahfhjiolfpfnlhmljfgoabbaij', ORIGIN = `chrome-extension://${EXTENSION}/`;
 const MIC_HZ = 440;  // Browser sender tone; the OS fixture uses 660 Hz to expose a wrong route.
 const base = await mkdtemp(path.join(root, 'build/live-folder-'));
-const app = path.join(base, 'Installed Cassini.app');
+const app = path.join(base, 'Installed Zirmeto.app');
 const profile = path.join(os.userInfo().homedir, 'Library/Application Support/Google/Chrome for Testing');
 // The app's sandbox reads its control pipes here; LiveFolderSelfTest.controlRoot checks the name.
-const controlRoot = path.join(os.userInfo().homedir, 'Library/Containers/io.codemyriad.cassini/Data/tmp', path.basename(base), 'control');
+const controlRoot = path.join(os.userInfo().homedir, 'Library/Containers/io.codemyriad.zirmeto/Data/tmp', path.basename(base), 'control');
 
 // The two pages: the meeting (in the browser with the extension) and its far end (a second,
 // plain browser, so the extension never sees the far end as a call).
@@ -49,9 +50,9 @@ let next = 0, ready = null, cleaned = null, code = 1, sampler = null, nativeLog 
 const clock = [], load = [];
 
 function launchApp(env) {
-  child = spawn(path.join(app, 'Contents/MacOS/Cassini'), [
-    '--live-folder-self-test', '--fixture-library-recording', '-CassiniCaptureID', crypto.randomUUID(),
-    '-CassiniDiskFree', String(20 * 2 ** 30), '-CassiniDiskTotal', String(100 * 2 ** 30), '-ApplePersistenceIgnoreState', 'YES',
+  child = spawn(path.join(app, 'Contents/MacOS/Zirmeto'), [
+    '--live-folder-self-test', '--fixture-library-recording', '-ZirmetoCaptureID', crypto.randomUUID(),
+    '-ZirmetoDiskFree', String(20 * 2 ** 30), '-ZirmetoDiskTotal', String(100 * 2 ** 30), '-ApplePersistenceIgnoreState', 'YES',
   ], { env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
   let buffer = '';
   child.stdout.on('data', data => {
@@ -122,17 +123,17 @@ try {
   execFileSync('codesign', ['--verify', '--deep', '--strict', app]);
   const manifests = path.join(profile, 'NativeMessagingHosts');
   const audio = await writeNativeHost({ manifestDirectory: manifests, launcherDirectory: path.join(base, 'launchers'), pidDirectory: path.join(base, 'pids'),
-    name: 'io.codemyriad.cassini', command: [path.join(app, 'Contents/MacOS/cassini-browser-host')], allowedOrigins: [ORIGIN] });
+    name: 'io.codemyriad.zirmeto', command: [path.join(app, 'Contents/MacOS/zirmeto-browser-host')], allowedOrigins: [ORIGIN] });
   const control = await writeNativeHost({ manifestDirectory: manifests, launcherDirectory: path.join(base, 'launchers'), pidDirectory: path.join(base, 'pids'),
-    name: 'io.codemyriad.cassini.control', command: [path.join(app, 'Contents/MacOS/cassini-control-host')], allowedOrigins: [ORIGIN],
+    name: 'io.codemyriad.zirmeto.control', command: [path.join(app, 'Contents/MacOS/zirmeto-control-host')], allowedOrigins: [ORIGIN],
     observe: path.join(base, 'control-pipe') });
-  const env = { ...process.env, CASSINI_CONTROL_PIPE_ROOT: controlRoot, CASSINI_HOSTED_SCREENSHOTS: '1' };
+  const env = { ...process.env, ZIRMETO_CONTROL_PIPE_ROOT: controlRoot, ZIRMETO_HOSTED_SCREENSHOTS: '1' };
   const chromiumApp = chromium.executablePath().split('/Contents/')[0];
   execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-f', chromiumApp]);
   // Production defaults. D68.1 (protocol #54, extension 0.2.13) keeps each capture context's output
   // non-silent, so Chromium never moves it onto the slow timer that broke this test on hosted Macs.
   // The clock and load evidence below stays, so a regression shows its rate.
-  const callArgs = ['--autoplay-policy=no-user-gesture-required', '--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns'];
+  const callArgs = ['--autoplay-policy=no-user-gesture-required', '--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'];
   try { await writeFile(path.join(out, 'audio-devices.json'), execFileSync('system_profiler', ['SPAudioDataType', '-json'], { encoding: 'utf8' })); } catch {}
   // The app first, so its control pipe root is served when the extension's control host connects.
   const started = new Promise((resolve, reject) => { ready = { resolve, reject }; });
@@ -149,18 +150,36 @@ try {
   remoteBrowser = await chromium.launch({ headless: true, args: callArgs });
   const remote = await remoteBrowser.newPage();
   await remote.goto(`${url}/remote`);
+  await enableFixtureSite(context, EXTENSION, url);
   const meeting = await context.newPage();
   await meeting.goto(`${url}/meeting`);
+  // Extension 0.2.43+ (hook revision 4) requires microphone provenance for Me sources.
+  // Attach a zero-gain fake getUserMedia source to the meeting page's WebAudio destinations
+  // so connectReceiveSlots' localTone keeps its exact 440 Hz tone with real mic provenance.
+  await meeting.evaluate(async () => {
+    const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    window.__zirmetoTestMic = micStream;
+    const orig = AudioContext.prototype.createMediaStreamDestination;
+    AudioContext.prototype.createMediaStreamDestination = function (...args) {
+      const dest = orig.apply(this, args);
+      const src = this.createMediaStreamSource(micStream);
+      const gain = this.createGain();
+      gain.gain.value = 0;
+      src.connect(gain);
+      gain.connect(dest);
+      return dest;
+    };
+  });
   const browserPid = browserProcess();
   // Evidence: each page's audio render clock against wall time, sampled every 2 s (a sampler,
   // never a wait). A rate under 1 is a stalling output device.
   // Each probe keeps its output non-silent as the extension does (D68.1), so it reads the device
   // clock, not the silent-sink timer a silent probe would fall onto after 30 s.
   for (const page of [meeting, remote]) await page.evaluate(async () => {
-    const probe = window.cassiniClockProbe = new AudioContext(), keep = probe.createConstantSource();
+    const probe = window.zirmetoClockProbe = new AudioContext(), keep = probe.createConstantSource();
     keep.offset.value = 6e-8; keep.connect(probe.destination); keep.start(); await probe.resume();
   });
-  const sample = async page => page.evaluate(() => ({ audio: window.cassiniClockProbe?.currentTime ?? null, state: window.cassiniClockProbe?.state ?? null })).catch(() => null);
+  const sample = async page => page.evaluate(() => ({ audio: window.zirmetoClockProbe?.currentTime ?? null, state: window.zirmetoClockProbe?.state ?? null })).catch(() => null);
   sampler = setInterval(async () => {
     // wall (Date.now) and monotonic (performance.now) together: the driver's session clock is the
     // wall clock, the apps' events the monotonic one, so their drift is evidence too.

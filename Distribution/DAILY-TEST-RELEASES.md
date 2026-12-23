@@ -22,7 +22,7 @@ per slot, manual request and main SHA, then cleared on admission or skip. A gree
 consumes the slot as a skip; failed admitted builds wait for the next slot. Manual workflow status records a request,
 not the result of signing. Results/skips and one-line failures go to
 `~/dev/cassini-coordination/NOTIFICATIONS-MAC-TEST-RELEASES.log`; private state,
-logs and notarization reports stay under `~/.local/share/cassini-mac-test-releases`.
+logs and notarization reports stay under `~/.local/share/zirmeto-mac-test-releases`.
 
 Build admission requires current main with its latest own-repository
 push CI green. Scheduled nightly and manual perf-gate runs, as well as
@@ -34,7 +34,7 @@ Each release has an immutable `vVERSION-beta.N` tag, a nightly title, and [user-
 User text is under500 UTF-16 units and also uploaded as plain text and HTML.
 Developer PR titles are folded below it only on GitHub; they are literal code
 spans with control characters removed. Failed uploads remain drafts; nothing is
-clobbered, deleted or sent to cassini.talk/Sparkle. Test apps disable public
+clobbered, deleted or sent to zirmeto.talk/Sparkle. Test apps disable public
 updates and contain no public feed URL.
 
 Existing local signing/notary credentials are reused. Build and DMG creation take

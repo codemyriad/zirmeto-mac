@@ -6,11 +6,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-PYTHON="${CASSINI_PYTHON:-python3}"
-SHOTS_DIR="${CASSINI_SCREENSHOT_OUT_DIR:-$ROOT/docs/screenshots}"
-RENDERER="${CASSINI_SCREENSHOT_RENDERER:-$ROOT/scripts/render-local-ux.py}"
-APP_PATH="${CASSINI_SCREENSHOT_APP:-}"
-DERIVED_DATA="${CASSINI_SCREENSHOT_DERIVED_DATA:-$ROOT/build/screenshot-refresh}"
+PYTHON="${ZIRMETO_PYTHON:-python3}"
+SHOTS_DIR="${ZIRMETO_SCREENSHOT_OUT_DIR:-$ROOT/docs/screenshots}"
+RENDERER="${ZIRMETO_SCREENSHOT_RENDERER:-$ROOT/scripts/render-local-ux.py}"
+APP_PATH="${ZIRMETO_SCREENSHOT_APP:-}"
+DERIVED_DATA="${ZIRMETO_SCREENSHOT_DERIVED_DATA:-$ROOT/build/screenshot-refresh}"
 
 # Keep this list in sync with the committed screenshots under docs/screenshots/.
 BOARDS=(
@@ -24,7 +24,7 @@ BOARDS=(
 )
 
 if [[ -z "$APP_PATH" ]]; then
-  "$PYTHON" "$ROOT/Tests/CassiniLibraryTests/LibraryVectors/make.py" "$ROOT/UITests/Fixtures/Library"
+  "$PYTHON" "$ROOT/Tests/ZirmetoLibraryTests/LibraryVectors/make.py" "$ROOT/UITests/Fixtures/Library"
   "$PYTHON" - "$ROOT/UITests/Fixtures/Library" <<'PY'
 from pathlib import Path
 import shutil
@@ -37,31 +37,31 @@ for case in fixtures.iterdir():
 PY
   xcodegen generate
   xcodebuild build \
-    -project "$ROOT/Cassini.xcodeproj" \
-    -scheme Cassini \
+    -project "$ROOT/Zirmeto.xcodeproj" \
+    -scheme Zirmeto \
     -configuration Debug \
     -destination 'platform=macOS' \
     -derivedDataPath "$DERIVED_DATA" \
     ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES \
     CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES \
-    CASSINI_APP_HARDENED_RUNTIME=NO
-  APP_PATH="$DERIVED_DATA/Build/Products/Debug/Cassini.app"
+    ZIRMETO_APP_HARDENED_RUNTIME=NO
+  APP_PATH="$DERIVED_DATA/Build/Products/Debug/Zirmeto.app"
 fi
 
 if [[ ! -d "$APP_PATH" ]]; then
-  echo "Cassini.app not found at: $APP_PATH" >&2
+  echo "Zirmeto.app not found at: $APP_PATH" >&2
   exit 1
 fi
 
-STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cassini-screenshot-refresh.XXXXXX")"
+STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/zirmeto-screenshot-refresh.XXXXXX")"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
 for board in "${BOARDS[@]}"; do
   render_args=("$RENDERER" "$APP_PATH" "$board" --output "$STAGE_DIR/$board.png")
-  if [[ "${CASSINI_SCREENSHOT_DIRECT:-0}" == "1" ]]; then
+  if [[ "${ZIRMETO_SCREENSHOT_DIRECT:-0}" == "1" ]]; then
     render_args+=(--direct)
   fi
-  CASSINI_LOCAL_WORKFLOW_TESTS=1 "$PYTHON" "${render_args[@]}"
+  ZIRMETO_LOCAL_WORKFLOW_TESTS=1 "$PYTHON" "${render_args[@]}"
   if [[ ! -s "$STAGE_DIR/$board.png" ]]; then
     echo "Rendered screenshot missing or empty for board: $board" >&2
     exit 1

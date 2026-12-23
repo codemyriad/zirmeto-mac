@@ -58,7 +58,7 @@ struct MeetingCard<Content: View>: View {
             .overlay {
                 if isContextMenuTarget {
                     shape
-                        .strokeBorder(Color(nsColor: .selectedContentBackgroundColor), lineWidth: Metrics.selectedBorder)
+                        .strokeBorder(Color(nsColor: paint.ink), lineWidth: Metrics.selectedBorder)
                         .allowsHitTesting(false)
                 }
             }
@@ -83,10 +83,7 @@ struct MeetingCardPaint {
         pressed: Bool = false,
         windowActive: Bool = true
     ) {
-        ink = CassiniTokens.inkEntry.resolvedNSColor(dark: dark)
-        let selectionAccent = Self.resolvedSelectionColor(dark: dark)
-        let inactiveRing = Self.resolvedUnemphasizedSelectionColor(dark: dark)
-
+        ink = ZirmetoTokens.inkEntry.resolvedNSColor(dark: dark)
         let restFill: NSColor = dark
             ? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.045)
             : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1.0)
@@ -95,23 +92,23 @@ struct MeetingCardPaint {
             : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.08)
 
         if pressed {
-            fill = selectionAccent.withAlphaComponent(dark ? 0.28 : 0.18)
-            border = selectionAccent
+            fill = ink.withAlphaComponent(dark ? 0.28 : 0.18)
+            border = ink
             shadow = .clear
         } else if selected {
             if windowActive {
-                fill = selectionAccent.withAlphaComponent(dark ? 0.20 : 0.11)
-                border = selectionAccent
+                fill = ink.withAlphaComponent(dark ? 0.20 : 0.11)
+                border = ink
                 shadow = .clear
             } else {
                 fill = restFill
-                border = inactiveRing
+                border = ink.withAlphaComponent(dark ? 0.78 : 0.68)
                 shadow = dark ? .clear : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.06)
             }
         } else if hovered {
             fill = dark
                 ? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.085)
-                : NSColor(srgbRed: 0xF7 / 255.0, green: 0xF8 / 255.0, blue: 0xFA / 255.0, alpha: 1.0)
+                : ZirmetoTokens.cardRestEntry.resolvedNSColor(dark: false)
             border = dark
                 ? NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.11)
                 : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.11)
@@ -121,24 +118,6 @@ struct MeetingCardPaint {
             border = restBorder
             shadow = dark ? .clear : NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.06)
         }
-    }
-
-    private static func resolvedSelectionColor(dark: Bool) -> NSColor {
-        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        var resolved: NSColor = NSColor.selectedContentBackgroundColor
-        appearance?.performAsCurrentDrawingAppearance {
-            resolved = NSColor.selectedContentBackgroundColor.usingColorSpace(.sRGB) ?? NSColor.selectedContentBackgroundColor
-        }
-        return resolved
-    }
-
-    private static func resolvedUnemphasizedSelectionColor(dark: Bool) -> NSColor {
-        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        var resolved: NSColor = NSColor.systemGray
-        appearance?.performAsCurrentDrawingAppearance {
-            resolved = NSColor.systemGray.usingColorSpace(.sRGB) ?? NSColor.systemGray
-        }
-        return resolved.withAlphaComponent(dark ? 0.78 : 0.68)
     }
 
     #if DEBUG
@@ -151,6 +130,10 @@ struct MeetingCardPaint {
         let selectedDarkInactive = MeetingCardPaint(dark: true, selected: true, windowActive: false).fill
         let pressedDark = MeetingCardPaint(dark: true, selected: true, pressed: true, windowActive: true).fill
         return [
+            "meetingCardInkSelection": [false, true].allSatisfy { dark in
+                let card = MeetingCardPaint(dark: dark, selected: true)
+                return card.border == card.ink && card.fill == card.ink.withAlphaComponent(dark ? 0.20 : 0.11)
+            },
             "meetingCardRestLightIsWhite": abs(restLight.redComponent - 1) < 0.01 && abs(restLight.alphaComponent - 1) < 0.01,
             "meetingCardRestDarkIsGlass": abs(restDark.alphaComponent - 0.045) < 0.01,
             "meetingCardHoverDarkLifts": hoverDark.alphaComponent > restDark.alphaComponent,

@@ -24,7 +24,7 @@ def emit(value):
   sys.stdout.write(json.dumps(value)+'\n');sys.stdout.flush()
  except BrokenPipeError:os._exit(0 if mode=='closed-zero' else 78)
 record('start')
-fd=int(os.environ['CASSINI_TEST_ENGINE_READY_FD'])
+fd=int(os.environ['ZIRMETO_TEST_ENGINE_READY_FD'])
 if mode in ['reject','early-ready-reject']:
  if mode=='early-ready-reject':os.write(fd,bytes([1]))
  os.close(fd);emit(dict(error='rejected'));sys.exit(78)
@@ -47,7 +47,7 @@ sys.exit(78 if mode=='bad-eof' else 0)
 
 class WorkerEvents(unittest.TestCase):
     def setUp(self):
-        self.directory=tempfile.TemporaryDirectory(prefix='cassini-worker-events-')
+        self.directory=tempfile.TemporaryDirectory(prefix='zirmeto-worker-events-')
         self.root=Path(self.directory.name);self.log=self.root/'events.jsonl'
         self.fake=self.root/'fake.py';self.fake.write_text(FAKE)
         (self.root/'jfk.wav').write_bytes(b'synthetic fixture; no audio decoding')

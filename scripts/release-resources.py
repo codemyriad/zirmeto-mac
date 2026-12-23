@@ -42,11 +42,11 @@ def admit_all(reserves,pressure,free=lambda path:shutil.disk_usage(path).free):
 
 
 if __name__=='__main__':
-    if os.environ.get('CASSINI_HEAVY_LOCK_HELD')!='1':
+    if os.environ.get('ZIRMETO_HEAVY_LOCK_HELD')!='1':
         raise SystemExit('Release resources must be checked under the shared lock')
     pressure=subprocess.check_output(['memory_pressure'],text=True)
     stats=subprocess.check_output(['vm_stat'],text=True)
-    before=os.environ.get('CASSINI_RELEASE_SWAPOUTS')
+    before=os.environ.get('ZIRMETO_RELEASE_SWAPOUTS')
     current=re.search(r'^Swapouts:\s+(\d+)',stats,re.M)
     if before is not None and (not current or int(current.group(1))>int(before)):
         raise SystemExit('Swap grew before test release; wait for memory recovery')

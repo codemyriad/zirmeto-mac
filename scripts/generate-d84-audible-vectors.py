@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bounded, seeded audible-order cases; expectations come from the shared viewer generator.
 Usage: generate-d84-audible-vectors.py WORK_DIR JITI SHARED_GENERATE_TS OUTPUT_JSON
-Set VIEWER to an isolated gocassini 1111155 snapshot (never its working checkout).
+Set VIEWER to an isolated gocassini 44cf0979 snapshot (never its working checkout).
 """
 import json
 from pathlib import Path
@@ -37,4 +37,4 @@ subprocess.run([jiti, str(root / 'generate.ts')], check=True)
 for case in cases:
     expected = json.loads((root / (case['name'] + '.expected.json')).read_text())
     case['rows'] = expected['rows']
-Path(output).write_text(json.dumps(dict(source='gocassini 1111155cb0017b47c072a8662c54f28ad7c44223', seed=0xD84F2, cases=cases), indent=2) + '\n')
+Path(output).write_text(json.dumps(dict(source='gocassini 44cf097943c787d7df2e3df6f395ee0018c92daf', seed=0xD84F2, cases=cases), indent=2) + '\n')

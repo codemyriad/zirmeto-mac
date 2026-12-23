@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
 FOLDER=ROOT/'Components/BadgeLabels/Contract'
-COMMIT='dd06a62dc881034fed417b000f47004e577a3fb0'
+COMMIT='aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7'
 
 def verify_vector_copy():
     entries={entry['id']:entry for entry in json.loads((FOLDER/'strings.json').read_text())['entries']}

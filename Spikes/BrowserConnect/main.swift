@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import Darwin
-import CassiniBrowserSetup
+import ZirmetoBrowserSetup
 
 // Hosted-only runner uses the actual helper entitlements on this disposable
 // probe to verify exact ancestor grants do not grant profile contents access.
@@ -40,14 +40,14 @@ do {
     let home = URL(fileURLWithPath:CommandLine.arguments[1])
     let file = home.appendingPathComponent("Library/Application Support/Google/Chrome/NativeMessagingHosts/client-must-not-write")
     let connection = NSXPCConnection(serviceName:BrowserSetupInstallation.serviceName)
-    connection.remoteObjectInterface = NSXPCInterface(with:CassiniBrowserSetupService.self)
+    connection.remoteObjectInterface = NSXPCInterface(with:ZirmetoBrowserSetupService.self)
     let reply = Reply()
     connection.invalidationHandler = { reply.set(0,NSError(domain:"probe-invalidated",code:1)) }
     connection.resume()
-    guard let proxy = connection.remoteObjectProxyWithErrorHandler({ reply.set(0,$0 as NSError) }) as? CassiniBrowserSetupService else { throw BrowserSetupError.unavailable }
+    guard let proxy = connection.remoteObjectProxyWithErrorHandler({ reply.set(0,$0 as NSError) }) as? ZirmetoBrowserSetupService else { throw BrowserSetupError.unavailable }
     let contents = Bundle.main.bundleURL.appendingPathComponent("Contents")
-    let audio = try contents.appendingPathComponent("MacOS/cassini-browser-host").bookmarkData(options:[],includingResourceValuesForKeys:nil,relativeTo:nil)
-    let control = try contents.appendingPathComponent("MacOS/cassini-control-host").bookmarkData(options:[],includingResourceValuesForKeys:nil,relativeTo:nil)
+    let audio = try contents.appendingPathComponent("MacOS/zirmeto-browser-host").bookmarkData(options:[],includingResourceValuesForKeys:nil,relativeTo:nil)
+    let control = try contents.appendingPathComponent("MacOS/zirmeto-control-host").bookmarkData(options:[],includingResourceValuesForKeys:nil,relativeTo:nil)
     let wrong = try Bundle.main.executableURL!.bookmarkData(options:[],includingResourceValuesForKeys:nil,relativeTo:nil)
     let rejected = Reply()
     proxy.connect(audioHostBookmark:wrong,controlHostBookmark:control) { rejected.set($0,$1) }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Exercise the real allow-list and strict CLI parser without root or event posting.
-#define CASSINI_KEY_POLICY_TEST
+#define ZIRMETO_KEY_POLICY_TEST
 #include "keys.c"
 #include <assert.h>
 

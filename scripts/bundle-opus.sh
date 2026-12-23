@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 staging="$DERIVED_FILE_DIR/Opus"
-if [ -n "${CASSINI_CI_ASSETS:-}" ]; then
-    "${CASSINI_PYTHON:-python3}" "$SRCROOT/scripts/ci-products.py" stage-assets Opus "$staging"
+if [ -n "${ZIRMETO_CI_ASSETS:-}" ]; then
+    "${ZIRMETO_PYTHON:-python3}" "$SRCROOT/scripts/ci-products.py" stage-assets Opus "$staging"
 else
-    "${CASSINI_PYTHON:-python3}" "$SRCROOT/scripts/fetch-opus.py" --output "$staging"
+    "${ZIRMETO_PYTHON:-python3}" "$SRCROOT/scripts/fetch-opus.py" --output "$staging"
 fi
 destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Opus"
 frameworks="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
@@ -20,7 +20,7 @@ if [ "${CODE_SIGNING_ALLOWED:-NO}" = YES ]; then
     if [ "$identity" = - ]; then options=(--options 0 --timestamp=none); fi
     codesign --force --sign "$identity" "${options[@]}" "$library"
 fi
-"${CASSINI_PYTHON:-python3}" - "$destination" "$library" <<'PY'
+"${ZIRMETO_PYTHON:-python3}" - "$destination" "$library" <<'PY'
 import hashlib,json,sys
 from pathlib import Path
 folder,library=map(Path,sys.argv[1:])

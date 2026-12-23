@@ -5,11 +5,11 @@ The normative, cross-platform v1 contract now lives in
 raw-JSON vectors and the exact shared extension snapshot. See the
 [snapshot instructions](../browser-protocol/README.md) for SHA verification and adoption.
 
-Mac implementation: `Sources/CassiniRecording/BrowserProtocol.swift` and
-`Sources/cassini-browser-host/main.swift`. Native host ID: `io.codemyriad.cassini`.
+Mac implementation: `Sources/ZirmetoRecording/BrowserProtocol.swift` and
+`Sources/zirmeto-browser-host/main.swift`. Native host ID: `io.codemyriad.zirmeto`.
 The app-owned browser host and native recorder write independent `Recording-<UUID>` folders
-into the selected Library (initially `~/Music/Cassini`). The scoped in-app Connect action
+into the selected Library (initially `~/Music/Zirmeto`). The scoped in-app Connect action
 installs the fixed browser/control host pair. See [the companion implementation](browser-companion.md).
 
 Verification scope and hardware limitations are in the companion implementation notes.
-This raw recording-session format does not imply transcription or Cassini Opus export.
+This raw recording-session format does not imply transcription or Zirmeto Opus export.

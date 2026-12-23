@@ -4,13 +4,13 @@ import XCTest
 
 extension LibraryBoards {
     @MainActor func testIdleMenuPreferenceWindowlessSettingsAndDockReopen() async throws {
-        let app = try launch("first-run",fixture:"empty",extra:["--fixture-library-recording","-CassiniCaptureID",UUID().uuidString,"-CassiniBrowserCase","health-ready"])
+        let app = try launch("first-run",fixture:"empty",extra:["--fixture-library-recording","-ZirmetoCaptureID",UUID().uuidString,"-ZirmetoBrowserCase","health-ready"])
         defer { app.terminate() }
-        let library = app.windows["cassini-library-window"]
+        let library = app.windows["zirmeto-library-window"]
         XCTAssertTrue(waitForPresent(library,timeout:20),app.debugDescription)
         XCTAssertFalse(app.descendants(matching:.any)["idle-menu-bar"].exists)
         app.typeKey(",",modifierFlags:.command)
-        let settings = app.windows["cassini-settings-window"]
+        let settings = app.windows["zirmeto-settings-window"]
         let show = settings.descendants(matching:.any).matching(identifier:"settings-show-menu-bar").matching(NSPredicate(format:"value != nil")).firstMatch
         let auto = settings.descendants(matching:.any).matching(identifier:"settings-auto-record").matching(NSPredicate(format:"value != nil")).firstMatch
         XCTAssertTrue(waitForPresent(show,timeout:10),app.debugDescription)
@@ -33,14 +33,14 @@ extension LibraryBoards {
         XCTAssertTrue(waitForPresent(app.buttons["idle-menu-open"],timeout:5))
         // LaunchServices sends the same reopen event as clicking the Dock icon,
         // unlike XCUIApplication.activate(), which only activates the process.
-        let bundle = try XCTUnwrap(NSRunningApplication.runningApplications(withBundleIdentifier:"io.codemyriad.cassini").first?.bundleURL)
+        let bundle = try XCTUnwrap(NSRunningApplication.runningApplications(withBundleIdentifier:"io.codemyriad.zirmeto").first?.bundleURL)
         try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void,Error>) in
             NSWorkspace.shared.openApplication(at:bundle,configuration:NSWorkspace.OpenConfiguration()) { _,error in
                 if let error { reply.resume(throwing:error) } else { reply.resume() }
             }
         }
         XCTAssertTrue(waitForPresent(library,timeout:10),app.debugDescription)
-        XCTAssertEqual(app.windows.matching(identifier:"cassini-library-window").count,1)
+        XCTAssertEqual(app.windows.matching(identifier:"zirmeto-library-window").count,1)
         // Dock reopen may leave the already-expanded status popup in place.
         // Clicking its label again would close it instead of opening Settings.
         if !app.buttons["idle-menu-settings"].exists { idle.click() }
@@ -66,12 +66,12 @@ extension LibraryBoards {
     }
 
     @MainActor func testWindowlessRecordingMenuQuitSavesEvenWithIdleItemHidden() throws {
-        let app = try launch("first-run",fixture:"empty",extra:["--fixture-library-recording","-CassiniCaptureID",UUID().uuidString,"-CassiniBrowserCase","health-ready"])
+        let app = try launch("first-run",fixture:"empty",extra:["--fixture-library-recording","-ZirmetoCaptureID",UUID().uuidString,"-ZirmetoBrowserCase","health-ready"])
         defer { app.terminate() }
-        let library = app.windows["cassini-library-window"]
+        let library = app.windows["zirmeto-library-window"]
         XCTAssertTrue(waitForPresent(library,timeout:20))
         app.typeKey(",",modifierFlags:.command)
-        let settings = app.windows["cassini-settings-window"]
+        let settings = app.windows["zirmeto-settings-window"]
         let show = settings.descendants(matching:.any).matching(identifier:"settings-show-menu-bar").matching(NSPredicate(format:"value != nil")).firstMatch
         XCTAssertTrue(waitForPresent(show,timeout:10))
         let auto = settings.descendants(matching:.any).matching(identifier:"settings-auto-record").matching(NSPredicate(format:"value != nil")).firstMatch
@@ -90,7 +90,7 @@ extension LibraryBoards {
         XCTAssertTrue(waitForPresent(app.buttons["recording-menu-quit"],timeout:5))
         backgroundClick(app.buttons["recording-menu-quit"],through:finder)
         XCTAssertTrue(waitForPresent(library.sheets.buttons["Stop and keep it"],timeout:10))
-        waitForWindowless { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "io.codemyriad.cassini" }
+        waitForWindowless { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "io.codemyriad.zirmeto" }
         app.typeKey(.escape,modifierFlags:[])
         waitForWindowless { !library.sheets.firstMatch.exists }
         app.typeKey("q",modifierFlags:.command)
@@ -108,14 +108,14 @@ extension LibraryBoards {
         app.buttons["recording-menu-settings"].click()
         XCTAssertTrue(waitForPresent(show,timeout:10)); XCTAssertEqual(String(describing:try XCTUnwrap(show.value)),"0")
         settings.buttons["_XCUI:CloseWindow"].click()
-        // Target coordinates through Finder so XCTest cannot activate Cassini
+        // Target coordinates through Finder so XCTest cannot activate Zirmeto
         // for us before the product's menu action does so.
         finder.activate();backgroundClick(status,through:finder)
         XCTAssertTrue(waitForPresent(app.buttons["recording-menu-quit"],timeout:5))
         backgroundClick(app.buttons["recording-menu-quit"],through:finder)
         let keep = app.dialogs.firstMatch.buttons["Stop and keep it"]
         XCTAssertTrue(waitForPresent(keep,timeout:10),app.debugDescription)
-        waitForWindowless { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "io.codemyriad.cassini" }
+        waitForWindowless { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "io.codemyriad.zirmeto" }
         XCTAssertFalse(library.exists,"Windowless Quit presents its own dialog, not a sheet on a disappearing menu")
         app.typeKey(.escape,modifierFlags:[])
         waitForWindowless { !keep.exists }
@@ -124,7 +124,7 @@ extension LibraryBoards {
         XCTAssertTrue(waitForPresent(app.buttons["recording-menu-quit"],timeout:5))
         backgroundClick(app.buttons["recording-menu-quit"],through:finder)
         XCTAssertTrue(waitForPresent(keep,timeout:10))
-        waitForWindowless { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "io.codemyriad.cassini" }
+        waitForWindowless { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "io.codemyriad.zirmeto" }
         app.typeKey(.return,modifierFlags:[])
         waitForWindowless { app.state == .notRunning }
         let saved = try XCTUnwrap(JSONSerialization.jsonObject(with:Data(contentsOf:folder.appendingPathComponent("session.json"))) as? [String:Any])
@@ -139,11 +139,11 @@ extension LibraryBoards {
     }
 
     @MainActor func testColdWindowlessRelaunchOpensFromDockAndBothMenus() async throws {
-        let app=try launch("first-run",fixture:"empty",extra:["--fixture-library-recording","-CassiniCaptureID",UUID().uuidString,"-CassiniBrowserCase","health-ready"])
+        let app=try launch("first-run",fixture:"empty",extra:["--fixture-library-recording","-ZirmetoCaptureID",UUID().uuidString,"-ZirmetoBrowserCase","health-ready"])
         defer { app.terminate() }
-        let library=app.windows["cassini-library-window"]
+        let library=app.windows["zirmeto-library-window"]
         app.typeKey(",",modifierFlags:.command)
-        let settings=app.windows["cassini-settings-window"]
+        let settings=app.windows["zirmeto-settings-window"]
         let auto=settings.descendants(matching:.any).matching(identifier:"settings-auto-record").matching(NSPredicate(format:"value != nil")).firstMatch
         XCTAssertTrue(waitForPresent(auto,timeout:10));auto.click()
         settings.buttons["_XCUI:CloseWindow"].click();library.buttons["_XCUI:CloseWindow"].click()
@@ -159,7 +159,7 @@ extension LibraryBoards {
             if route == "dock" { try await dockReopen(app) }
             else { idle.click();app.buttons["idle-menu-open"].click() }
             XCTAssertTrue(waitForPresent(library,timeout:15),app.debugDescription)
-            XCTAssertEqual(app.windows.matching(identifier:"cassini-library-window").count,1)
+            XCTAssertEqual(app.windows.matching(identifier:"zirmeto-library-window").count,1)
             library.buttons["_XCUI:CloseWindow"].click()
             waitForWindowless { !library.exists }
             idle.click();app.buttons["idle-menu-quit"].click();waitForWindowless { app.state == .notRunning }
@@ -180,7 +180,7 @@ extension LibraryBoards {
         let windowMenu=app.menuBars.menuBarItems["Window"]
         XCTAssertTrue(waitForPresent(windowMenu,timeout:15),app.debugDescription)
         windowMenu.click()
-        XCTAssertTrue(waitForPresent(app.menuItems["Cassini talk"],timeout:10),app.debugDescription)
+        XCTAssertTrue(waitForPresent(app.menuItems["Zirmeto"],timeout:10),app.debugDescription)
         app.typeKey(.escape,modifierFlags:[])
         XCTAssertFalse(idle.exists);XCTAssertFalse(library.exists)
         try await dockReopen(app)
@@ -202,11 +202,11 @@ extension LibraryBoards {
     }
 
     @MainActor func testInsertedIdleMenuTracksRecordingStartAndStop() throws {
-        let app=try launch("first-run",fixture:"empty",extra:["--fixture-library-recording","-CassiniCaptureID",UUID().uuidString,"-CassiniBrowserCase","health-ready"])
+        let app=try launch("first-run",fixture:"empty",extra:["--fixture-library-recording","-ZirmetoCaptureID",UUID().uuidString,"-ZirmetoBrowserCase","health-ready"])
         defer { app.terminate() }
-        let library=app.windows["cassini-library-window"]
+        let library=app.windows["zirmeto-library-window"]
         app.typeKey(",",modifierFlags:.command)
-        let settings=app.windows["cassini-settings-window"]
+        let settings=app.windows["zirmeto-settings-window"]
         let auto=settings.descendants(matching:.any).matching(identifier:"settings-auto-record").matching(NSPredicate(format:"value != nil")).firstMatch
         XCTAssertTrue(auto.waitForExistence(timeout:10));auto.click()
         settings.buttons["_XCUI:CloseWindow"].click()
@@ -227,7 +227,7 @@ extension LibraryBoards {
 
     @MainActor func testDockReopenKeepsMinimizedMeetingAndSearchState() async throws {
         let app=try launch("meeting",fixture:"main");defer { app.terminate() }
-        let window=app.windows["cassini-library-window"]
+        let window=app.windows["zirmeto-library-window"]
         XCTAssertTrue(window.buttons["meeting-find-button"].firstMatch.waitForExistence(timeout:15))
         window.buttons["_XCUI:MinimizeWindow"].click()
         try await dockReopen(app)
@@ -244,9 +244,9 @@ extension LibraryBoards {
     }
 
     @MainActor private func dockReopen(_ app:XCUIApplication) async throws {
-        let running=try XCTUnwrap(NSRunningApplication.runningApplications(withBundleIdentifier:"io.codemyriad.cassini").first)
-        // The Dock labels the bundle by its Finder name: "Cassini" for the developer
-        // Cassini.app, "Cassini talk" for the shipped one, while localizedName is always the
+        let running=try XCTUnwrap(NSRunningApplication.runningApplications(withBundleIdentifier:"io.codemyriad.zirmeto").first)
+        // The Dock labels the bundle by its Finder name: "Zirmeto" for the developer
+        // Zirmeto.app, "Zirmeto" for the shipped one, while localizedName is always the
         // display name. Accept any of them.
         let names=Set([running.localizedName,running.bundleURL.map { FileManager.default.displayName(atPath:$0.path) },
                        running.bundleURL?.deletingPathExtension().lastPathComponent].compactMap { $0 })

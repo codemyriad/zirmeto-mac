@@ -13,9 +13,9 @@ ffmpeg -v error -f lavfi -i sine=frequency=880:sample_rate=16000:duration=1 -c:a
 ```
 
 `tone-opus.opus` is one second of 660 Hz audio encoded with ffmpeg/libopus at
-48 kHz, then wrapped with cassini-format/tools/cassini-pack.py using title
+48 kHz, then wrapped with zirmeto-format/tools/cassini-pack.py using title
 `tone-opus`, created-at `2026-09-01T00:00:00Z` and an empty word transcript
-(`{"speakers": [], "items": []}`). It covers portable Cassini import.
+(`{"speakers": [], "items": []}`). It covers portable Zirmeto import.
 
 `LibraryBoards.testQAImportFormatsThroughOpenPanel` opens each format through
 the native picker in a fresh private fixture Library. `tone-batch.wav` has a

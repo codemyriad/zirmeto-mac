@@ -1,12 +1,12 @@
 {
   "repository": "codemyriad/cassini-ux",
   "branch": "main",
-  "commit": "c28b72461c7317ea0a4684183cb9103626aabf17",
-  "note": "Vendored copies; never edit them here. Change cassini-ux first, then bump this pin (python3 tools/brand-tokens.py --write after copying).",
+  "commit": "ccae1d24579680fada07497f77f8017c1a8d01f0",
+  "note": "Vendored copies. Update upstream first, then regenerate with python3 tools/brand-tokens.py --write.",
   "files": {
     "brand/tokens.json": {
       "path": "ux/brand/tokens.json",
-      "sha256": "9d3d10d88db5d86d18a1cd099df36ca1c00234344fa383d28283992b734c6358"
+      "sha256": "c8feb7fb930be765a7faad8f105d6008e40508356382d12458441a4aee674bb7"
     },
     "brand/mark/saturn-nav.svg": {
       "path": "extension/brand/saturn-nav.svg",
@@ -14,7 +14,7 @@
     },
     "strings/strings.json": {
       "path": "ux/strings/strings.json",
-      "sha256": "06c869c175085b80cbdb8acb00c007d641fe7217724f5a9aa03d88ed8741c3a3"
+      "sha256": "0e29554ac503e4afaab7de9e14c4dde2ad403f1315e7b1e0e298b542114c91fe"
     }
   }
 }

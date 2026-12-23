@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Verify vendored brand/tokens.json pin, generated CassiniTokens.swift parity, and zero stray colour literals."""
+"""Verify vendored brand/tokens.json pin, generated ZirmetoTokens.swift parity, and zero stray colour literals."""
 from __future__ import annotations
 
 import base64
@@ -84,18 +84,18 @@ def _verify_upstream_gh(commit: str, raw_tokens: bytes) -> None:
 
 
 def _scan_colour_literals(root: Path, allow_pre_w1_compat: bool) -> None:
-    allowed_rel = {'Cassini/Theme/CassiniTokens.swift'}
+    allowed_rel = {'Zirmeto/Theme/ZirmetoTokens.swift'}
     if allow_pre_w1_compat:
-        allowed_rel.update({'Cassini/Theme/CassiniTheme.swift', 'Cassini/Resources/Cassini.html'})
+        allowed_rel.update({'Zirmeto/Theme/ZirmetoTheme.swift', 'Zirmeto/Resources/Zirmeto.html'})
 
     skip_prefixes = (
-        'Sources/CassiniZstd/upstream/',
-        'Cassini/Resources/Licenses/',
-        'Cassini/Resources/Brand/',
-        'Cassini/Resources/UX/',
+        'Sources/ZirmetoZstd/upstream/',
+        'Zirmeto/Resources/Licenses/',
+        'Zirmeto/Resources/Brand/',
+        'Zirmeto/Resources/UX/',
     )
 
-    for folder_name in ('Cassini', 'Sources'):
+    for folder_name in ('Zirmeto', 'Sources'):
         folder = root / folder_name
         if not folder.is_dir():
             continue
@@ -114,16 +114,16 @@ def _scan_colour_literals(root: Path, allow_pre_w1_compat: bool) -> None:
                     match = rx.search(code)
                     if match:
                         raise ValueError(
-                            f'Forbidden {kind} {match.group(0)!r} outside CassiniTokens.swift at {rel}:{lineno}'
+                            f'Forbidden {kind} {match.group(0)!r} outside ZirmetoTokens.swift at {rel}:{lineno}'
                         )
 
 
 def verify(root: Path = ROOT) -> int:
-    brand_dir = root / 'Cassini/Resources/Brand'
+    brand_dir = root / 'Zirmeto/Resources/Brand'
     tokens_path = brand_dir / 'tokens.json'
     upstream_path = brand_dir / 'UPSTREAM.json'
-    swift_path = root / 'Cassini/Theme/CassiniTokens.swift'
-    theme_path = root / 'Cassini/Theme/CassiniTheme.swift'
+    swift_path = root / 'Zirmeto/Theme/ZirmetoTokens.swift'
+    theme_path = root / 'Zirmeto/Theme/ZirmetoTheme.swift'
 
     if not tokens_path.is_file():
         raise ValueError(f'Missing vendored token file: {tokens_path}')
@@ -150,8 +150,8 @@ def verify(root: Path = ROOT) -> int:
     if not marks_pin_path.is_file():
         raise ValueError(f'Missing brand marks pin file: {marks_pin_path}')
     marks_pin = json.loads(marks_pin_path.read_text(encoding='utf-8'))
-    if marks_pin.get('cassiniUxCommit') != commit:
-        raise ValueError(f'marks-UPSTREAM.json cassiniUxCommit must equal {commit}')
+    if marks_pin.get('zirmetoUxCommit') != commit:
+        raise ValueError(f'marks-UPSTREAM.json zirmetoUxCommit must equal {commit}')
     expected_marks = {'saturn-nav.svg', 'saturn-mid.svg', 'saturn-full.svg', 'mark-flat.svg'}
     files_map = marks_pin.get('files', {})
     if set(files_map) != expected_marks:
@@ -165,7 +165,7 @@ def verify(root: Path = ROOT) -> int:
         if mark_sha != mark_info.get('sha256', '').lower():
             raise ValueError(f'{mark_name} SHA-256 mismatch: got {mark_sha}, marks-UPSTREAM.json has {mark_info.get("sha256")}')
 
-    if os.environ.get('CASSINI_VERIFY_UPSTREAM_GH') == '1':
+    if os.environ.get('ZIRMETO_VERIFY_UPSTREAM_GH') == '1':
         _verify_upstream_gh(commit, raw_tokens)
 
     token_doc = json.loads(raw_tokens.decode('utf-8'))
@@ -177,9 +177,9 @@ def verify(root: Path = ROOT) -> int:
     swift_text = swift_path.read_text(encoding='utf-8')
     header_lines = '\n'.join(swift_text.splitlines()[:8])
     if commit not in header_lines:
-        raise ValueError(f'CassiniTokens.swift header must name cassini-ux commit {commit}')
+        raise ValueError(f'ZirmetoTokens.swift header must name cassini-ux commit {commit}')
     if f'static let upstreamCommit = "{commit}"' not in swift_text:
-        raise ValueError(f'CassiniTokens.upstreamCommit must equal {commit}')
+        raise ValueError(f'ZirmetoTokens.upstreamCommit must equal {commit}')
 
     active_tokens: dict[str, tuple[str, str]] = {}
     base_active_count = 0
@@ -199,20 +199,20 @@ def verify(root: Path = ROOT) -> int:
             else:
                 forbidden_tokens.add(token_id)
 
-    if base_active_count != 53:
-        raise ValueError(f'Expected 53 active colours in tokens block, got {base_active_count}')
+    if base_active_count != 54:
+        raise ValueError(f'Expected 54 active colours in tokens block, got {base_active_count}')
 
     parsed_entries: dict[str, tuple[str, str, str, str]] = {}
     for prop_prefix, token_id, swift_name, light, dark in ENTRY_RE.findall(swift_text):
         if token_id in parsed_entries:
-            raise ValueError(f'Duplicate token entry in CassiniTokens.swift: {token_id}')
+            raise ValueError(f'Duplicate token entry in ZirmetoTokens.swift: {token_id}')
         if prop_prefix != swift_name:
             raise ValueError(f'Entry constant {prop_prefix}Entry must match swiftName {swift_name}')
         parsed_entries[token_id] = (swift_name, light.upper(), dark.upper(), prop_prefix)
 
     for forbidden in sorted(forbidden_tokens):
         if forbidden in parsed_entries:
-            raise ValueError(f'Non-active token {forbidden!r} must not appear in CassiniTokens.swift')
+            raise ValueError(f'Non-active token {forbidden!r} must not appear in ZirmetoTokens.swift')
 
     missing = sorted(set(active_tokens) - set(parsed_entries))
     extra = sorted(set(parsed_entries) - set(active_tokens))
@@ -227,35 +227,35 @@ def verify(root: Path = ROOT) -> int:
         if (got_light, got_dark) != (want_light, want_dark):
             raise ValueError(
                 f'Token {token_id!r} drift: tokens.json=({want_light}, {want_dark}) '
-                f'vs CassiniTokens.swift=({got_light}, {got_dark})'
+                f'vs ZirmetoTokens.swift=({got_light}, {got_dark})'
             )
         if not re.search(rf'static let {re.escape(swift_name)}\s*=\s*{re.escape(prop_prefix)}Entry\.nsColor\b', swift_text):
-            raise ValueError(f'Missing NSColor accessor CassiniTokens.ns.{swift_name}')
+            raise ValueError(f'Missing NSColor accessor ZirmetoTokens.ns.{swift_name}')
         if not re.search(rf'static let {re.escape(swift_name)}\s*=\s*{re.escape(prop_prefix)}Entry\.color\b', swift_text):
-            raise ValueError(f'Missing Color accessor CassiniTokens.{swift_name}')
+            raise ValueError(f'Missing Color accessor ZirmetoTokens.{swift_name}')
 
     expected_swift_text = render_swift(root)
     if swift_text != expected_swift_text:
         raise ValueError(
-            'CassiniTokens.swift differs from scripts/generate-brand-tokens.py output; '
+            'ZirmetoTokens.swift differs from scripts/generate-brand-tokens.py output; '
             'regenerate instead of editing by hand'
         )
 
     theme_text = theme_path.read_text(encoding='utf-8')
     unapplied_match = UNAPPLIED_RE.search(theme_text)
     if not unapplied_match:
-        raise ValueError('Missing `static let unappliedDecidedTokens: Set<String>` in CassiniTheme.swift')
+        raise ValueError('Missing `static let unappliedDecidedTokens: Set<String>` in ZirmetoTheme.swift')
     unapplied_ids = set(re.findall(r'"([^"]+)"', unapplied_match.group(1)))
     unknown_unapplied = sorted(unapplied_ids - set(active_tokens))
     if unknown_unapplied:
-        raise ValueError(f'Unknown token IDs in CassiniTheme.unappliedDecidedTokens: {unknown_unapplied}')
+        raise ValueError(f'Unknown token IDs in ZirmetoTheme.unappliedDecidedTokens: {unknown_unapplied}')
 
     for token_id in sorted(set(active_tokens) - unapplied_ids):
         swift_name = camel_case(token_id)
-        ref_re = re.compile(rf'\bCassiniTokens\.(?:ns\.)?{re.escape(swift_name)}(?:Entry)?\b')
+        ref_re = re.compile(rf'\bZirmetoTokens\.(?:ns\.)?{re.escape(swift_name)}(?:Entry)?\b')
         if not ref_re.search(theme_text):
             raise ValueError(
-                f'Active token {token_id!r} is not in unappliedDecidedTokens and is not wired in CassiniTheme.swift'
+                f'Active token {token_id!r} is not in unappliedDecidedTokens and is not wired in ZirmetoTheme.swift'
             )
 
     _scan_colour_literals(root, allow_pre_w1_compat=bool(unapplied_ids))

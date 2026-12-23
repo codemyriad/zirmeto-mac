@@ -14,13 +14,16 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location('publish_release', ROOT/'scripts/publish-release.py')
 publish = importlib.util.module_from_spec(spec); spec.loader.exec_module(publish)
-SITE = 'https://cassini.talk/download/mac'
+SITE = 'https://zirmeto.talk/download/mac'
 
 
 def feed(version, build):
     return ('<?xml version="1.0" encoding="utf-8"?><!-- sparkle-sign-warning: --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">'
-            '<channel><item><title>Cassini talk '+version+'</title><sparkle:version>'+str(build)+'</sparkle:version><sparkle:shortVersionString>'+version+
-            '</sparkle:shortVersionString><enclosure url="'+SITE+'/Cassini-talk-'+version+'.dmg" length="3"/></item></channel></rss>'
+            '<channel><item><title>Zirmeto '+version+'</title><sparkle:version>'+str(build)+'</sparkle:version><sparkle:shortVersionString>'+version+
+            '</sparkle:shortVersionString><sparkle:minimumUpdateVersion>16</sparkle:minimumUpdateVersion><enclosure url="'+SITE+'/Zirmeto-'+version+'.dmg" length="3"/></item>'
+            '<item><sparkle:version>16</sparkle:version><sparkle:shortVersionString>'+version+'</sparkle:shortVersionString>'
+            '<link>'+SITE+'/</link><sparkle:informationalUpdate><sparkle:belowVersion>16</sparkle:belowVersion>'
+            '</sparkle:informationalUpdate></item></channel></rss>'
             '<!-- sparkle-signatures:\nedSignature: x\nlength: 1\n-->').encode()
 
 
@@ -33,7 +36,7 @@ class FakeRunner:
         failed = self.fail_on is not None and self.fail_on in command
         stdout = ''
         if command[4] == 'lsf':
-            stdout = ''.join(name+'\n' for name in ['Cassini-talk.dmg', *self.listing]) + ('appcast.xml\n' if self.deployed is not None else '')
+            stdout = ''.join(name+'\n' for name in ['Zirmeto.dmg', *self.listing]) + ('appcast.xml\n' if self.deployed is not None else '')
         elif command[4] == 'cat':
             stdout = self.deployed if kwargs.get('text') is False else self.deployed.decode()
         return subprocess.CompletedProcess(command, 1 if failed else 0, stdout, '')
@@ -44,18 +47,18 @@ class FakeRunner:
 
 def release_dir(root, base=SITE, version='0.1.2', build=12):
     output = root/'release'; (output/'notes').mkdir(parents=True)
-    files = {'Cassini-talk-'+version+'.dmg': b'dmg', 'Cassini-talk.dmg': b'dmg', 'appcast.xml': feed(version, build), 'notes/'+version+'.html': b'<p/>'}
+    files = {'Zirmeto-'+version+'.dmg': b'dmg', 'Zirmeto.dmg': b'dmg', 'appcast.xml': feed(version, build), 'notes/'+version+'.html': b'<p/>'}
     for name, data in files.items():
         (output/name).write_bytes(data)
     sums = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
     (output/'SHA256SUMS').write_text(''.join(d+'  '+n+'\n' for n, d in sums.items()))
-    steps = [dict(action='upload', file='Cassini-talk-'+version+'.dmg', url=base+'/Cassini-talk-'+version+'.dmg', overwrite=False),
-        dict(action='verifyHTTPS', url=base+'/Cassini-talk-'+version+'.dmg', bytes=3, sha256=sums['Cassini-talk.dmg'], edSignature='sig'),
-        dict(action='upload', file='Cassini-talk.dmg', url=base+'/Cassini-talk.dmg', overwrite=True),
+    steps = [dict(action='upload', file='Zirmeto-'+version+'.dmg', url=base+'/Zirmeto-'+version+'.dmg', overwrite=False),
+        dict(action='verifyHTTPS', url=base+'/Zirmeto-'+version+'.dmg', bytes=3, sha256=sums['Zirmeto.dmg'], edSignature='sig'),
+        dict(action='upload', file='Zirmeto.dmg', url=base+'/Zirmeto.dmg', overwrite=True),
         dict(action='upload', file='notes/'+version+'.html', url=base+'/notes/'+version+'.html', overwrite=False),
-        dict(action='upload', file='appcast.xml', url=base+'/appcast.xml', overwrite=True)]
+        dict(action='upload', file='appcast.xml', url=publish.FEED_URL, overwrite=True)]
     (output/'publication.json').write_text(json.dumps(dict(version=version, baseURL=base, steps=steps)))
-    (output/'release.json').write_text(json.dumps(dict(version=version, build=build, baseURL=base, notarized=True, bytes=3, sha256=sums['Cassini-talk.dmg'])))
+    (output/'release.json').write_text(json.dumps(dict(version=version, build=build, baseURL=base, notarized=True, bytes=3, sha256=sums['Zirmeto.dmg'])))
     return output, sums
 
 
@@ -70,8 +73,8 @@ class PublishTests(unittest.TestCase):
             output, _ = release_dir(Path(temporary)); runner = FakeRunner()
             publish.publish(output, runner=runner, log=lambda _: None, env=Path('/nonexistent/r2.env'))
             rclone = [call[4:] for call in runner.copies]
-            self.assertEqual([args[2] for args in rclone], ['cassinitalk:cassini-talk/download/mac/Cassini-talk-0.1.2.dmg',
-                'cassinitalk:cassini-talk/download/mac/Cassini-talk.dmg', 'cassinitalk:cassini-talk/download/mac/notes/0.1.2.html',
+            self.assertEqual([args[2] for args in rclone], ['cassinitalk:cassini-talk/download/mac/Zirmeto-0.1.2.dmg',
+                'cassinitalk:cassini-talk/download/mac/Zirmeto.dmg', 'cassinitalk:cassini-talk/download/mac/notes/0.1.2.html',
                 'cassinitalk:cassini-talk/download/mac/appcast.xml'])
             self.assertTrue(all(args[0] == 'copyto' and '--dry-run' in args for args in rclone))
             self.assertIn('--immutable', rclone[0]); self.assertIn('--immutable', rclone[2])
@@ -84,7 +87,7 @@ class PublishTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             output, sums = release_dir(Path(temporary)); runner = FakeRunner(); order = []
             def verify(_):
-                order.append('verify'); return dict(bytes=3, sha256=sums['Cassini-talk.dmg'], edSignatureVerified=True)
+                order.append('verify'); return dict(bytes=3, sha256=sums['Zirmeto.dmg'], edSignatureVerified=True)
             publish.publish(output, dry_run=False, runner=lambda c, **k: (c[4] == 'copyto' and order.append(c[-1] if '--immutable' not in c else c[-2]), runner(c, **k))[1],
                             verify=verify, log=lambda _: None)
             self.assertEqual(order[1], 'verify')
@@ -103,22 +106,36 @@ class PublishTests(unittest.TestCase):
     def testAnRcloneFailureStopsThePlan(self):
         with tempfile.TemporaryDirectory() as temporary:
             output, _ = release_dir(Path(temporary))
-            runner = FakeRunner(fail_on='cassinitalk:cassini-talk/download/mac/Cassini-talk-0.1.2.dmg')
+            runner = FakeRunner(fail_on='cassinitalk:cassini-talk/download/mac/Zirmeto-0.1.2.dmg')
             with self.assertRaises(RuntimeError):
                 publish.publish(output, runner=runner, log=lambda _: None)
             self.assertEqual(len(runner.copies), 1)
 
     def testOnlyTheMacPrefixIsReachable(self):
         self.assertEqual(publish.bucket_key(SITE+'/appcast.xml'), 'download/mac/appcast.xml')
-        for url in ['https://cassini.talk/index.html', 'https://cassini.talk/404.html', 'http://cassini.talk/download/mac/appcast.xml',
+        for url in ['https://zirmeto.talk/index.html', 'https://zirmeto.talk/404.html', 'http://zirmeto.talk/download/mac/appcast.xml',
                     SITE, SITE+'/', SITE+'/../index.html', SITE+'/notes/../../index.html', SITE+'/a//b', SITE+'x/appcast.xml',
-                    'https://cassini.talk.example/download/mac/appcast.xml', SITE+'/appcast.xml?x=1']:
+                    'https://zirmeto.talk.example/download/mac/appcast.xml', SITE+'/appcast.xml?x=1']:
             with self.subTest(url=url), self.assertRaises(ValueError):
                 publish.bucket_key(url)
         for arguments in [['sync', 'a', 'cassinitalk:cassini-talk/download/mac/'], ['delete', 'cassinitalk:cassini-talk/download/mac/x'],
                           ['purge', 'cassinitalk:cassini-talk/'], ['copyto', 'a', 'cassinitalk:cassini-talk/index.html']]:
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 publish.rclone(arguments, runner=FakeRunner())
+
+    def testMissingManualTransitionBlocksUploads(self):
+        self.assertEqual(publish.ENV, Path.home()/'.config/cassini-talk/r2.env')
+        self.assertEqual(publish.bucket_key('https://cassini.talk/download/mac/appcast.xml'), 'download/mac/appcast.xml')
+        with tempfile.TemporaryDirectory() as temporary:
+            output, sums = release_dir(Path(temporary))
+            path = output/'appcast.xml'
+            path.write_bytes(path.read_bytes().replace(b'informationalUpdate', b'other'))
+            sums[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            (output/'SHA256SUMS').write_text(''.join(d+'  '+n+'\n' for n,d in sums.items()))
+            runner = FakeRunner()
+            with self.assertRaisesRegex(ValueError, 'manual transition'):
+                publish.publish(output, runner=runner, log=lambda _: None)
+            self.assertEqual(runner.calls, [])
 
     def testAReleaseForAnotherBaseOrWithChangedBytesIsRefused(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -164,7 +181,7 @@ class PublishTests(unittest.TestCase):
             publish.publish(output, runner=runner, log=messages.append)
             self.assertIn('byte-identical', messages[0]); self.assertEqual(len(runner.copies), 4)
             # Same version and build but different feed bytes is not a retry.
-            self.assertRefusedBeforeAnyUpload(output, feed('0.1.0', 9).replace(b'Cassini talk', b'Cassini  talk'), 'build must be higher')
+            self.assertRefusedBeforeAnyUpload(output, feed('0.1.0', 9).replace(b'Zirmeto', b'Zirmeto  talk'), 'build must be higher')
 
     def testANewerReleaseOrTheFirstOneIsAllowed(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -205,16 +222,16 @@ class PublishTests(unittest.TestCase):
 
     def testANewerVersionedDMGInTheBucketBlocksAnOlderRelease(self):
         # A publish of 0.1.2 stopped after the latest copy, before the appcast: no feed yet,
-        # but publishing 0.1.1 now would roll Cassini-talk.dmg back.
+        # but publishing 0.1.1 now would roll Zirmeto.dmg back.
         with tempfile.TemporaryDirectory() as temporary:
             output, _ = release_dir(Path(temporary), version='0.1.1', build=11)
-            for deployed in [None, feed('0.1.0', 9)]:
-                runner = FakeRunner(deployed=deployed, listing=['Cassini-talk-0.1.2.dmg', 'Cassini-talk-0.1.0.dmg'])
-                with self.subTest(deployed=deployed), self.assertRaisesRegex(ValueError, 'newer Cassini-talk-0.1.2.dmg'):
+            for deployed, name in [(None, 'Zirmeto'), (feed('0.1.0', 9), 'Cassini-talk')]:
+                runner = FakeRunner(deployed=deployed, listing=[name+'-0.1.2.dmg', 'Zirmeto-0.1.0.dmg'])
+                with self.subTest(deployed=deployed), self.assertRaisesRegex(ValueError, 'newer DMG for 0.1.2'):
                     publish.publish(output, runner=runner, log=lambda _: None)
                 self.assertEqual(runner.copies, [])
             # Retrying the same version, or a newer one, is not blocked by it.
-            runner = FakeRunner(deployed=feed('0.1.0', 9), listing=['Cassini-talk-0.1.1.dmg', 'Cassini-talk-0.1.0.dmg'])
+            runner = FakeRunner(deployed=feed('0.1.0', 9), listing=['Zirmeto-0.1.1.dmg', 'Zirmeto-0.1.0.dmg'])
             publish.publish(output, runner=runner, log=lambda _: None)
             self.assertEqual(len(runner.copies), 4)
 
@@ -226,11 +243,11 @@ class PublishTests(unittest.TestCase):
                 fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 with self.assertRaisesRegex(RuntimeError, 'Another publish holds'):
                     publish.publish(output, dry_run=False, runner=runner, log=lambda _: None,
-                                    verify=lambda _: dict(bytes=3, sha256=sums['Cassini-talk.dmg'], edSignatureVerified=True))
+                                    verify=lambda _: dict(bytes=3, sha256=sums['Zirmeto.dmg'], edSignatureVerified=True))
             self.assertEqual(runner.calls, [])
             # Released: the same publish runs.
             publish.publish(output, dry_run=False, runner=runner, log=lambda _: None,
-                            verify=lambda _: dict(bytes=3, sha256=sums['Cassini-talk.dmg'], edSignatureVerified=True))
+                            verify=lambda _: dict(bytes=3, sha256=sums['Zirmeto.dmg'], edSignatureVerified=True))
             self.assertEqual(len(runner.copies), 4)
 
     def testAFeedChangedDuringThePublishAbortsBeforeTheFeedUpload(self):
@@ -240,7 +257,7 @@ class PublishTests(unittest.TestCase):
             def verify(_):
                 # A concurrent publisher deploys 0.1.2 (11) while this one is between steps.
                 runner.deployed = feed('0.1.2', 11)
-                return dict(bytes=3, sha256=sums['Cassini-talk.dmg'], edSignatureVerified=True)
+                return dict(bytes=3, sha256=sums['Zirmeto.dmg'], edSignatureVerified=True)
             with self.assertRaisesRegex(RuntimeError, 'changed during this publish'):
                 publish.publish(output, dry_run=False, runner=runner, log=lambda _: None, verify=verify)
             uploaded = [call[6] for call in runner.copies]

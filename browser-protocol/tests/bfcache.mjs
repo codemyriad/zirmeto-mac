@@ -1,3 +1,4 @@
+import {enableFixtureSite} from './support/enable-fixture-site.mjs';
 // Real BFCache navigation with the shipped hook/relay/worker. No fake lifecycle
 // events, RTC objects or discovery messages. The retained case uses private
 // native hosts and generated peers; no installed host or real device is used.
@@ -22,9 +23,9 @@ for(const mode of modes) {
 assert.ok(['idle','retained'].includes(mode));
 const retained=mode==='retained';
 assert.ok(!retained||process.platform==='linux','retained native BFCache proof needs private Linux profile manifests');
-const temporary=await mkdtemp(path.join(os.tmpdir(),'cassini-bfcache-'));
+const temporary=await mkdtemp(path.join(os.tmpdir(),'zirmeto-bfcache-'));
 const extension=path.join(temporary,'extension');
-await cp(path.resolve(process.env.CASSINI_TEST_EXTENSION||path.join(root,'extension')),extension,{recursive:true});
+await cp(path.resolve(process.env.ZIRMETO_TEST_EXTENSION||path.join(root,'extension')),extension,{recursive:true});
 const manifestPath=path.join(extension,'manifest.json'),manifest=JSON.parse(await readFile(manifestPath,'utf8'));
 const {publicKey}=generateKeyPairSync('rsa',{modulusLength:2048}),key=publicKey.export({type:'spki',format:'der'});
 manifest.key=key.toString('base64');await writeFile(manifestPath,JSON.stringify(manifest));
@@ -51,9 +52,9 @@ if(retained) {
  await mkdir(hosts,{recursive:true});await mkdir(audioRoot);
  controlServer=createSocketServer(peer=>{control=peer;let pending='';peer.setEncoding('utf8');peer.on('data',data=>{pending+=data;for(let end;(end=pending.indexOf('\n'))>=0;){events.push(JSON.parse(pending.slice(0,end)));pending=pending.slice(end+1);notifications.emit('native')}})});
  await new Promise(resolve=>controlServer.listen(socket,resolve));
- for(const [name,fixture]of [['io.codemyriad.cassini','browser_host_fixture.py'],['io.codemyriad.cassini.control','control_host_fixture.py']]) {
+ for(const [name,fixture]of [['io.codemyriad.zirmeto','browser_host_fixture.py'],['io.codemyriad.zirmeto.control','control_host_fixture.py']]) {
   const executable=path.join(temporary,name+'.py');
-  await writeFile(executable,`#!/usr/bin/env python3\nimport os,sys\nos.environ['CASSINI_LIBRARY_DIR']=${JSON.stringify(audioRoot)}\nos.environ['CASSINI_CONTROL_SOCKET']=${JSON.stringify(socket)}\nsys.argv=[${JSON.stringify(path.join(root,'tests',fixture))},${JSON.stringify(audioRoot)}]\nexec(compile(open(sys.argv[0]).read(),sys.argv[0],'exec'))\n`);await chmod(executable,0o700);
+  await writeFile(executable,`#!/usr/bin/env python3\nimport os,sys\nos.environ['ZIRMETO_LIBRARY_DIR']=${JSON.stringify(audioRoot)}\nos.environ['ZIRMETO_CONTROL_SOCKET']=${JSON.stringify(socket)}\nsys.argv=[${JSON.stringify(path.join(root,'tests',fixture))},${JSON.stringify(audioRoot)}]\nexec(compile(open(sys.argv[0]).read(),sys.argv[0],'exec'))\n`);await chmod(executable,0o700);
   await writeFile(path.join(hosts,name+'.json'),JSON.stringify({name,description:'Private BFCache fixture',path:executable,type:'stdio',allowed_origins:[`chrome-extension://${id}/`]}));
  }
 }
@@ -72,6 +73,7 @@ try {
    '--enable-features=DisconnectExtensionMessagePortWhenPageEntersBFCache','--disable-audio-output','--autoplay-policy=no-user-gesture-required','--allow-loopback-in-peer-connection','--disable-features=WebRtcHideLocalIpsWithMdns']
  });
  worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
+ await enableFixtureSite(context,id,`http://127.0.0.1:${server.address().port}`);
  assert.equal(new URL(worker.url()).host,id);
  browserSession=await context.browser().newBrowserCDPSession();
  const targets=(await browserSession.send('Target.getTargets')).targetInfos;
@@ -97,9 +99,9 @@ try {
  await call('Runtime.enable');await call('Log.enable');
  // The same tested event helper runs in the worker's isolated fixture realm.
  await worker.evaluate('globalThis.fixtureEventValue='+eventValue.toString());
- const consoleReady=observed('log',()=>logs.some(s=>s.includes('cassini BFCache worker log probe')),'worker console observer');
+ const consoleReady=observed('log',()=>logs.some(s=>s.includes('zirmeto BFCache worker log probe')),'worker console observer');
  await worker.evaluate(()=>{
-  console.warn('cassini BFCache worker log probe');
+  console.warn('zirmeto BFCache worker log probe');
   globalThis.fixtureConnections=[];globalThis.fixtureNativePackets=[];globalThis.fixtureNativeConnections=0;
   const observers=new Set(),changed=()=>{for(const notify of observers)notify()};
   globalThis.fixtureConnectionValue=read=>fixtureEventValue(notify=>{
@@ -108,14 +110,14 @@ try {
   const nativeConnect=chrome.runtime.connectNative.bind(chrome.runtime);
   chrome.runtime.connectNative=name=>{
    const port=nativeConnect(name);
-   if(name==='io.codemyriad.cassini') {
+   if(name==='io.codemyriad.zirmeto') {
     fixtureNativeConnections++;const post=port.postMessage.bind(port);
     port.postMessage=packet=>{fixtureNativePackets.push({type:packet.type,captureId:packet.captureId,failureReason:packet.failureReason,cause:packet.cause});return post(packet)};
    }
    return port;
   };
   chrome.runtime.onConnect.addListener(port=>{
-   if(port.name!=='cassini-frame'||port.sender.frameId!==0)return;
+   if(port.name!=='zirmeto-frame'||port.sender.frameId!==0)return;
    const row={tabId:port.sender.tab.id,documentId:port.sender.documentId,ready:false,disconnected:false};fixtureConnections.push(row);changed();
    // Observe native lifecycle/handshake only; never read lastError here.
    // An observer read would mask the unchecked receiving-callback regression.
@@ -135,17 +137,14 @@ try {
  const status=()=>popup.evaluate(tabId=>chrome.runtime.sendMessage({target:'background',type:'status',tabId}),initial.tabId);
  let started;
  if(retained) {
-  // Explicit native Start with a real connected receive slot. It has no RTP yet,
-  // so the page allocates no capture context that could block BFCache eligibility.
+  // A calls-v2 host can start on a ready meeting page before its first peer.
+  // Leave the page quiescent for BFCache and deliver remote PCM after restore.
+  await observed('native',()=>events.some(e=>e.type==='hello'),'control hello');
+  control.write(JSON.stringify({type:'configure',capabilities:['calls-v2']})+'\n');
+  await observed('native',()=>events.some(e=>e.type==='configured'&&e.capabilities.includes('calls-v2')),'calls-v2 configured');
   remote=await context.newPage();await remote.goto(`http://127.0.0.1:${server.address().port}/peer`);
-  await connectReceiveSlots(page,remote,[null]);
-  await observed('native',()=>events.filter(e=>e.type==='meetings').at(-1)?.meetings.some(m=>m.tabId===initial.tabId&&m.sourceCount===1),'real receiving-slot inventory');
   started=await command('bfcache-start','start',initial.tabId);report.started=started.status;
   assert.equal((await status()).recording,true);
-  // Cache eligibility requires quiescent page APIs. Native session retention is
-  // still real; this is not a claim of uninterrupted PCM from a frozen page.
-  await page.evaluate(()=>topologyPeer.close());
-  await remote.evaluate(async()=>{topologyRemote.peer.close();await topologyRemote.audio.close()});
  }
  // POST creates a distinct document while preserving the normalized call URL.
  // A different call address would intentionally end the capture under policy.
@@ -179,7 +178,7 @@ try {
  assert.equal(connections.length,2,'one replacement relay after one BFCache restore');report.connections=connections;
  // This readiness probe runs only AFTER observing the fresh handshake, so it
  // cannot repair a missing pageshow reconnection and turn this test green.
- report.bridge=await worker.evaluate(tabId=>chrome.tabs.sendMessage(tabId,{type:'cassini-connect'}),initial.tabId);
+ report.bridge=await worker.evaluate(tabId=>chrome.tabs.sendMessage(tabId,{type:'zirmeto-connect'}),initial.tabId);
  assert.equal(report.bridge.connected,true);
  if(!popup){popup=await context.newPage();await popup.goto(`chrome-extension://${id}/popup.html`);}
  report.status=await status();
@@ -209,7 +208,7 @@ try {
   assert.ok(pcm.subarray(44).some(byte=>byte!==0),'real generated remote PCM must reach the retained native folder');
   const results=events.filter(e=>e.type==='result'&&e.status?.path===started.status.path);
   assert.equal(results.filter(e=>e.requestId==='bfcache-start').length,1);assert.equal(results.filter(e=>e.requestId==='bfcache-stop').length,1);
- } else {assert.equal(report.status.recording,false);assert.equal(report.status.browserHealth.state,'idle');}
+ } else {assert.equal(report.status.recording,false);assert.equal(report.status.browserHealth.state,'ready');}
  assert.deepEqual(pageErrors,[]);
  assert.deepEqual(logs.filter(s=>/Unchecked runtime\.lastError/i.test(s)),[],'receiving endpoint must consume the BFCache callback error');
  console.log('PASS real BFCache '+mode+': persisted pageshow, same document/hook, fresh relay, preserved session policy and no unchecked port error');

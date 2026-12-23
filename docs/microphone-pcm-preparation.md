@@ -1,6 +1,6 @@
 # Microphone PCM preparation (D46)
 
-D46 supersedes transcript-level echo classification. Cassini currently passes
+D46 supersedes transcript-level echo classification. Zirmeto currently passes
 unfiltered stored audio to its existing transcription pipeline and publishes
 every recognized word. Existing unknown `echo` fields are ignored when reading;
 scanning does not rewrite stored transcripts. UI, shares, search and exports

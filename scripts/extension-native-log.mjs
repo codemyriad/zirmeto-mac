@@ -37,8 +37,8 @@ export function attachNativeLog(context, {limit = 20000} = {}) {
       try { note({worker:url,...JSON.parse(text.slice(PREFIX.length))}); } catch { note({worker:url,event:'unreadable',text}); }
     });
     await worker.evaluate(prefix => {
-      if (globalThis.__cassiniNativeLog) return;
-      globalThis.__cassiniNativeLog = true;
+      if (globalThis.__zirmetoNativeLog) return;
+      globalThis.__zirmetoNativeLog = true;
       const send = entry => console.debug(prefix + JSON.stringify({t:Date.now(),...entry}));
       const fields = message => {
         if (!message || typeof message !== 'object') return {type:typeof message};

@@ -36,7 +36,7 @@ if mode == 'invalid':
     Path(value('--stdout')).write_text('{')
     sys.exit(0)
 
-board = value('-CassiniScreenshot')
+board = value('-ZirmetoScreenshot')
 width, height = (700, 500) if board.startswith('settings-') else (1120, 720)
 if mode == 'dimensions':
     width -= 1
@@ -58,10 +58,10 @@ Path(value('--stdout')).write_text(json.dumps({
 
 class RenderLocalUX(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix='cassini-render-test-')
+        temporary = tempfile.TemporaryDirectory(prefix='zirmeto-render-test-')
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.app = self.root / ('Private fixture path ' * 8) / 'Cassini.app'
+        self.app = self.root / ('Private fixture path ' * 8) / 'Zirmeto.app'
         for folder in ('main', 'received-only', 'empty'):
             (self.app / 'Contents/Resources/Fixtures/Library' / folder).mkdir(parents=True)
         self.launcher = self.root / 'open-fixture.py'
@@ -90,23 +90,23 @@ class RenderLocalUX(unittest.TestCase):
         self.assertEqual(options['stdin'], subprocess.DEVNULL)
         self.assertEqual(options['stderr'], subprocess.DEVNULL)
         self.assertNotIn('COLUMNS', options['env'])
-        board = self.arguments[self.arguments.index('-CassiniScreenshot') + 1]
-        nonce = self.arguments[self.arguments.index('-CassiniRenderID') + 1]
-        prefix = f'{self.app.resolve()}/Contents/MacOS/Cassini -CassiniScreenshot {board} '
+        board = self.arguments[self.arguments.index('-ZirmetoScreenshot') + 1]
+        nonce = self.arguments[self.arguments.index('-ZirmetoRenderID') + 1]
+        prefix = f'{self.app.resolve()}/Contents/MacOS/Zirmeto -ZirmetoScreenshot {board} '
         rows = [
             '99000',
-            f'99001 {prefix}-CassiniRenderID {nonce}',
-            f'99002 {prefix}-CassiniRenderID 00000000-0000-4000-8000-000000000001',
-            f'99003 {prefix}-CassiniRenderID {nonce}suffix',
-            f'99004 /other/Cassini -CassiniScreenshot {board} -CassiniRenderID {nonce}',
-            f'99005 {prefix}-CassiniRenderID another-render -CassiniListeningSpeaker -CassiniRenderID {nonce}',
+            f'99001 {prefix}-ZirmetoRenderID {nonce}',
+            f'99002 {prefix}-ZirmetoRenderID 00000000-0000-4000-8000-000000000001',
+            f'99003 {prefix}-ZirmetoRenderID {nonce}suffix',
+            f'99004 /other/Zirmeto -ZirmetoScreenshot {board} -ZirmetoRenderID {nonce}',
+            f'99005 {prefix}-ZirmetoRenderID another-render -ZirmetoListeningSpeaker -ZirmetoRenderID {nonce}',
         ]
         return '\n'.join(rows if '-ww' in command else [row[:79] for row in rows])
 
     def render(self, board='meeting', extra=(), error=None):
         argv = [str(SCRIPT), str(self.app), board, '--output', str(self.output), *extra]
         with patch.object(sys, 'argv', argv), patch.dict(os.environ, {
-            'CASSINI_LOCAL_WORKFLOW_TESTS': '1', 'COLUMNS': '80',
+            'ZIRMETO_LOCAL_WORKFLOW_TESTS': '1', 'COLUMNS': '80',
         }), patch('subprocess.run', side_effect=self.launch), patch(
             'subprocess.check_output', side_effect=self.process_rows
         ), patch('os.kill') as terminate, patch('builtins.print'):
@@ -127,10 +127,10 @@ class RenderLocalUX(unittest.TestCase):
         for board in BOARDS:
             with self.subTest(board=board):
                 self.render(board)
-                fixture = Path(self.arguments[self.arguments.index('-CassiniFixture') + 1])
+                fixture = Path(self.arguments[self.arguments.index('-ZirmetoFixture') + 1])
                 self.assertEqual(fixture.name, 'received-only' if board == 'received' else 'empty' if board == 'first-run' else 'main')
                 if board.startswith('settings-'):
-                    self.assertIn('-CassiniSettingsID', self.arguments)
+                    self.assertIn('-ZirmetoSettingsID', self.arguments)
 
     def test_invalid_reports_are_rejected(self):
         for mode, error in (('missing', RuntimeError), ('invalid', RuntimeError),
@@ -144,10 +144,10 @@ class RenderLocalUX(unittest.TestCase):
 
     def test_listening_and_speaker_reach_fixture(self):
         self.render(extra=('--listening', 'playing', '--speaker', 'Speaker 1'))
-        self.assertEqual(self.arguments[self.arguments.index('-CassiniListeningPreview') + 1], 'playing')
-        self.assertEqual(self.arguments[self.arguments.index('-CassiniListeningSpeaker') + 1], 'Speaker 1')
+        self.assertEqual(self.arguments[self.arguments.index('-ZirmetoListeningPreview') + 1], 'playing')
+        self.assertEqual(self.arguments[self.arguments.index('-ZirmetoListeningSpeaker') + 1], 'Speaker 1')
         self.assertEqual(self.arguments[self.arguments.index('-AppleInterfaceStyle') + 1], 'Light')
-        self.assertNotIn('-CassiniScreenshotScheme', self.arguments)
+        self.assertNotIn('-ZirmetoScreenshotScheme', self.arguments)
         self.assertNotIn('-AppleAccentColor', self.arguments)
 
     def test_localized_hero_reaches_the_frozen_view(self):
@@ -162,18 +162,18 @@ class RenderLocalUX(unittest.TestCase):
         self.assertNotIn('-AppleAccentColor', self.arguments)
         self.render(extra=('--accent', '1'))
         self.assertEqual(self.arguments[self.arguments.index('-AppleAccentColor') + 1], '1')
-        with patch.dict(os.environ, {'CASSINI_SCREENSHOT_ACCENT': '5'}):
+        with patch.dict(os.environ, {'ZIRMETO_SCREENSHOT_ACCENT': '5'}):
             self.render()
         self.assertEqual(self.arguments[self.arguments.index('-AppleAccentColor') + 1], '5')
 
     def test_dark_scheme_flag_and_environment_reach_fixture(self):
         self.render(extra=('--scheme', 'dark'))
         self.assertEqual(self.arguments[self.arguments.index('-AppleInterfaceStyle') + 1], 'Dark')
-        self.assertEqual(self.arguments[self.arguments.index('-CassiniScreenshotScheme') + 1], 'dark')
-        with patch.dict(os.environ, {'CASSINI_SCREENSHOT_SCHEME': 'dark'}):
+        self.assertEqual(self.arguments[self.arguments.index('-ZirmetoScreenshotScheme') + 1], 'dark')
+        with patch.dict(os.environ, {'ZIRMETO_SCREENSHOT_SCHEME': 'dark'}):
             self.render()
         self.assertEqual(self.arguments[self.arguments.index('-AppleInterfaceStyle') + 1], 'Dark')
-        self.assertEqual(self.arguments[self.arguments.index('-CassiniScreenshotScheme') + 1], 'dark')
+        self.assertEqual(self.arguments[self.arguments.index('-ZirmetoScreenshotScheme') + 1], 'dark')
 
     def test_launch_errors_keep_both_diagnostic_streams(self):
         for mode, message in (('timeout', 'Launch timeout detail'), ('exit', 'LaunchServices detail')):
@@ -189,8 +189,8 @@ class RenderLocalUX(unittest.TestCase):
 
     def test_library_find_and_size_reach_fixture(self):
         self.render('library', extra=('--find', 'budget', '--size', 'narrow'))
-        self.assertEqual(self.arguments[self.arguments.index('-CassiniFindPreview') + 1], 'budget')
-        self.assertEqual(self.arguments[self.arguments.index('-CassiniScreenshotSize') + 1], 'narrow')
+        self.assertEqual(self.arguments[self.arguments.index('-ZirmetoFindPreview') + 1], 'budget')
+        self.assertEqual(self.arguments[self.arguments.index('-ZirmetoScreenshotSize') + 1], 'narrow')
 
 
 if __name__ == '__main__':

@@ -2,13 +2,13 @@
 import XCTest
 import Foundation
 import AVFoundation
-import CassiniKit
-import CassiniLibrary
-import CassiniVAD
-import CassiniWhistle
-@testable import CassiniTranscription
-@testable import CassiniExport
-@testable import CassiniPlayback
+import ZirmetoKit
+import ZirmetoLibrary
+import ZirmetoVAD
+import ZirmetoWhistle
+@testable import ZirmetoTranscription
+@testable import ZirmetoExport
+@testable import ZirmetoPlayback
 
 /// Shared test 9 (D55, protocol conformance/placement): every production consumer of a track's
 /// placement lands every tone burst where D55 says, checked by the shared oracle
@@ -49,8 +49,8 @@ final class SharedPlacementTests: XCTestCase {
 
     private func assets() throws -> (SpeechDetector,OpusAssets) {
         let environment = ProcessInfo.processInfo.environment
-        guard let vad = environment["CASSINI_PIPELINE_ASSETS"] else { throw XCTSkip("Pinned offline VAD supplied by CI (CASSINI_PIPELINE_ASSETS)") }
-        guard let opus = environment["CASSINI_OPUS_ASSETS"] else { throw XCTSkip("Pinned Opus assets supplied by CI (CASSINI_OPUS_ASSETS)") }
+        guard let vad = environment["ZIRMETO_PIPELINE_ASSETS"] else { throw XCTSkip("Pinned offline VAD supplied by CI (ZIRMETO_PIPELINE_ASSETS)") }
+        guard let opus = environment["ZIRMETO_OPUS_ASSETS"] else { throw XCTSkip("Pinned Opus assets supplied by CI (ZIRMETO_OPUS_ASSETS)") }
         let detector = try SpeechDetector(assets:(try? VADAssets.forWorker(arguments:["--assets",vad])) ?? VADAssets.pinned(directory:URL(fileURLWithPath:vad)))
         let directory = URL(fileURLWithPath:opus)
         let hashes = try JSONDecoder().decode([String:String].self,from:Data(contentsOf:directory.appendingPathComponent("unsigned-sha256.json")))
@@ -152,8 +152,8 @@ final class SharedPlacementTests: XCTestCase {
             let stored = try JSONSerialization.jsonObject(with:Data(contentsOf:meeting.folder.appendingPathComponent("meeting.json"))) as? [String:Any]
             let writing = (stored?["recordingDetails"] as? [String:Any])?["writingDown"] as? [String:Any]
             let reread = try XCTUnwrap(LibraryScanner(root:library).scan().meetings.first { $0.id == meeting.id })
-            let artifact = try MeetingFileExporter.cassini(reread,assets:opus)
-            let exported = try CassiniReader.read(contentsOf:artifact.url)
+            let artifact = try MeetingFileExporter.zirmeto(reread,assets:opus)
+            let exported = try ZirmetoReader.read(contentsOf:artifact.url)
             flags[session] = ["transcript":writing?["offsetsAssumedZero"] as? Bool == true,
                               "export":exported.manifest?.raw["x"]?["gocassini.com"]?["recovery"]?["offsetsAssumedZero"] == .bool(true)]
         }
@@ -162,7 +162,7 @@ final class SharedPlacementTests: XCTestCase {
         let manifestFile = root.appendingPathComponent("manifest.json"), results = root.appendingPathComponent("results.json")
         try JSONSerialization.data(withJSONObject:manifest,options:[.sortedKeys]).write(to:manifestFile)
         let checked = try run([Self.repository.appendingPathComponent("scripts/placement-measure.py").path,manifestFile.path,results.path])
-        if let report = ProcessInfo.processInfo.environment["CASSINI_PLACEMENT_REPORT_DIR"] {
+        if let report = ProcessInfo.processInfo.environment["ZIRMETO_PLACEMENT_REPORT_DIR"] {
             let directory = URL(fileURLWithPath:report)
             try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
             let name = mutant ?? "clean"

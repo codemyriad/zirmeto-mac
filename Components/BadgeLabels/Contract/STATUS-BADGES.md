@@ -41,13 +41,14 @@ outline. This replaces the earlier per-platform sizes (Mac `18/11.5`, GNOME
 
 Row badges follow each app's own states: the look and `22/12/8` metrics are
 shared, the set is not. Desktop keeps the six persisted kinds above plus
-transient `importing`. Phones (`cassini-ios`, `cassini-android`) carry no
+transient `importing`. Phones (iOS and Android) carry no
 status chip on a finished meeting (`Transcribed` is dropped visually; screen
 readers still hear `transcribed`, catalog `phone.row.transcribed.a11y`). Instead
 finished phone rows show the speaker count as a neutral pill (`ink` at 10%,
 people icon + `phone.row.speakerCount` from `1 speaker` upward) or `No speech`
-(`phone.row.noSpeech`), plus on iOS the bookmark count as a neutral pill
-(bookmark icon + number only), with no middle dots on the line.
+(`phone.row.noSpeech`), plus on all four apps (`L-76`, `D116`) the marked-moments
+count as plain grey text (bookmark icon + number only, omitted when `0` — not a
+pill), with no middle dots on the line on phones.
 
 Every unfinished or problem phone row state keeps its `22/12/8` badge:
 
@@ -97,14 +98,14 @@ until the canvas resolves them:
 
 | Question | Current value retained, provisional pending Alex |
 |---|---|
-| Under one minute | `Transcribing, less than a minute left`, with current translations (`states.badge.transcribing.underMinute`) |
-| No valid ETA | `Transcribing…`, with current translations (`states.badge.transcribing.noEta`); D6 R3 fallback remains |
+| Under one minute | `Transcribing, less than a minute left`, with current translations (`states.badge.transcribing.underMinute`); active warm-cache / partial-words resume uses `states.badge.resuming.underMinute` (`D121`) |
+| No valid ETA | `Transcribing…`, with current translations (`states.badge.transcribing.noEta`); D6 R3 fallback remains; active warm-cache / partial-words resume uses `states.badge.resuming.noEta` (`states.badge.resuming` for positive integer minutes, `D121`) |
 | Persisted state and priority | lifecycle remains recording/saving/saved; existing meeting precedence remains recording → saving → transcribing → needsAttention → interrupted → received → none |
 | Importing against an existing meeting | No shared cross-domain priority or persisted importing lifecycle currently exists; none is invented here |
 | Import cancellation/failure | No additional badge label or new transition rule specified here; existing app behavior remains |
 | Phone Imported eligibility (L-10) | Phones keep their existing import flow until L-10 is decided; desktop `Received` → `Imported` has landed in WP7 (L-57) |
 | Search-result placement | Existing placement retained; the Badge purpose mentions search, but result-card drawings omit it |
-| Position/detail placement | Transcribing status line + sheet/popover are decided by L-45; interrupted stopping position stays in `meeting.interruptedAt` outside the badge |
+| Position/detail placement | Transcribing status line + sheet/popover are decided by L-45 and refined by D121 (`D-1408`: stopped partial transcripts with `transcript = none` and retained words or a valid recognition cache show `common.resume` + `transcribing.stopped.line`, without changing persisted `states-vectors.json` v3); interrupted stopping position stays in `meeting.interruptedAt` outside the badge |
 | Selected-row override | No new override rule. Existing per-app behavior is retained until Alex resolves selected-row badge styling |
 
 Importing is decided for an active import-entry card (L-25/L-26). It is tested

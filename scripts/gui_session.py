@@ -9,7 +9,8 @@ def admission(environment, uid, console_uid, aqua):
         raise ValueError('GUI fixtures require Actions')
     kind=environment.get('RUNNER_ENVIRONMENT')
     if kind=='github-hosted':return 'hosted'
-    if (kind=='self-hosted' and environment.get('CASSINI_CI_GUI')=='1'
+    if (kind=='self-hosted' and (environment.get('ZIRMETO_CI_GUI')=='1'
+            or environment.get('CASSINI_CI_GUI')=='1')
             and uid==503 and console_uid==uid and aqua):return 'gui'
     raise ValueError('Expected hosted CI or the dedicated logged-in Aqua runner')
 

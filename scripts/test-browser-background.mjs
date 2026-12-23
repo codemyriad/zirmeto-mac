@@ -14,15 +14,15 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.resolve(process.argv[2]);
 const output = path.resolve(process.argv[3]);
 const base = await mkdtemp(path.join(root, 'build/browser-background-'));
-const app = path.join(base, 'Installed Cassini.app');
+const app = path.join(base, 'Installed Zirmeto.app');
 // The production installer uses the account home (not a sandbox's HOME).
 // Playwright's pinned Chromium distribution is Chrome for Testing, with its
 // own installed bundle ID and default registration root. Never impersonate an
 // installed Chromium app or bypass the production installer's app discovery.
 const profile = path.join(os.userInfo().homedir, 'Library/Application Support/Google/Chrome for Testing');
 const manifests = path.join(profile, 'NativeMessagingHosts');
-const hosts = ['io.codemyriad.cassini', 'io.codemyriad.cassini.control'];
-const controlRoot = path.join(os.userInfo().homedir, 'Library/Containers/io.codemyriad.cassini/Data/tmp', path.basename(base), 'control');
+const hosts = ['io.codemyriad.zirmeto', 'io.codemyriad.zirmeto.control', 'io.codemyriad.cassini', 'io.codemyriad.cassini.control'];
+const controlRoot = path.join(os.userInfo().homedir, 'Library/Containers/io.codemyriad.zirmeto/Data/tmp', path.basename(base), 'control');
 let ownsProfile = false;
 let context, child;
 let stdout = '', stderr = '';
@@ -33,7 +33,7 @@ try {
   await mkdir(path.dirname(output), { recursive: true });
   execFileSync('ditto', [source, app]);
   execFileSync('codesign', ['--verify', '--deep', '--strict', app]);
-  const env = { ...process.env, CASSINI_CONTROL_PIPE_ROOT: controlRoot, CASSINI_HOSTED_SCREENSHOTS: '1' };
+  const env = { ...process.env, ZIRMETO_CONTROL_PIPE_ROOT: controlRoot, ZIRMETO_HOSTED_SCREENSHOTS: '1' };
   // Treat the downloaded Chromium app as installed in Launch Services, while
   // keeping its disposable profile and all interactions on this hosted runner.
   const chromiumApp = chromium.executablePath().split('/Contents/')[0];
@@ -48,7 +48,7 @@ try {
   assert.equal(new URL(worker.url()).host, 'pcafdaahfhjiolfpfnlhmljfgoabbaij');
   // The extension is already waiting/retrying when the installed app starts.
   for (const host of hosts) await assert.rejects(stat(path.join(manifests, host + '.json')), { code: 'ENOENT' });
-  child = spawn(path.join(app, 'Contents/MacOS/Cassini'), ['--browser-background-self-test', '-ApplePersistenceIgnoreState', 'YES'], { env, detached: true });
+  child = spawn(path.join(app, 'Contents/MacOS/Zirmeto'), ['--browser-background-self-test', '-ApplePersistenceIgnoreState', 'YES'], { env, detached: true });
   child.stdout.on('data', data => { stdout += data; }); child.stderr.on('data', data => { stderr += data; });
   const code = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Installed app did not connect in 95 seconds')), 95000);
@@ -71,7 +71,7 @@ try {
     const manifest = JSON.parse(await readFile(path.join(manifests, host + '.json'), 'utf8'));
     assert.equal(manifest.name, host);
     assert.deepEqual(manifest.allowed_origins, ['chrome-extension://pcafdaahfhjiolfpfnlhmljfgoabbaij/']);
-    assert.equal(manifest.path, path.join(app, 'Contents/MacOS', index === 0 ? 'cassini-browser-host' : 'cassini-control-host'));
+    assert.equal(manifest.path, path.join(app, 'Contents/MacOS', index % 2 === 0 ? 'zirmeto-browser-host' : 'zirmeto-control-host'));
   }
   report.installedAtChangedPath = true; report.freshProfile = true; report.realExtension = true; report.browserBundleID = browserInfo.CFBundleIdentifier;
   report.nativeArchitecture = os.arch();

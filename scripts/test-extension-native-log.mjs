@@ -17,7 +17,7 @@ await (await import('node:fs/promises')).mkdir(extension);
 await writeFile(path.join(extension,'manifest.json'),JSON.stringify({manifest_version:3,name:'native log',version:'1',permissions:['nativeMessaging'],background:{service_worker:'worker.js'}}));
 // The worker connects on request, to a host that does not exist: Chromium disconnects it with a
 // lastError. It first sends one audio message on the port, as the extension does.
-await writeFile(path.join(extension,'worker.js'),"self.connectMissing = () => { const port = chrome.runtime.connectNative('io.codemyriad.cassini.missing-host');" +
+await writeFile(path.join(extension,'worker.js'),"self.connectMissing = () => { const port = chrome.runtime.connectNative('io.codemyriad.zirmeto.missing-host');" +
   " try { port.postMessage({type:'audio',id:'source-1',sequence:3,offsetMs:12.6,pcm:'AAAA'}); } catch {} };\n");
 let context;
 try {

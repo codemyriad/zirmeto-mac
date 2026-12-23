@@ -8,7 +8,7 @@ The existing command-line installer does not establish app-side access.
 The fixture proves a narrow alternative to broadening the main app: a separately
 sandboxed XPC service with four home-relative read/write exceptions, each ending
 at a NativeMessagingHosts directory. It has no network-client or inheritance
-entitlement. The client uses the exact current Cassini product profile. Both
+entitlement. The client uses the exact current Zirmeto product profile. Both
 remain sandboxed; this does not use an unsandboxed installer or an OS privacy
 permission bypass.
 
@@ -17,7 +17,7 @@ and [home-relative file exceptions](https://developer.apple.com/library/archive/
 Home-relative paths start with `/` and directory paths end with `/`.
 
 `Spikes/BrowserSetup/` contains build-only client/service executables. They are
-not embedded in Cassini.app and expose no product setup action. The harness
+not embedded in Zirmeto.app and expose no product setup action. The harness
 creates a generated fake home under this checkout's build directory, packages
 and signs a private app/XPC pair, and grants only those four generated leaves to
 the helper. It never overrides HOME or registers in the account's browser
@@ -36,8 +36,8 @@ The proof requires all of these outcomes:
 Run locally only with the explicit private-workflow opt-in:
 
 ```sh
-CASSINI_LOCAL_WORKFLOW_TESTS=1 python3 scripts/test-browser-setup-spike.py \
-  --output /tmp/cassini-browser-setup-spike.json
+ZIRMETO_LOCAL_WORKFLOW_TESTS=1 python3 scripts/test-browser-setup-spike.py \
+  --output /tmp/zirmeto-browser-setup-spike.json
 ```
 
 Hosted ARM/Intel jobs use `--skip-build` and the matching D20 producer SwiftPM

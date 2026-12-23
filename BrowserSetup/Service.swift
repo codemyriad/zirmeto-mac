@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
-import CassiniBrowserSetup
+import ZirmetoBrowserSetup
 
-final class BrowserSetupConnection: NSObject, CassiniBrowserSetupService, @unchecked Sendable {
-    private static let queue = DispatchQueue(label:"io.codemyriad.cassini.browser-install",qos:.utility)
+final class BrowserSetupConnection: NSObject, ZirmetoBrowserSetupService, @unchecked Sendable {
+    private static let queue = DispatchQueue(label:"io.codemyriad.zirmeto.browser-install",qos:.utility)
     func prepareCompanion(bookmark: Data, reply: @escaping @Sendable (NSError?) -> Void) {
         Self.queue.async {
             do {
                 guard var home = BrowserSetupInstallation.accountHome else { throw BrowserSetupError.unavailable }
                 #if DEBUG
-                if let fixture = Bundle.main.object(forInfoDictionaryKey:"CassiniSetupFixtureHome") as? String {
+                if let fixture = Bundle.main.object(forInfoDictionaryKey:"ZirmetoSetupFixtureHome") as? String {
                     guard fixture.contains("/build/browser-connect-fixture-"), fixture.hasPrefix(home.path+"/") else { throw BrowserSetupError.unsafePath }
                     home = URL(fileURLWithPath:fixture,isDirectory:true)
                 }
@@ -30,15 +30,15 @@ final class BrowserSetupConnection: NSObject, CassiniBrowserSetupService, @unche
                 #if DEBUG
                 // Only signed fixture metadata chooses a generated home. The
                 // production RPC has no path/command arguments, even in Debug.
-                if let fixture = Bundle.main.object(forInfoDictionaryKey:"CassiniSetupFixtureHome") as? String {
+                if let fixture = Bundle.main.object(forInfoDictionaryKey:"ZirmetoSetupFixtureHome") as? String {
                     guard fixture.contains("/build/browser-connect-fixture-"), fixture.hasPrefix(home.path + "/") else { throw BrowserSetupError.unsafePath }
                     home = URL(fileURLWithPath:fixture,isDirectory:true)
-                    browsers = (Bundle.main.object(forInfoDictionaryKey:"CassiniSetupFixtureBrowsers") as? [String]) ?? BrowserSetupInstallation.browsers
+                    browsers = (Bundle.main.object(forInfoDictionaryKey:"ZirmetoSetupFixtureBrowsers") as? [String]) ?? BrowserSetupInstallation.browsers
                 }
                 #endif
                 let contents = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-                let audio = try HostAccess(audioHostBookmark,expected:contents.appendingPathComponent("MacOS/cassini-browser-host"))
-                let control = try HostAccess(controlHostBookmark,expected:contents.appendingPathComponent("MacOS/cassini-control-host"))
+                let audio = try HostAccess(audioHostBookmark,expected:contents.appendingPathComponent("MacOS/zirmeto-browser-host"))
+                let control = try HostAccess(controlHostBookmark,expected:contents.appendingPathComponent("MacOS/zirmeto-control-host"))
                 defer { withExtendedLifetime((audio,control)) {} }
                 let count = try BrowserSetupInstallation(home:home,contents:contents,browsers:browsers).install()
                 reply(count,nil)
@@ -61,7 +61,7 @@ private final class HostAccess {
 }
 final class BrowserSetupListener: NSObject, NSXPCListenerDelegate {
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
-        connection.exportedInterface = NSXPCInterface(with:CassiniBrowserSetupService.self)
+        connection.exportedInterface = NSXPCInterface(with:ZirmetoBrowserSetupService.self)
         connection.exportedObject = BrowserSetupConnection()
         connection.resume(); return true
     }

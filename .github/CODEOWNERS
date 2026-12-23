@@ -1,5 +1,5 @@
 # Acceptance tests for beta 19 fixes (D-1195)
 UITests/Acceptance/ @desouso
-Tests/CassiniRecordingTests/BluetoothAcceptanceTests.swift @desouso
-Tests/CassiniTranscriptionTests/SampleRateAcceptanceTests.swift @desouso
-Tests/CassiniParakeetTests/ParakeetSampleRateAcceptanceTests.swift @desouso
+Tests/ZirmetoRecordingTests/BluetoothAcceptanceTests.swift @desouso
+Tests/ZirmetoTranscriptionTests/SampleRateAcceptanceTests.swift @desouso
+Tests/ZirmetoParakeetTests/ParakeetSampleRateAcceptanceTests.swift @desouso

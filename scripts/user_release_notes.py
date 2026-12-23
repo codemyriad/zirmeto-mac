@@ -6,7 +6,7 @@ import html
 import re
 import unicodedata
 
-FALLBACK = 'Fixes and improvements under the hood. Nothing changes in how you use Cassini.'
+FALLBACK = 'Fixes and improvements under the hood. Nothing changes in how you use Zirmeto.'
 GROUPS = {'new': 'New', 'better': 'Better', 'fixed': 'Fixed'}
 LIMIT = 500
 TECHNICAL = re.compile(r'#\d+|\bD\d+\b|\b(?:CI|PR|pull requests?|tests?|refactors?|tooling)\b|\b[\w-]+\.(?:swift|py|kt|json|ya?ml|sh|ts|js|md)\b', re.I)

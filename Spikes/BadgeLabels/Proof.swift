@@ -34,32 +34,32 @@ private struct Board: View {
     let dark: Bool
     let presenter: BadgeLabelPresenter
     let before: LibraryLocalization
-    private func color(_ entry:CassiniTokens.Entry) -> Color { Color(nsColor:entry.resolvedNSColor(dark:dark)) }
+    private func color(_ entry:ZirmetoTokens.Entry) -> Color { Color(nsColor:entry.resolvedNSColor(dark:dark)) }
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
             Text(after ? "W2.2 · merged W0.4 catalog and kinds" : "Before · current app catalog labels")
                 .font(.system(size:18,weight:.semibold))
             Text("Standalone W2.1 renderer · \(dark ? "dark" : "light") · en-GB")
-                .font(.system(size:12)).foregroundStyle(color(CassiniTokens.ink2Entry))
+                .font(.system(size:12)).foregroundStyle(color(ZirmetoTokens.ink2Entry))
             ForEach(Array(examples.enumerated()),id:\.offset) { _,example in
                 HStack(spacing:14) {
                     Text(example.name).font(.system(size:11)).frame(width:100,alignment:.leading)
-                        .foregroundStyle(color(CassiniTokens.ink3Entry))
+                        .foregroundStyle(color(ZirmetoTokens.ink3Entry))
                     if after {
                         CatalogStatusBadge(presentation:presenter.presentation(for:example.input),isAnimating:false)
                     } else if before.contains("states.badge."+example.oldKey) {
                         let kind=StatusBadgeKind(rawValue:example.name=="no ETA" || example.name=="under minute" ? "transcribing" : example.name)!
                         MeetingStatusBadge(kind:kind,label:before.text("states.badge."+example.oldKey,example.args,language:.en,locale:Locale(identifier:"en_GB")),isAnimating:false)
                     } else {
-                        Text("Not in baseline catalog").font(.system(size:11)).foregroundStyle(color(CassiniTokens.ink2Entry))
+                        Text("Not in baseline catalog").font(.system(size:11)).foregroundStyle(color(ZirmetoTokens.ink2Entry))
                     }
                     Spacer(minLength:0)
                 }.frame(height:28)
             }
             Text("Label/kind proof only. No Library/Meeting wiring. Provisional ETA text retained.")
-                .font(.system(size:11)).foregroundStyle(color(CassiniTokens.ink2Entry))
+                .font(.system(size:11)).foregroundStyle(color(ZirmetoTokens.ink2Entry))
         }.padding(22).frame(width:660,alignment:.leading)
-            .foregroundStyle(color(CassiniTokens.inkEntry)).background(color(CassiniTokens.groundEntry))
+            .foregroundStyle(color(ZirmetoTokens.inkEntry)).background(color(ZirmetoTokens.groundEntry))
     }
 }
 
@@ -128,7 +128,7 @@ private struct Board: View {
         let catalog=try object(data)["entries"] as! [[String:Any]]
         let entries=Dictionary(uniqueKeysWithValues:catalog.map { ($0["id"] as! String,$0) })
         var localized=0
-        for language in CassiniLanguage.allCases {
+        for language in ZirmetoLanguage.allCases {
             let locale=Locale(identifier:language == .en ? "en_GB" : language.rawValue)
             let p=try BadgeLabelPresenter(data:data,language:language,locale:locale)
             for example in examples {
@@ -155,7 +155,7 @@ private struct Board: View {
                 localized+=1
             }
         }
-        for language in [CassiniLanguage.en,.it] {
+        for language in [ZirmetoLanguage.en,.it] {
             let locale=Locale(identifier:"ar_EG")
             let p=try BadgeLabelPresenter(data:data,language:language,locale:locale)
             var f=BadgeMeetingFields();f.transcript = .running;f.etaMinutes=1000
@@ -188,7 +188,7 @@ private struct Board: View {
                 let expected=try image(MeetingStatusBadge(kind:visual,label:p.text,isAnimating:false),dark)
                 try require(actual.height==44 && pixels(actual)==pixels(expected),"Catalog view lost badge kind or label")
             }
-            let anchor=Rectangle().fill(Color(nsColor:CassiniTokens.groundEntry.resolvedNSColor(dark:dark))).frame(width:100,height:30)
+            let anchor=Rectangle().fill(Color(nsColor:ZirmetoTokens.groundEntry.resolvedNSColor(dark:dark))).frame(width:100,height:30)
             let absent=try image(ZStack { anchor;CatalogStatusBadge(presentation:nil,isAnimating:false) },dark)
             try require(pixels(absent)==pixels(image(anchor,dark)),"Nil presentation rendered a badge")
             for after in [false,true] {

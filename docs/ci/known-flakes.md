@@ -25,6 +25,6 @@ root or tracked here with what diagnoses it.
 
 ## Settings resume proof: EPERM removing the destination
 
-- See mac-P0-3 (#124): intermittent POSIX EPERM on `CassiniSettingsDestination-*`;
+- See mac-P0-3 (#124): intermittent POSIX EPERM on `ZirmetoSettingsDestination-*`;
   20 lab repetitions did not reproduce it. A failure now records the remaining
   entries, sandbox denials and live processes.

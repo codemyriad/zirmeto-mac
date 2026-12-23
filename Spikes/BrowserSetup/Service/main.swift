@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import Darwin
-import CassiniBrowserSetupProbe
+import ZirmetoBrowserSetupProbe
 
 private func deniedWrite(_ url: URL) -> Bool {
     let fd = open(url.path,O_CREAT | O_WRONLY | O_EXCL | O_NOFOLLOW,0o600)
@@ -22,8 +22,8 @@ final class Probe: NSObject, BrowserSetupProbeProtocol {
                 let directory = root.appendingPathComponent("Library/Application Support/" + browser + "/NativeMessagingHosts")
                 // The harness creates parent directories, never user profiles.
                 try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
-                for name in ["io.codemyriad.cassini","io.codemyriad.cassini.control"] {
-                    let manifest: [String:Any] = ["name":name,"description":"Generated Cassini setup probe","type":"stdio","path":executable,
+                for name in ["io.codemyriad.zirmeto","io.codemyriad.zirmeto.control"] {
+                    let manifest: [String:Any] = ["name":name,"description":"Generated Zirmeto setup probe","type":"stdio","path":executable,
                         "allowed_origins":["chrome-extension://pcafdaahfhjiolfpfnlhmljfgoabbaij/"]]
                     let file = directory.appendingPathComponent(name + ".json")
                     try JSONSerialization.data(withJSONObject:manifest,options:.sortedKeys).write(to:file,options:.atomic)

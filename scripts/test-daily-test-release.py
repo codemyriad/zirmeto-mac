@@ -45,7 +45,7 @@ class DailyPolicy(unittest.TestCase):
     def test_pr_and_fork_runs_cannot_authorize_or_block_main(self):
         good=dict(head_sha='a'*40,head_branch='main',status='completed',conclusion='success',event='push',head_repository={'full_name':daily.REPO})
         untrusted=[{**good,'event':event} for event in ['pull_request','pull_request_target','workflow_run']]
-        untrusted += [{**good,'head_repository':repo} for repo in [None,{}, {'full_name':'fork/cassini-mac'}]]
+        untrusted += [{**good,'head_repository':repo} for repo in [None,{}, {'full_name':'fork/zirmeto-mac'}]]
         for run in untrusted:
             self.assertFalse(daily.eligible_ci([run],'a'*40))
             self.assertTrue(daily.eligible_ci([{**run,'status':'action_required'},good],'a'*40))
@@ -132,9 +132,9 @@ class DailyPolicy(unittest.TestCase):
         release=load('release_lock_policy','release.py')
         with patch.object(release,'run',return_value=b'Swapouts: 7.\n'):
             environment=release.heavy_environment()
-        self.assertGreaterEqual(int(environment['CASSINI_LOCK_MINUTES']),60)
-        self.assertEqual(environment['CASSINI_RELEASE_SWAPOUTS'],'7')
-        self.assertEqual(environment.get('CASSINI_PYTHON'),release.sys.executable)
+        self.assertGreaterEqual(int(environment['ZIRMETO_LOCK_MINUTES']),60)
+        self.assertEqual(environment['ZIRMETO_RELEASE_SWAPOUTS'],'7')
+        self.assertEqual(environment.get('ZIRMETO_PYTHON'),release.sys.executable)
 
     def test_production_tag_is_rejected_before_any_publish_command(self):
         with patch.object(daily,'command') as tool:
@@ -159,7 +159,7 @@ class DailyExecution(unittest.TestCase):
         for name,value in [('BASE',base),('SOURCE',source),('INBOX',base/'inbox'),('__file__',str(script))]:stack.enter_context(patch.object(daily,name,value))
         stack.enter_context(patch.object(daily.sys,'platform','darwin'))
         stack.enter_context(patch.object(daily.socket,'gethostname',return_value='drmeyers'))
-        stack.enter_context(patch.dict(daily.os.environ,{'CASSINI_HEAVY_LOCK_HELD':''}))
+        stack.enter_context(patch.dict(daily.os.environ,{'ZIRMETO_HEAVY_LOCK_HELD':''}))
         stack.enter_context(patch.object(daily.shutil,'disk_usage',return_value=type('Disk',(),{'free':30*1024**3})()))
         sha='a'*40
         previous=dict(tag_name='v0.1.0-beta.2',prerelease=True,draft=False,name='nightly',published_at='2026-11-10',target_commitish=sha)
@@ -559,7 +559,7 @@ class DailyExecution(unittest.TestCase):
         import hashlib
         for complete,user_text,state in [(False,'A clearer Library.','uploaded'),(True,'A clearer Library.','uploaded'),(True,'A'*500,'uploaded'),(True,'A clearer Library.','starter'),(True,'A clearer Library.',None)]:
             with tempfile.TemporaryDirectory() as directory:
-                output=Path(directory);name='Cassini-talk-0.1.0-test.2.dmg';data=b'notarized fixture'
+                output=Path(directory);name='Zirmeto-0.1.0-test.2.dmg';data=b'notarized fixture'
                 (output/name).write_bytes(data);digest=hashlib.sha256(data).hexdigest()
                 (output/'test-release.json').write_text(json.dumps(dict(channel='nightly',commit='a'*40,version='0.1.0',build=2,notarized=True,updatesEnabled=False,dmg=name,bytes=len(data),sha256=digest)))
                 (output/'SHA256SUMS').write_text(digest+'  '+name+'\n')
@@ -616,15 +616,15 @@ class InstalledRuntime(unittest.TestCase):
                 home=Path(directory).resolve();python=home/('runtime '+version)/('python'+version)
                 python.parent.mkdir();python.write_text('fixture');python.chmod(0o700)
                 libexec=python.parent.parent/'libexec/bin';libexec.mkdir(parents=True)
-                base=home/'.local/share/cassini-mac-test-releases';source=base/'source'
+                base=home/'.local/share/zirmeto-mac-test-releases';source=base/'source'
                 (source/'scripts').mkdir(parents=True);(source/'scripts/daily-test-release.py').write_text('fixture')
-                (base/'owned-checkout').write_text('cassini-mac-test-releases')
+                (base/'owned-checkout').write_text('zirmeto-mac-test-releases')
                 def run(args,**kwargs):
                     return SimpleNamespace(returncode=1 if args[:2]==['launchctl','print'] else 0)
                 with patch.object(installer.sys,'platform','darwin'),patch.object(installer.socket,'gethostname',return_value='drmeyers'),patch.object(installer.Path,'home',return_value=home),patch.object(installer.subprocess,'run',side_effect=run),patch.object(installer.subprocess,'check_output',return_value=daily.ORIGIN):
                     installer.install(python)
                 import plistlib
-                config=plistlib.loads((home/'Library/LaunchAgents/io.codemyriad.cassini.daily-test-release.plist').read_bytes())
+                config=plistlib.loads((home/'Library/LaunchAgents/io.codemyriad.zirmeto.daily-test-release.plist').read_bytes())
                 self.assertEqual(config['ProgramArguments'],[str(python.resolve()),str(source/'scripts/daily-test-release.py')])
                 self.assertEqual(config['EnvironmentVariables']['PATH'].split(':')[0],str(python.parent))
                 self.assertIn(str(libexec),config['EnvironmentVariables']['PATH'].split(':'))
@@ -653,8 +653,8 @@ class FailedJobPruning(unittest.TestCase):
                 (job/'release').mkdir();(job/'release/build.log').write_bytes(b'x'*(1024**2)+b'TAIL')
                 (job/'release-driver.log').write_text('driver failure')
                 (job/'release/app-notary.json').symlink_to(outside)
-                daily.atomic(job/'job.json',dict(schema='cassini-mac-test-job@1',phase='failed',build=number,head='a'*40))
-            active=base/'build-active';active.mkdir();daily.atomic(active/'job.json',dict(schema='cassini-mac-test-job@1',phase='building',build=6,head='a'*40))
+                daily.atomic(job/'job.json',dict(schema='zirmeto-mac-test-job@1',phase='failed',build=number,head='a'*40))
+            active=base/'build-active';active.mkdir();daily.atomic(active/'job.json',dict(schema='zirmeto-mac-test-job@1',phase='building',build=6,head='a'*40))
             unmarked=base/'build-unmarked';unmarked.mkdir();(unmarked/'product').write_text('not owned')
             (base/'build-link').symlink_to(unmarked,target_is_directory=True)
             invalid=base/'build-invalid';invalid.mkdir();(invalid/'job.json').write_text('[]')
@@ -674,7 +674,7 @@ class FailedJobPruning(unittest.TestCase):
     def test_unmarked_archive_collision_never_overwrites_or_deletes_data(self):
         with tempfile.TemporaryDirectory() as directory,patch.object(daily,'BASE',Path(directory)):
             base=Path(directory);job=base/'build-1-fixture';job.mkdir()
-            daily.atomic(job/'job.json',dict(schema='cassini-mac-test-job@1',phase='failed',build=1,head='a'*40))
+            daily.atomic(job/'job.json',dict(schema='zirmeto-mac-test-job@1',phase='failed',build=1,head='a'*40))
             unowned=base/'failures'/job.name;unowned.mkdir(parents=True);(unowned/'sentinel').write_text('keep')
             with self.assertRaises(ValueError):daily.prune_failed_builds()
             self.assertTrue(job.is_dir());self.assertEqual((unowned/'sentinel').read_text(),'keep')
@@ -682,7 +682,7 @@ class FailedJobPruning(unittest.TestCase):
     def test_symlinked_archive_refuses_cleanup_without_deleting_job(self):
         with tempfile.TemporaryDirectory() as directory,patch.object(daily,'BASE',Path(directory)):
             base=Path(directory);job=base/'build-1-fixture';job.mkdir()
-            daily.atomic(job/'job.json',dict(schema='cassini-mac-test-job@1',phase='failed',build=1,head='a'*40))
+            daily.atomic(job/'job.json',dict(schema='zirmeto-mac-test-job@1',phase='failed',build=1,head='a'*40))
             outside=base/'outside';outside.mkdir();(base/'failures').symlink_to(outside,target_is_directory=True)
             with self.assertRaises(ValueError):daily.prune_failed_builds()
             self.assertTrue(job.is_dir())
@@ -707,11 +707,11 @@ class TestModeBuilder(unittest.TestCase):
         release=load('stable_builder','release.py')
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);notes=root/'notes.html';notes.write_text('User changes')
-            args=SimpleNamespace(test_release=False,version='1.0',build=2,release_notes=notes,
+            args=SimpleNamespace(test_release=False,version='1.0',build=16,release_notes=notes,
                 base_url=release.BASE_URL,notary_config=root/'unused',output=root/'output')
             with patch.object(release,'ROOT',root),patch.object(release,'notary_credentials',return_value=[]),patch.object(release,'unlock_signing_keychain',return_value=(root/'keychain','identity')),patch.object(release,'verify_update_key',return_value=root/'key'),patch.object(release,'dmg_tools'),patch.object(release,'run',return_value=b'/unused'),patch.object(release.subprocess,'run',side_effect=Reached) as compile_app:
                 with self.assertRaises(Reached):release.release(args)
-            self.assertEqual(compile_app.call_args.kwargs['env']['CASSINI_PYTHON'],release.sys.executable)
+            self.assertEqual(compile_app.call_args.kwargs['env']['ZIRMETO_PYTHON'],release.sys.executable)
 
     def test_signed_test_mode_never_reads_update_seed_or_generates_public_feed(self):
         from contextlib import ExitStack
@@ -726,7 +726,7 @@ class TestModeBuilder(unittest.TestCase):
             stack.enter_context(patch.object(release,'notary_credentials',return_value=[]))
             stack.enter_context(patch.object(release,'unlock_signing_keychain',return_value=(root/'keychain','public-identity')))
             stack.enter_context(patch.object(release,'dmg_tools',return_value=Path('/unused/python')))
-            stack.enter_context(patch.object(release,'heavy_environment',return_value={'CASSINI_PYTHON':release.sys.executable}))
+            stack.enter_context(patch.object(release,'heavy_environment',return_value={'ZIRMETO_PYTHON':release.sys.executable}))
             no_seed=stack.enter_context(patch.object(release,'verify_update_key'))
             no_feed=stack.enter_context(patch.object(release,'write_signed_appcast'))
             no_site=stack.enter_context(patch.object(release,'publication_plan'))
@@ -734,12 +734,12 @@ class TestModeBuilder(unittest.TestCase):
             stack.enter_context(patch.object(release,'notarize'))
             def compile_app(argv,**kwargs):
                 self.assertTrue(argv[0].endswith('heavy.sh'))
-                self.assertEqual(kwargs['env']['CASSINI_PYTHON'],release.sys.executable)
+                self.assertEqual(kwargs['env']['ZIRMETO_PYTHON'],release.sys.executable)
                 settings=dict(arg.split('=',1) for arg in argv if '=' in arg)
-                self.assertEqual(settings['CASSINI_UPDATES_ENABLED'],'NO')
-                self.assertEqual(settings['CASSINI_UPDATE_FEED'],'')
-                app=derived/'Build/Products/Release/Cassini.app/Contents';app.mkdir(parents=True)
-                (app/'Info.plist').write_bytes(plistlib.dumps({'CassiniUpdatesEnabled':settings['CASSINI_UPDATES_ENABLED'],'SUFeedURL':settings['CASSINI_UPDATE_FEED']}))
+                self.assertEqual(settings['ZIRMETO_UPDATES_ENABLED'],'NO')
+                self.assertEqual(settings['ZIRMETO_UPDATE_FEED'],'')
+                app=derived/'Build/Products/Release/Zirmeto.app/Contents';app.mkdir(parents=True)
+                (app/'Info.plist').write_bytes(plistlib.dumps({'ZirmetoUpdatesEnabled':settings['ZIRMETO_UPDATES_ENABLED'],'SUFeedURL':settings['ZIRMETO_UPDATE_FEED']}))
                 return subprocess.CompletedProcess(argv,0)
             stack.enter_context(patch.object(release.subprocess,'run',side_effect=compile_app))
             def tool(argv,**kwargs):
@@ -750,7 +750,7 @@ class TestModeBuilder(unittest.TestCase):
                 if text[0]=='ditto' and '-c' not in text:shutil.copytree(text[1],text[2])
                 if text[0].endswith('heavy.sh'):
                     self.assertGreaterEqual(kwargs['timeout'],60*60+600)
-                    self.assertEqual(kwargs['env']['CASSINI_PYTHON'],release.sys.executable)
+                    self.assertEqual(kwargs['env']['ZIRMETO_PYTHON'],release.sys.executable)
                     Path(text[-1]).write_bytes(b'test-dmg')
                 if text[0]=='git':return ('a'*40+'\n').encode()
                 return b'/unused/sparkle'
@@ -770,18 +770,18 @@ class BuildPhaseRuntime(unittest.TestCase):
             log=root/'selected.log';selected=root/'runtime 3.14/python3.14';selected.parent.mkdir()
             selected.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> '+shlex.quote(str(log))+'\nexec '+shlex.quote(sys.executable)+' "$@"\n');selected.chmod(0o700)
             broken=root/'broken';broken.mkdir();(broken/'python3').write_text('#!/bin/sh\nexit 97\n');(broken/'python3').chmod(0o700)
-            files=['libopus.0.dylib','LICENSE','pins.json','whistle.cact','NOTICE','silero_vad.onnx','Silero-LICENSE','ONNXRuntime-LICENSE','ONNXRuntime-ThirdPartyNotices.txt','libneedle3.dylib','libonnxruntime.1.23.2.dylib','UPSTREAM.json','Sherpa-LICENSE','model-manifest.json','libsherpa-onnx-c-api.dylib','libonnxruntime.dylib']
+            files=['libopus.0.dylib','LICENSE','pins.json','whistle.cact','NOTICE','silero_vad.onnx','Silero-LICENSE','ONNXRuntime-LICENSE','ONNXRuntime-ThirdPartyNotices.txt','libneedle3.dylib','libonnxruntime.1.23.2.dylib','UPSTREAM.json','Sherpa-LICENSE','model-manifest.json','libsherpa-onnx-c-api.dylib','libonnxruntime.dylib','libtranscribe.dylib','Transcribe-LICENSE','Transcribe-ThirdPartyNotices.md']
             fixture='from pathlib import Path\nimport sys\np=Path(sys.argv[-1]);p.mkdir(parents=True,exist_ok=True)\nfor name in '+repr(files)+': (p/name).write_text("fixture")\n'
-            for name in ['ci-products.py','fetch-opus.py','fetch-whistle.py','fetch-vad.py','fetch-parakeet-runtime.py']:(scripts/name).write_text(fixture)
+            for name in ['ci-products.py','fetch-opus.py','fetch-whistle.py','fetch-vad.py','fetch-parakeet-runtime.py','fetch-cohere-runtime.py']:(scripts/name).write_text(fixture)
             products=root/'products';products.mkdir()
-            for name in ['cassini-whistle-worker','cassini-parakeet-worker']:(products/name).write_text('worker')
-            env=dict(os.environ,PATH=str(broken)+':/usr/bin:/bin',CASSINI_PYTHON=str(selected),SRCROOT=str(repo),DERIVED_FILE_DIR=str(root/'derived'),TARGET_BUILD_DIR=str(products),BUILT_PRODUCTS_DIR=str(products),UNLOCALIZED_RESOURCES_FOLDER_PATH='App/Resources',FRAMEWORKS_FOLDER_PATH='App/Frameworks',EXECUTABLE_FOLDER_PATH='App',CONFIGURATION='Release',CODE_SIGNING_ALLOWED='NO')
+            for name in ['zirmeto-whistle-worker','zirmeto-parakeet-worker','zirmeto-cohere-worker']:(products/name).write_text('worker')
+            env=dict(os.environ,PATH=str(broken)+':/usr/bin:/bin',ZIRMETO_PYTHON=str(selected),SRCROOT=str(repo),DERIVED_FILE_DIR=str(root/'derived'),TARGET_BUILD_DIR=str(products),BUILT_PRODUCTS_DIR=str(products),UNLOCALIZED_RESOURCES_FOLDER_PATH='App/Resources',FRAMEWORKS_FOLDER_PATH='App/Frameworks',EXECUTABLE_FOLDER_PATH='App',CONFIGURATION='Release',CODE_SIGNING_ALLOWED='NO')
             for assets in ['', 'fixture-assets']:
-                env['CASSINI_CI_ASSETS']=assets
-                for name in ['opus','whistle','parakeet']:
+                env['ZIRMETO_CI_ASSETS']=assets
+                for name in ['opus','whistle','parakeet','cohere']:
                     result=subprocess.run(['/bin/bash',str(ROOT/'scripts'/('bundle-'+name+'.sh'))],env=env,capture_output=True,text=True)
                     self.assertEqual(result.returncode,0,result.stderr)
-                for name in ['Opus','Whistle','Parakeet']:
+                for name in ['Opus','Whistle','Parakeet','Cohere']:
                     manifest=json.loads((products/'App/Resources'/name/'bundle-sha256.json').read_text())
                     self.assertTrue(manifest)
             # Execute both project-authored Python phases with the same hostile PATH.
@@ -792,7 +792,7 @@ class BuildPhaseRuntime(unittest.TestCase):
             for command in commands:
                 result=subprocess.run(['/bin/bash','-c',command],env=env,capture_output=True,text=True)
                 self.assertEqual(result.returncode,0,result.stderr)
-            self.assertEqual((products/'App/Resources/Cassini.html').read_text(),'selected runtime')
+            self.assertEqual((products/'App/Resources/Zirmeto.html').read_text(),'selected runtime')
             self.assertEqual((products/'App/Resources/BrowserCompanion').read_text(),'selected runtime')
             self.assertGreaterEqual(len(log.read_text().splitlines()),15)
 
@@ -855,7 +855,7 @@ class ExternalDerivedData(unittest.TestCase):
     def test_a_build_gets_a_private_folder_that_is_gone_afterwards_whatever_the_outcome(self):
         for code in [0,3]:
             with self.subTest(code=code):
-                volumes=self.volumes();root=volumes/'Disk/cassini-mac-test-releases';record=volumes/'record'
+                volumes=self.volumes();root=volumes/'Disk/zirmeto-mac-test-releases';record=volumes/'record'
                 self.assertEqual(external.build(str(root),self.child(record,code),free=lambda _:25*1024**3),code)
                 derived,existed=record.read_text().split('\n')
                 self.assertEqual(existed,'True')
@@ -964,9 +964,9 @@ class ExternalDerivedData(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             runner=Path(directory)/'guirun';runner.write_text('#!/bin/sh\n');runner.chmod(0o700)
             plain=Path(directory)/'not-a-program';plain.write_text('')
-            root='/Volumes/Disk/cassini-mac-test-releases'
+            root='/Volumes/Disk/zirmeto-mac-test-releases'
             def configured(**values):
-                keys=dict(root='CASSINI_MAC_TEST_RELEASE_DERIVED_ROOT',runner='CASSINI_MAC_TEST_RELEASE_AQUA')
+                keys=dict(root='ZIRMETO_MAC_TEST_RELEASE_DERIVED_ROOT',runner='ZIRMETO_MAC_TEST_RELEASE_AQUA')
                 environment={keys[name]:value for name,value in values.items()}
                 with patch.dict(daily.os.environ,environment):
                     for key in keys.values():
@@ -985,8 +985,8 @@ class ExternalDerivedData(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             base,_,build=execution.context(directory)
             runner=Path(directory)/'guirun';runner.write_text('#!/bin/sh\n');runner.chmod(0o700)
-            root='/Volumes/Disk/cassini-mac-test-releases'
-            environment=dict(CASSINI_MAC_TEST_RELEASE_DERIVED_ROOT=root,CASSINI_MAC_TEST_RELEASE_AQUA=str(runner))
+            root='/Volumes/Disk/zirmeto-mac-test-releases'
+            environment=dict(ZIRMETO_MAC_TEST_RELEASE_DERIVED_ROOT=root,ZIRMETO_MAC_TEST_RELEASE_AQUA=str(runner))
             small=type('Disk',(),{'free':3*1024**3})()
             # 3 GiB on the internal disk: far below the old 13/25 GiB floors, enough when DerivedData and release staging are external.
             with patch.object(daily.shutil,'disk_usage',return_value=small):
@@ -1002,19 +1002,19 @@ class ExternalDerivedData(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             base,_,build=execution.context(directory)
             with patch.object(daily.shutil,'disk_usage',return_value=type('Disk',(),{'free':2*1024**3-1})()), \
-                 patch.dict(daily.os.environ,dict(CASSINI_MAC_TEST_RELEASE_DERIVED_ROOT='/Volumes/Disk/builds',CASSINI_MAC_TEST_RELEASE_AQUA=str(Path(sys.executable)))), \
+                 patch.dict(daily.os.environ,dict(ZIRMETO_MAC_TEST_RELEASE_DERIVED_ROOT='/Volumes/Disk/builds',ZIRMETO_MAC_TEST_RELEASE_AQUA=str(Path(sys.executable)))), \
                  self.assertRaises(SystemExit):daily.tick(instant)
             build.assert_not_called()
             self.assertIn('disk reserve',(base/'inbox').read_text())
         with tempfile.TemporaryDirectory() as directory:
             base,_,build=execution.context(directory)
-            with patch.dict(daily.os.environ,dict(CASSINI_MAC_TEST_RELEASE_DERIVED_ROOT='/Volumes/Disk/builds')),self.assertRaises(SystemExit):
-                daily.os.environ.pop('CASSINI_MAC_TEST_RELEASE_AQUA',None);daily.tick(instant)
+            with patch.dict(daily.os.environ,dict(ZIRMETO_MAC_TEST_RELEASE_DERIVED_ROOT='/Volumes/Disk/builds')),self.assertRaises(SystemExit):
+                daily.os.environ.pop('ZIRMETO_MAC_TEST_RELEASE_AQUA',None);daily.tick(instant)
             build.assert_not_called()
             self.assertNotIn('build',json.loads((base/'state.json').read_text()),'no build number is used')
 
     def test_stage_output_stages_on_external_volume_and_copies_only_final_artifacts_or_diagnostic_tails(self):
-        volumes=self.volumes();root=volumes/'Disk/cassini-mac-test-releases'
+        volumes=self.volumes();root=volumes/'Disk/zirmeto-mac-test-releases'
         with tempfile.TemporaryDirectory() as internal_dir:
             dest=Path(internal_dir)/'release'
             # Child simulates release.py: writes DerivedData, large .app/notary zip, DMG, reports, and >1 MiB build.log.
@@ -1024,11 +1024,11 @@ class ExternalDerivedData(unittest.TestCase):
                 'drv=pathlib.Path(sys.argv[sys.argv.index("--derived-data")+1]); '
                 'out.mkdir(parents=True); drv.mkdir(parents=True); '
                 '(drv/"huge.o").write_bytes(b"X"*2048); '
-                '(out/"Cassini talk.app").mkdir(); (out/"Cassini talk.app"/"bin").write_bytes(b"A"*4096); '
-                '(out/"Cassini-talk-notary.zip").write_bytes(b"Z"*4096); '
-                '(out/"Cassini-talk-0.1.3-test.19.dmg").write_bytes(b"DMG-BYTES"); '
-                '(out/"SHA256SUMS").write_text("abc  Cassini-talk-0.1.3-test.19.dmg\\n"); '
-                '(out/"test-release.json").write_text(json.dumps({"dmg":"Cassini-talk-0.1.3-test.19.dmg"})); '
+                '(out/"Zirmeto.app").mkdir(); (out/"Zirmeto.app"/"bin").write_bytes(b"A"*4096); '
+                '(out/"Zirmeto-notary.zip").write_bytes(b"Z"*4096); '
+                '(out/"Zirmeto-0.1.3-test.19.dmg").write_bytes(b"DMG-BYTES"); '
+                '(out/"SHA256SUMS").write_text("abc  Zirmeto-0.1.3-test.19.dmg\\n"); '
+                '(out/"test-release.json").write_text(json.dumps({"dmg":"Zirmeto-0.1.3-test.19.dmg"})); '
                 '(out/"app-notary.json").write_text("{\\"status\\":\\"Accepted\\"}\\n"); '
                 '(out/"dmg-notary.json").write_text("{\\"status\\":\\"Accepted\\"}\\n"); '
                 '(out/"build.log").write_bytes(b"H"*(1024*1024+50)+b"TAIL"); '
@@ -1042,13 +1042,13 @@ class ExternalDerivedData(unittest.TestCase):
             self.assertEqual(staged_out.parent,staged_drv.parent)
             self.assertEqual(staged_out.parent.parent,root)
             self.assertEqual(list(root.iterdir()),[],'external staging and DerivedData are removed')
-            self.assertEqual((dest/'Cassini-talk-0.1.3-test.19.dmg').read_bytes(),b'DMG-BYTES')
-            self.assertEqual((dest/'SHA256SUMS').read_text(),'abc  Cassini-talk-0.1.3-test.19.dmg\n')
-            self.assertEqual(json.loads((dest/'test-release.json').read_text())['dmg'],'Cassini-talk-0.1.3-test.19.dmg')
+            self.assertEqual((dest/'Zirmeto-0.1.3-test.19.dmg').read_bytes(),b'DMG-BYTES')
+            self.assertEqual((dest/'SHA256SUMS').read_text(),'abc  Zirmeto-0.1.3-test.19.dmg\n')
+            self.assertEqual(json.loads((dest/'test-release.json').read_text())['dmg'],'Zirmeto-0.1.3-test.19.dmg')
             self.assertEqual((dest/'build.log').stat().st_size,1024**2)
             self.assertTrue((dest/'build.log').read_bytes().endswith(b'TAIL'))
-            self.assertFalse((dest/'Cassini talk.app').exists(),'app bundle stays off internal disk')
-            self.assertFalse((dest/'Cassini-talk-notary.zip').exists(),'notary zip stays off internal disk')
+            self.assertFalse((dest/'Zirmeto.app').exists(),'app bundle stays off internal disk')
+            self.assertFalse((dest/'Zirmeto-notary.zip').exists(),'notary zip stays off internal disk')
         with tempfile.TemporaryDirectory() as internal_dir:
             dest=Path(internal_dir)/'release'
             # Failing build copies only bounded diagnostic tails, never the DMG or app bundle.
@@ -1057,7 +1057,7 @@ class ExternalDerivedData(unittest.TestCase):
                 'out=pathlib.Path(sys.argv[sys.argv.index("--output")+1]); out.mkdir(parents=True); '
                 '(out/"build.log").write_bytes(b"B"*(1024*1024+20)+b"ERR"); '
                 '(out/"app-notary.json").write_text("{\\"status\\":\\"Invalid\\"}\\n"); '
-                '(out/"Cassini-talk-0.1.3-test.19.dmg").write_bytes(b"BROKEN"); '
+                '(out/"Zirmeto-0.1.3-test.19.dmg").write_bytes(b"BROKEN"); '
                 'sys.exit(1)'
             )
             code=external.build(str(root),[sys.executable,'-c',child],free=lambda _:25*1024**3,stage_output=str(dest))
@@ -1066,7 +1066,7 @@ class ExternalDerivedData(unittest.TestCase):
             self.assertEqual((dest/'build.log').stat().st_size,1024**2)
             self.assertTrue((dest/'build.log').read_bytes().endswith(b'ERR'))
             self.assertIn('Invalid',(dest/'app-notary.json').read_text())
-            self.assertFalse((dest/'Cassini-talk-0.1.3-test.19.dmg').exists())
+            self.assertFalse((dest/'Zirmeto-0.1.3-test.19.dmg').exists())
         with tempfile.TemporaryDirectory() as internal_dir:
             # Invalid stage_output paths (relative, .., existing, symlink) fail before running child.
             existing=Path(internal_dir)/'already';existing.mkdir()
@@ -1087,7 +1087,7 @@ class ExternalDerivedData(unittest.TestCase):
             self.assertEqual(list(root.iterdir()),[])
 
     def test_external_preflight_failures_report_disk_reserve_without_burning_a_build_number(self):
-        volumes=self.volumes();root=volumes/'Disk/cassini-mac-test-releases'
+        volumes=self.volumes();root=volumes/'Disk/zirmeto-mac-test-releases'
         self.assertEqual(external.preflight(str(root),free=lambda _:25*1024**3),root)
         self.assertEqual(list(root.iterdir()),[])
         self.assertEqual(root.stat().st_mode&0o777,0o700)
@@ -1098,7 +1098,7 @@ class ExternalDerivedData(unittest.TestCase):
                 external.preflight(str(root),free=lambda _:30*1024**3)
         # CLI --preflight and build mode convert PermissionError (macOS TCC removable-volume denial) to exit 2 without traceback.
         import contextlib,io,runpy,shutil
-        tcc_root='/Volumes/DrMeyers2/cassini-mac-test-releases'
+        tcc_root='/Volumes/DrMeyers2/zirmeto-mac-test-releases'
         for cli_argv in [['external-derived-build.py','--preflight',tcc_root],
                          ['external-derived-build.py',tcc_root,'true']]:
             err=io.StringIO()
@@ -1123,7 +1123,7 @@ class ExternalDerivedData(unittest.TestCase):
         instant=datetime.fromisoformat('2026-11-11T13:00:00+00:00')
         import shlex
         for code,stderr,expected in [
-            (2,"[Errno 1] Operation not permitted: '/Volumes/DrMeyers2/cassini-mac-test-releases/preflight-x'",'Operation not permitted'),
+            (2,"[Errno 1] Operation not permitted: '/Volumes/DrMeyers2/zirmeto-mac-test-releases/preflight-x'",'Operation not permitted'),
             (69,'GUI tmux session is unavailable','GUI tmux session is unavailable'),
         ]:
             with self.subTest(code=code),tempfile.TemporaryDirectory() as directory:
@@ -1132,8 +1132,8 @@ class ExternalDerivedData(unittest.TestCase):
                 runner=Path(directory)/'guirun'
                 runner.write_text(f'#!/bin/sh\nprintf "%s\\n" {shlex.quote(stderr)} >&2\nexit {code}\n')
                 runner.chmod(0o700)
-                environment=dict(CASSINI_MAC_TEST_RELEASE_DERIVED_ROOT='/Volumes/DrMeyers2/cassini-mac-test-releases',
-                                 CASSINI_MAC_TEST_RELEASE_AQUA=str(runner))
+                environment=dict(ZIRMETO_MAC_TEST_RELEASE_DERIVED_ROOT='/Volumes/DrMeyers2/zirmeto-mac-test-releases',
+                                 ZIRMETO_MAC_TEST_RELEASE_AQUA=str(runner))
                 with patch.dict(daily.os.environ,environment),self.assertRaises(SystemExit):
                     daily.tick(instant)
                 build.assert_not_called()
@@ -1151,7 +1151,7 @@ class ExternalDerivedData(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             base,_,build=execution.context(directory)
             with patch.dict(daily.os.environ,{}),self.assertRaises(SystemExit):
-                for key in ['CASSINI_MAC_TEST_RELEASE_DERIVED_ROOT','CASSINI_MAC_TEST_RELEASE_AQUA']:daily.os.environ.pop(key,None)
+                for key in ['ZIRMETO_MAC_TEST_RELEASE_DERIVED_ROOT','ZIRMETO_MAC_TEST_RELEASE_AQUA']:daily.os.environ.pop(key,None)
                 daily.tick(datetime.fromisoformat('2026-11-11T13:00:00+00:00'))
             command=build.call_args.args[0]
             self.assertEqual(command[:2],[daily.sys.executable,str(daily.SOURCE/'scripts/release.py')])
@@ -1165,9 +1165,9 @@ class ExternalDerivedData(unittest.TestCase):
             with self.subTest(configured=configured),tempfile.TemporaryDirectory() as directory:
                 home=Path(directory).resolve();python=home/'runtime/python3'
                 python.parent.mkdir();python.write_text('fixture');python.chmod(0o700)
-                base=home/'.local/share/cassini-mac-test-releases';source=base/'source'
+                base=home/'.local/share/zirmeto-mac-test-releases';source=base/'source'
                 (source/'scripts').mkdir(parents=True);(source/'scripts/daily-test-release.py').write_text('fixture')
-                (base/'owned-checkout').write_text('cassini-mac-test-releases')
+                (base/'owned-checkout').write_text('zirmeto-mac-test-releases')
                 def run(args,**kwargs):
                     return SimpleNamespace(returncode=1 if args[:2]==['launchctl','print'] else 0)
                 with patch.object(installer.sys,'platform','darwin'),patch.object(installer.socket,'gethostname',return_value='drmeyers'), \
@@ -1177,8 +1177,8 @@ class ExternalDerivedData(unittest.TestCase):
                         with self.assertRaises(SystemExit):installer.install(python,Path('/Volumes/Disk/builds'),None)
                         installer.install(python,Path('/Volumes/Disk/builds'),Path('/Users/someone/bin/guirun'))
                     else:installer.install(python)
-                environment=plistlib.loads((home/'Library/LaunchAgents/io.codemyriad.cassini.daily-test-release.plist').read_bytes())['EnvironmentVariables']
-                self.assertEqual(environment.get('CASSINI_MAC_TEST_RELEASE_DERIVED_ROOT'),'/Volumes/Disk/builds' if configured else None)
-                self.assertEqual(environment.get('CASSINI_MAC_TEST_RELEASE_AQUA'),'/Users/someone/bin/guirun' if configured else None)
+                environment=plistlib.loads((home/'Library/LaunchAgents/io.codemyriad.zirmeto.daily-test-release.plist').read_bytes())['EnvironmentVariables']
+                self.assertEqual(environment.get('ZIRMETO_MAC_TEST_RELEASE_DERIVED_ROOT'),'/Volumes/Disk/builds' if configured else None)
+                self.assertEqual(environment.get('ZIRMETO_MAC_TEST_RELEASE_AQUA'),'/Users/someone/bin/guirun' if configured else None)
 
 if __name__=='__main__':unittest.main()

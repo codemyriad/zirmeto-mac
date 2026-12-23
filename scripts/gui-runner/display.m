@@ -57,7 +57,7 @@ int main(int argc, char **argv) {
         [[NSFileManager defaultManager] removeItemAtPath:readyPath error:NULL];
         id<Descriptor> descriptor = [NSClassFromString(@"CGVirtualDisplayDescriptor") new];
         if (!descriptor) return 69;
-        [descriptor setName:@"Cassini GUI CI"];
+        [descriptor setName:@"Zirmeto GUI CI"];
         [descriptor setQueue:dispatch_get_main_queue()];
         [descriptor setMaxPixelsWide:1920]; [descriptor setMaxPixelsHigh:1200];
         [descriptor setSizeInMillimeters:CGSizeMake(508, 317.5)];

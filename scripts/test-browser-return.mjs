@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {spawn, execFileSync} from 'node:child_process';
 import {mkdir, mkdtemp, readFile, writeFile, stat, rm} from 'node:fs/promises';
 import {attachNativeLog} from './extension-native-log.mjs';
+import {enableFixtureSite} from '../browser-protocol/tests/support/enable-fixture-site.mjs';
 import {EventEmitter} from 'node:events';
 import {waitForChange} from './wait-for-change.mjs';
 import http from 'node:http';
@@ -17,21 +18,26 @@ const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || '../BrowserExte
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.resolve(process.argv[2]), output = path.resolve(process.argv[3]);
 const base = await mkdtemp(path.join(root, 'build/browser-background-return-'));
-const app = path.join(base, 'Installed Cassini.app');
+const app = path.join(base, 'Installed Zirmeto.app');
 const profile = path.join(os.userInfo().homedir, 'Library/Application Support/Google/Chrome for Testing');
-const controlRoot = path.join(os.userInfo().homedir, 'Library/Containers/io.codemyriad.cassini/Data/tmp', path.basename(base), 'control');
+const controlRoot = path.join(os.userInfo().homedir, 'Library/Containers/io.codemyriad.zirmeto/Data/tmp', path.basename(base), 'control');
 // D52 (protocol #24): a different call address is a new call that ends the old
 // capture. The return path therefore reloads the same address; the returning
 // document holds its call until the test releases it after the app's fallback.
 const pageBody = returning => `<!doctype html><title>D33 real call</title><body>Generated WebRTC call<script>
 window.generatedCallConnected = (async () => {
  ${returning ? "await fetch('/go');" : ''}
- const context = new AudioContext(); const oscillator = context.createOscillator();
+ const context = new AudioContext();
+ const micStream = await navigator.mediaDevices.getUserMedia({audio:true});
+ const micSource = context.createMediaStreamSource(micStream);
+ const micMute = context.createGain(); micMute.gain.value = 0;
+ micSource.connect(micMute);
+ const oscillator = context.createOscillator();
  oscillator.frequency.value = ${returning ? 660 : 880};
- const output = context.createMediaStreamDestination(); oscillator.connect(output); oscillator.start(); await context.resume();
+ const output = context.createMediaStreamDestination(); micMute.connect(output); oscillator.connect(output); oscillator.start(); await context.resume();
  const sender = new RTCPeerConnection(), receiver = new RTCPeerConnection();
  const audioStart = {time:context.currentTime,wall:performance.now()};
- window.generatedCall = {context,oscillator,output,sender,receiver,audioStart};
+ window.generatedCall = {context,micStream,micSource,micMute,oscillator,output,sender,receiver,audioStart};
  sender.addTrack(output.stream.getAudioTracks()[0]);
  receiver.ontrack = async event => { const audio = document.createElement('audio'); audio.muted = true; audio.srcObject = new MediaStream([event.track]); document.body.append(audio); await audio.play(); };
  const gathered = async pc => { if (pc.iceGatheringState !== 'complete') await new Promise(resolve => pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') resolve(); })); };
@@ -115,12 +121,12 @@ try {
  await mkdir(path.dirname(output),{recursive:true});
  execFileSync('ditto',[source,app]);
  execFileSync('codesign',['--verify','--deep','--strict',app]);
- const env = {...process.env,CASSINI_CONTROL_PIPE_ROOT:controlRoot,CASSINI_HOSTED_SCREENSHOTS:'1'};
+ const env = {...process.env,ZIRMETO_CONTROL_PIPE_ROOT:controlRoot,ZIRMETO_HOSTED_SCREENSHOTS:'1'};
  const chromiumApp = chromium.executablePath().split('/Contents/')[0];
  execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister',['-f',chromiumApp]);
  context = await chromium.launchPersistentContext(profile,{
   channel:'chromium',headless:true,env,
-  args:[`--disable-extensions-except=${root}/BrowserExtension`,`--load-extension=${root}/BrowserExtension`,'--autoplay-policy=no-user-gesture-required','--allow-loopback-in-peer-connection','--disable-features=WebRtcHideLocalIpsWithMdns']
+  args:[`--disable-extensions-except=${root}/BrowserExtension`,`--load-extension=${root}/BrowserExtension`,'--autoplay-policy=no-user-gesture-required','--allow-loopback-in-peer-connection','--disable-features=WebRtcHideLocalIpsWithMdns','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']
  });
  const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
  assert.equal(new URL(worker.url()).host,'pcafdaahfhjiolfpfnlhmljfgoabbaij');
@@ -150,12 +156,13 @@ try {
   stderr += 'Extension diagnostics: '+text+'\n';
   await saveExtensionLog();
  };
+ await enableFixtureSite(context,'pcafdaahfhjiolfpfnlhmljfgoabbaij',url);
  const page = await context.newPage();
  page.on('pageerror',error => {stderr+='Page error: '+error.message+'\n';});
  await page.goto(url);
  await connected(page);
- child = spawn(path.join(app,'Contents/MacOS/Cassini'),['--browser-return-self-test','--fixture-library-recording',
-  '-CassiniCaptureID',crypto.randomUUID(),'-CassiniDiskFree',String(20*2**30),'-CassiniDiskTotal',String(100*2**30),'-ApplePersistenceIgnoreState','YES'],{env,detached:true});
+ child = spawn(path.join(app,'Contents/MacOS/Zirmeto'),['--browser-return-self-test','--fixture-library-recording',
+  '-ZirmetoCaptureID',crypto.randomUUID(),'-ZirmetoDiskFree',String(20*2**30),'-ZirmetoDiskTotal',String(100*2**30),'-ApplePersistenceIgnoreState','YES'],{env,detached:true});
  child.stdout.on('data',data => {
   stdout+=data;
   for (const line of stdout.split('\n').slice(0,-1)) {
@@ -169,7 +176,10 @@ try {
  // A phase may still be buffered when exit fires. Fail missing phases only
  // after close, when both output streams have drained.
  child.on('close',() => {closed=true; changes.emit('change');});
- await wait(() => phases.has('recording'),'No real app-owned browser recording');
+ try {
+  await wait(() => phases.has('connected'),'Browser companion did not connect',95000);
+  await wait(() => phases.has('recording'),'No real app-owned browser recording');
+ } catch (error) { await extensionDiagnostics(); throw error; }
  // Reload the same call address: the old document unloads and the new one
  // keeps its call silent until the app has fallen back to computer sound.
  returning = true;

@@ -1,6 +1,6 @@
 # W2-1: Library shell and first run
 
-The app now opens one Library Window backed by CassiniLibrary/LibraryWatchers.
+The app now opens one Library Window backed by ZirmetoLibrary/LibraryWatchers.
 Selection keys use the prefixed folder basename. Snapshot IO runs in a detached
 task, serialized by the store; native activity changes invalidate their affected
 folders even without a filesystem event (review #3 note 1). Browser/broker and
@@ -17,7 +17,7 @@ starts playback; externally opened files use that same viewer without import.
 Read the transcript opens a read-only transcript view for session folders, and
 the legacy viewer for received files; UX3 owns the redesigned Meeting page.
 The Library's Music entitlement and real-user home path allow the literal
-Music/Cassini root shared with browser hosts in a sandboxed app.
+Music/Zirmeto root shared with browser hosts in a sandboxed app.
 
 Known scope differences from the boards:
 - No dead search field: search is UX12 per the checklist.

@@ -53,7 +53,7 @@ export async function joinNextcloudTalk(page, {url, name, muted=false}) {
       // its hidden wizard Next button must not be mistaken for an active step.
       const close=dialog.getByRole('button',{name:'Close',exact:true});
       if(await leave.isVisible()&&await close.isVisible()){
-        await close.click({timeout:3000}).catch(async error=>{
+        await close.click({timeout:10000}).catch(async error=>{
           // The wizard can dismiss itself as the call connects during the click.
           if(await dialog.isVisible()||!await leave.isVisible())throw error;
         });
@@ -80,7 +80,7 @@ export async function talkMediaState(page) {
   return page.evaluate(()=>({
     version:globalThis.OC?.config?.versionstring || globalThis.OC?.config?.version || null,
     hook:globalThis.__cassiniPageHook || null,
-    discovery:(globalThis.cassiniTalkDiscovery || []).slice(-5),
+    discovery:(globalThis.zirmetoTalkDiscovery || []).slice(-5),
     // Janus can reuse the string ID 'janus0' across different receivers.
     // Count actual track objects, as the bookmarklet does, rather than IDs.
     remoteAudio:new Set([...document.querySelectorAll('audio,video')].filter(element=>

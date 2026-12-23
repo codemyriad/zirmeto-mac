@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
-#if canImport(CassiniLibrary)
-import CassiniLibrary
+#if canImport(ZirmetoLibrary)
+import ZirmetoLibrary
 #endif
 
 /// Validated projection inputs, not a metadata parser or a second manifest.
@@ -42,10 +42,10 @@ struct CatalogBadgePresentation: Equatable {
 struct BadgeLabelPresenter {
     enum InvalidCatalog: Error { case missingLabel(String), missingTranslation(String) }
     private let catalog: LibraryLocalization
-    let language: CassiniLanguage
+    let language: ZirmetoLanguage
     let locale: Locale
 
-    init(data: Data, language: CassiniLanguage, locale: Locale) throws {
+    init(data: Data, language: ZirmetoLanguage, locale: Locale) throws {
         let catalog = try LibraryLocalization(data: data)
         for suffix in ["recording", "importing", "saving", "transcribing", "transcribing.noEta",
                        "transcribing.underMinute", "needsAttention", "interrupted", "received"] {

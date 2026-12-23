@@ -22,7 +22,7 @@ def make_png(width: int, height: int, rgba: tuple[int, int, int, int], filt: int
 
 class ExportUXBoardsTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory(prefix='cassini-export-boards-')
+        tmp = tempfile.TemporaryDirectory(prefix='zirmeto-export-boards-')
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.light, self.dark, self.out = self.root / 'light', self.root / 'dark', self.root / 'ux-boards'
@@ -43,7 +43,7 @@ class ExportUXBoardsTests(unittest.TestCase):
             light_entries.append({'testIdentifier': f'LibraryBoards/test_{idx}()', 'attachments': [att(fn)]})
         (self.light / 'tree.txt').write_text('ax tree')
         (self.light / 'fail.png').write_bytes(make_png(1440, 900, (255, 0, 0, 255)))
-        (self.light / 'menu.json').write_text(json.dumps({'assertionHeld': True, 'actions': [{'id': i} for i in ('stop', 'open', 'settings', 'quit')]}))
+        (self.light / 'menu.json').write_text(json.dumps({'assertionHeld': True, 'actions': [{'id': i} for i in ('markMoment', 'stop', 'open', 'settings', 'quit')]}))
         light_entries.append({'testIdentifier': 'LibraryBoards/testExtras()', 'attachments': [
             att('tree.txt', 'meeting-accessibility-tree_0_uuid.txt'), att('fail.png', 'Screenshot_0_uuid.png', True),
             att('menu.json', 'recording-menu.json_0_uuid.json'),

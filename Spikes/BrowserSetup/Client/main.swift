@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import Darwin
-import CassiniBrowserSetupProbe
+import ZirmetoBrowserSetupProbe
 
 private final class Outcome: @unchecked Sendable {
     private let lock = NSLock()

@@ -2,14 +2,14 @@
 
 Status on 2026-10-27: hardware validation pending genuine system-audio consent on DrMeyers.
 The sink-only runner has passed; it does not test the process tap. No microphone input device
-is present. Run this check after Cassini's system-audio permission has actually been granted.
+is present. Run this check after Zirmeto's system-audio permission has actually been granted.
 Do not reset or write TCC, and do not infer consent from browser/tab-capture success.
 
 ## Full generated-tone gate
 
-Run `python3 scripts/run-native-ci.py --mode full` on a Mac where Cassini's system-audio
+Run `python3 scripts/run-native-ci.py --mode full` on a Mac where Zirmeto's system-audio
 permission has genuinely been granted (hosted CI runs only the sink-only phase). It tests only
-Cassini's generated 440/880 Hz stereo tone, not other applications or the microphone. Record
+Zirmeto's generated 440/880 Hz stereo tone, not other applications or the microphone. Record
 the commit, the Mac and result.json from `native-artifacts/`. Require a
 passed `tap` phase and `RECORDING_SELF_TEST_PASSED`, plus spectral separation in both channels.
 Consent or output-device timeout remains `status: blocked` with a nonzero job exit.
@@ -21,7 +21,7 @@ when cleaning up a diagnostic. These are diagnostic bounds, not a production UI 
 ## Tap-only idle / zero-buffer manual check
 
 Use a disposable test meeting/browser process with no live participants. Disable the microphone
-in Cassini and choose only that process. Keep it idle initially, then play a known generated
+in Zirmeto and choose only that process. Keep it idle initially, then play a known generated
 tone; also test stopping playback after capture has begun. Record the timestamps below.
 
 | Case | Observation to record | Passing behavior / interpretation |
@@ -33,7 +33,7 @@ tone; also test stopping playback after capture has begun. Record the timestamps
 | Stop / quit after audio | Response time, finalized WAV header/session state | Already-written samples remain playable; no late callback corrupts the session |
 
 Important API limit: AudioHardware.h for kAudioAggregateDeviceTapAutoStartKey explicitly says
-AudioDeviceStart waits until a tapped process receives its first audio. Cassini currently sets
+AudioDeviceStart waits until a tapped process receives its first audio. Zirmeto currently sets
 that key on its private aggregate. The production controller's five-second waiting notice is
 scheduled only after tap.start returns; it cannot diagnose a synchronous start that is still
 waiting. Record that case as a production start/wait issue if it occurs. Do not claim the UI

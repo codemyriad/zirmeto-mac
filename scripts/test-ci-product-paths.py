@@ -46,6 +46,16 @@ final class PathTests: XCTestCase {
 '''
 
 
+def verify_checkout(output, checkout):
+    """Prove that the running test actually read its source and resources here."""
+    assert 'testConsumerOwnsResourceAndSourcePaths' in output and 'Executed 1 test' in output
+    paths = dict(line.split('=', 1) for line in output.splitlines() if line.startswith(('SOURCE_PATH=', 'RESOURCE_PATH=')))
+    assert set(paths) == {'SOURCE_PATH', 'RESOURCE_PATH'}
+    assert Path(paths['SOURCE_PATH']).resolve(strict=True) == checkout/'Tests/PathTests/PathTests.swift'
+    resource = Path(paths['RESOURCE_PATH']).resolve(strict=True)
+    assert resource.is_relative_to(checkout/'.build') and resource.name == 'payload.txt'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--evidence', type=Path, required=True)
@@ -65,7 +75,7 @@ def main():
             raise RuntimeError(f'{label}: unexpected exit {result.returncode}; see {evidence/(label+".log")}')
         return result.stdout
 
-    with tempfile.TemporaryDirectory(prefix='cassini-product-paths-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='zirmeto-product-paths-') as temporary:
         folder = Path(temporary).resolve()
         producer, consumer = folder/'producer', folder/'consumer'
         producer.mkdir()
@@ -91,7 +101,7 @@ def main():
         run('clone', ['git', 'clone', '--local', '--quiet', producer, consumer], folder)
         run('producer-build', ['swift', 'build', '--build-tests', '--jobs', '4'], producer)
         output = run('producer-test', ['swift', 'test', '--skip-build'], producer)
-        assert 'testConsumerOwnsResourceAndSourcePaths' in output and 'Executed 1 test' in output
+        verify_checkout(output, producer)
         artifact = folder/'artifact'
         cli = [sys.executable, 'scripts/ci-products.py']
         run('pack', cli+['pack', 'swiftpm', artifact], producer)
@@ -99,7 +109,9 @@ def main():
         assert metadata['workspace'] == str(producer)
         (evidence/'producer-metadata.json').write_text(json.dumps(metadata, indent=2)+'\n')
         accessors = list((producer/'.build').rglob('resource_bundle_accessor.swift'))
-        assert accessors and any(str(producer) in p.read_text() for p in accessors)
+        # Xcode 27 can discover Bundle.module relative to the test bundle. Retain the
+        # generated source as evidence, and check its resolved path at runtime above.
+        assert accessors
         (evidence/'resource-accessor.swift').write_text(accessors[0].read_text())
 
         # No live producer path remains to mask a broken relocation.
@@ -129,9 +141,7 @@ def main():
             output = run('consumer-restore', cli+['restore', 'swiftpm', artifact], consumer)
             assert 'building test products in this checkout' in output
             output = run('consumer-test', ['swift', 'test', '--skip-build'], consumer)
-            paths = dict(line.split('=', 1) for line in output.splitlines() if line.startswith(('SOURCE_PATH=', 'RESOURCE_PATH=')))
-            assert set(paths) == {'SOURCE_PATH', 'RESOURCE_PATH'}
-            assert all(Path(path).resolve(strict=True).is_relative_to(consumer) for path in paths.values())
+            verify_checkout(output, consumer)
             assert not producer.exists()
         finally:
             hidden.rename(producer)
@@ -141,7 +151,7 @@ def main():
         output = run('same-path-restore', cli+['restore', 'swiftpm', artifact], producer)
         assert 'Restored verified swiftpm' in output and 'building test products' not in output
         output = run('same-path-test', ['swift', 'test', '--skip-build'], producer)
-        assert 'testConsumerOwnsResourceAndSourcePaths' in output and 'Executed 1 test' in output
+        verify_checkout(output, producer)
         result = dict(producer=str(producer), consumer=str(consumer),
                       commit=metadata['commit'], xcode=metadata['xcode'], arch=metadata['arch'],
                       mutation='foreign objects fail with producer unavailable',
