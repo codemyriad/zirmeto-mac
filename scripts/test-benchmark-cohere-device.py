@@ -203,9 +203,9 @@ class BenchmarkCohereDeviceTests(unittest.TestCase):
     def test_verify_and_ensure_runtime_rejects_previous_patch_set_and_rebuilds_stale_cache(self):
         current_pins = BENCH.load_pins()
         self.assertEqual(current_pins["version"], "0.6.0")
-        self.assertEqual(len(current_pins["patches"]), 4)
+        self.assertGreater(len(current_pins["patches"]), 1)
 
-        # Previous 0.6.0 runtime had only 1 of the 4 current patches.
+        # The earlier 0.6.0 runtime had just the first patch.
         previous_pins = copy.deepcopy(current_pins)
         previous_pins["patches"] = [current_pins["patches"][0]]
 
@@ -225,6 +225,13 @@ class BenchmarkCohereDeviceTests(unittest.TestCase):
             (explicit / "libtranscribe.dylib").write_bytes(b"tampered-dylib")
             with self.assertRaises(SystemExit):
                 BENCH.ensure_runtime(explicit, cache, allow_fetch=False, pins=current_pins)
+
+            # Even a runtime missing only the last patch is stale.
+            missing_last = copy.deepcopy(current_pins)
+            missing_last["patches"].pop()
+            self._write_runtime(explicit, missing_last, b"current-dylib")
+            with self.assertRaises(ValueError):
+                BENCH.verify_runtime(explicit, current_pins)
 
             # Previous 1-patch 0.6.0 runtime is rejected as explicit --runtime even with --fetch.
             self._write_runtime(explicit, previous_pins, b"old-dylib")
