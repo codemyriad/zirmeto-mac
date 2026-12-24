@@ -1395,4 +1395,110 @@ struct LiveTranscriptionTests {
         #expect(reconciled.selectedIndex == 1)
         #expect(!reconciled.shouldNavigate)
     }
+
+    @Test func findStepDuringLiveToPublishedFinalizationResolvesOffMainAndNavigates() async throws {
+        let locale = Locale(identifier: "en_US")
+        let liveSegs = [
+            LiveTranscriptSegment(key: "s1", trackId: "mic", startMs: 5_000, endMs: 10_000, text: "First budget note"),
+            LiveTranscriptSegment(key: "s2", trackId: "mic", startMs: 20_000, endMs: 26_000, text: "Unrelated roadmap discussion"),
+            LiveTranscriptSegment(key: "s3", trackId: "mic", startMs: 45_000, endMs: 52_000, text: "Second budget review"),
+            LiveTranscriptSegment(key: "s4", trackId: "mic", startMs: 80_000, endMs: 86_000, text: "Final budget signoff"),
+        ]
+        let liveSearch = try LiveTranscriptFind.search(
+            segments: liveSegs,
+            query: "budget",
+            locale: locale,
+            previousSelection: nil,
+            isSameQueryRefresh: false
+        )
+        #expect(liveSearch.matches.count == 3)
+        let staleLiveSelection = try #require(liveSearch.selected)
+        #expect(staleLiveSelection.segmentID == "mic:s1")
+
+        let publishedItems: [LibraryTranscriptItem] = [
+            .init(speaker: "sp1", startMs: 4_800, endMs: 10_200, text: "First budget note."),
+            .init(speaker: "sp2", startMs: 19_800, endMs: 26_200, text: "Unrelated roadmap discussion."),
+            .init(speaker: "sp1", startMs: 44_900, endMs: 52_100, text: "Second budget review."),
+            .init(speaker: "sp2", startMs: 79_800, endMs: 86_200, text: "Final budget signoff."),
+        ]
+        let turns = MeetingPresentation.turns(publishedItems, gaps: [:], endsBoundedByAudio: false)
+        let paragraphs = try TranscriptFind.paragraphs(
+            in: turns,
+            names: ["sp1": "Speaker 1", "sp2": "Speaker 2"],
+            background: [],
+            locale: locale,
+            language: .en
+        )
+        let publishedMatches = try TranscriptFind.matches(in: paragraphs, query: "budget", locale: locale)
+        #expect(publishedMatches.count == 3)
+
+        // Gate the initial live-to-published refresh so it suspends with stale selection (match 0).
+        let (startedStream, startedCont) = AsyncStream<Void>.makeStream()
+        let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+        let initialGeneration = 0
+        var selectionGeneration = 0
+        var currentLiveSelection = staleLiveSelection
+
+        let detachedSearch = Task.detached { () -> LiveTranscriptFind.PublishedTransitionResult in
+            startedCont.yield()
+            startedCont.finish()
+            var iter = releaseStream.makeAsyncIterator()
+            _ = await iter.next()
+            return LiveTranscriptFind.resolvePublishedSelection(
+                matches: publishedMatches,
+                paragraphs: paragraphs,
+                turns: turns,
+                previousTurnSelection: nil,
+                previousLiveSelection: staleLiveSelection,
+                isSameQueryRefresh: true,
+                locale: locale
+            )
+        }
+
+        // Wait until the finalization refresh is in flight, then step Next twice (to match 2 at 80s).
+        var startedIter = startedStream.makeAsyncIterator()
+        _ = await startedIter.next()
+        let step1 = try #require(LiveTranscriptFind.adjacent(to: currentLiveSelection, direction: .next, in: liveSearch.matches))
+        currentLiveSelection = step1.match
+        selectionGeneration += 1
+        let step2 = try #require(LiveTranscriptFind.adjacent(to: currentLiveSelection, direction: .next, in: liveSearch.matches))
+        currentLiveSelection = step2.match
+        selectionGeneration += 1
+        #expect(currentLiveSelection.segmentID == "mic:s4")
+
+        // Release the initial refresh and re-resolve off-main against the newer generation.
+        releaseCont.yield()
+        releaseCont.finish()
+        var resolved = await detachedSearch.value
+        var resolvedGeneration = initialGeneration
+        var reconciledOffMain = false
+        while selectionGeneration != resolvedGeneration {
+            let targetGeneration = selectionGeneration
+            let latestLive = currentLiveSelection
+            let steppedDuringRefresh = targetGeneration != initialGeneration
+            let (nextTransition, wasOffMain) = await Task.detached { () -> (LiveTranscriptFind.PublishedTransitionResult, Bool) in
+                func checkOffMain() -> Bool { !Thread.isMainThread }
+                let result = LiveTranscriptFind.resolvePublishedSelection(
+                    matches: publishedMatches,
+                    paragraphs: paragraphs,
+                    turns: turns,
+                    previousTurnSelection: nil,
+                    previousLiveSelection: latestLive,
+                    isSameQueryRefresh: true,
+                    userSteppedDuringTransition: steppedDuringRefresh,
+                    locale: locale
+                )
+                return (result, checkOffMain())
+            }.value
+            reconciledOffMain = wasOffMain
+            resolved = nextTransition
+            resolvedGeneration = targetGeneration
+        }
+
+        #expect(reconciledOffMain)
+        #expect(resolvedGeneration == selectionGeneration)
+        #expect(resolved.selectedIndex == 2)
+        #expect(resolved.selected?.paragraph == turns[3].id)
+        #expect(resolved.shouldNavigate)
+    }
 }

@@ -279,8 +279,9 @@ public enum LiveTranscriptFind {
 
     /// Resolves the published-turn Find selection across same-query refreshes and
     /// live-to-published finalization. When transitioning from a live match, maps it to the
-    /// published match closest in timestamp with matching text and suppresses automatic
-    /// navigation so the reader's restored reading position survives (D130).
+    /// published match closest in timestamp with matching text; suppresses automatic
+    /// navigation so the reader's restored reading position survives unless the user
+    /// explicitly stepped during the transition (`userSteppedDuringTransition == true`) (D130).
     public static func resolvePublishedSelection(
         matches: [TranscriptFind.Match],
         paragraphs: [TranscriptFind.Paragraph],
@@ -288,6 +289,7 @@ public enum LiveTranscriptFind {
         previousTurnSelection: TranscriptFind.Match?,
         previousLiveSelection: Match?,
         isSameQueryRefresh: Bool,
+        userSteppedDuringTransition: Bool = false,
         locale: Locale
     ) -> PublishedTransitionResult {
         guard !matches.isEmpty else {
@@ -360,7 +362,7 @@ public enum LiveTranscriptFind {
             return PublishedTransitionResult(
                 selected: matches[bestIndex],
                 selectedIndex: bestIndex,
-                shouldNavigate: false
+                shouldNavigate: userSteppedDuringTransition
             )
         }
 

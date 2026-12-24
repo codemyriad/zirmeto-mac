@@ -203,19 +203,36 @@ import Observation
         do {
             let found = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
             guard !Task.isCancelled, requestedRevision == revision, requestedQuery == query else { return }
-            let resolvedTransition: LiveTranscriptFind.PublishedTransitionResult
-            if isSameQueryRefresh && selectionGeneration != initialSelectionGeneration {
-                resolvedTransition = LiveTranscriptFind.resolvePublishedSelection(
-                    matches: found.matches,
-                    paragraphs: found.paragraphs,
-                    turns: turns,
-                    previousTurnSelection: selected,
-                    previousLiveSelection: selectedLiveMatch,
-                    isSameQueryRefresh: isSameQueryRefresh,
-                    locale: locale
+            var resolvedTransition = found.transition
+            var resolvedGeneration = initialSelectionGeneration
+            // If the user stepped Next/Previous while the detached search was in flight,
+            // re-resolve off-main against the latest selection and validate generation before
+            // publishing (navigating to the published match when stepping during finalization).
+            while isSameQueryRefresh && selectionGeneration != resolvedGeneration {
+                let targetGeneration = selectionGeneration
+                let latestTurn = selected
+                let latestLive = selectedLiveMatch
+                let steppedDuringRefresh = targetGeneration != initialSelectionGeneration
+                let matchesSnapshot = found.matches
+                let paragraphsSnapshot = found.paragraphs
+                let reconcileTask = Task.detached {
+                    LiveTranscriptFind.resolvePublishedSelection(
+                        matches: matchesSnapshot,
+                        paragraphs: paragraphsSnapshot,
+                        turns: turns,
+                        previousTurnSelection: latestTurn,
+                        previousLiveSelection: latestLive,
+                        isSameQueryRefresh: isSameQueryRefresh,
+                        userSteppedDuringTransition: steppedDuringRefresh,
+                        locale: locale
+                    )
+                }
+                resolvedTransition = await withTaskCancellationHandler(
+                    operation: { await reconcileTask.value },
+                    onCancel: { reconcileTask.cancel() }
                 )
-            } else {
-                resolvedTransition = found.transition
+                guard !Task.isCancelled, requestedRevision == revision, requestedQuery == query else { return }
+                resolvedGeneration = targetGeneration
             }
             // Atomic publication of published-turn search results.
             liveMatches = []
