@@ -998,15 +998,17 @@ struct LiveTranscriptionTests {
         let liveSnapshot = LiveTranscriptSnapshot(revision: 1, segments: liveSegs, speakers: [:])
 
         var transition = LiveTranscriptTransition()
-        // Reader is scrolled up to the 25s segment while transcribing.
+        // Reader starts following live at the bottom (60s) while transcribing.
         transition.update(
             meetingKey: "meeting-1",
             liveSnapshot: liveSnapshot,
             hasPublishedEntries: false,
             isLiveOrPreparing: true,
-            followingLive: false,
-            topVisibleTimestampMs: 25_000
+            followingLive: true,
+            topVisibleTimestampMs: 60_000
         )
+        #expect(transition.wasFollowingLive)
+        #expect(transition.anchorTimestampMs == 60_000)
 
         // Start a delayed TurnPreparation (simulating completed transcript arriving while
         // LiveTranscriptFeed was already cleared and isTranscribing became false).
@@ -1025,18 +1027,31 @@ struct LiveTranscriptionTests {
         ]
         prep.request(items)
 
-        // Live feed is cleared and transcription finished, but TurnPreparation has not delivered yet.
+        // Live feed is cleared while TurnPreparation is still pending.
+        transition.update(
+            meetingKey: "meeting-1",
+            liveSnapshot: .empty,
+            hasPublishedEntries: false,
+            isLiveOrPreparing: prep.preparing,
+            followingLive: true,
+            topVisibleTimestampMs: nil
+        )
+        #expect(prep.preparing)
+        #expect(transition.shouldShowLiveTranscript(current: .empty, hasPublishedEntries: false, isRecordingOrSaving: false, isTranscribing: false))
+        #expect(transition.effectiveSnapshot(current: .empty, hasPublishedEntries: false).segments.count == 3)
+
+        // After feed clearance (while preparation is still gated), the reader scrolls up
+        // to the 25s segment; the transition must update its reading anchor from the retained snapshot.
         transition.update(
             meetingKey: "meeting-1",
             liveSnapshot: .empty,
             hasPublishedEntries: false,
             isLiveOrPreparing: prep.preparing,
             followingLive: false,
-            topVisibleTimestampMs: nil
+            topVisibleTimestampMs: 25_000
         )
-        #expect(prep.preparing)
-        #expect(transition.shouldShowLiveTranscript(current: .empty, hasPublishedEntries: false, isRecordingOrSaving: false, isTranscribing: false))
-        #expect(transition.effectiveSnapshot(current: .empty, hasPublishedEntries: false).segments.count == 3)
+        #expect(!transition.wasFollowingLive)
+        #expect(transition.anchorTimestampMs == 25_000)
 
         // Release TurnPreparation and wait deterministically for delivery.
         gate.signal()
@@ -1323,5 +1338,61 @@ struct LiveTranscriptionTests {
         #expect(resolved.selectedIndex == 1)
         #expect(resolved.selected?.paragraph == deliveredTurns[2].id)
         #expect(!resolved.shouldNavigate)
+    }
+
+    @Test func findRefreshPreservesSelectionAdvancedWhileSuspended() async throws {
+        let locale = Locale(identifier: "en_US")
+        let seg1 = LiveTranscriptSegment(key: "s1", trackId: "mic", startMs: 5_000, endMs: 10_000, text: "First budget item")
+        let seg2 = LiveTranscriptSegment(key: "s2", trackId: "mic", startMs: 15_000, endMs: 20_000, text: "Second budget item")
+        let seg3 = LiveTranscriptSegment(key: "s3", trackId: "mic", startMs: 25_000, endMs: 30_000, text: "Third budget item")
+
+        let initial = try LiveTranscriptFind.search(
+            segments: [seg1, seg2],
+            query: "budget",
+            locale: locale,
+            previousSelection: nil,
+            isSameQueryRefresh: false
+        )
+        #expect(initial.selected?.segmentID == seg1.id)
+
+        // Launch a same-query refresh (adding seg3) gated on an AsyncStream so it suspends
+        // with the stale pre-step selection (`seg1`).
+        let (startedStream, startedCont) = AsyncStream<Void>.makeStream()
+        let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
+        let staleSelection = initial.selected
+        let refreshTask = Task.detached { () throws -> LiveTranscriptFind.SearchResult in
+            startedCont.yield()
+            startedCont.finish()
+            var releaseIter = releaseStream.makeAsyncIterator()
+            _ = await releaseIter.next()
+            return try LiveTranscriptFind.search(
+                segments: [seg1, seg2, seg3],
+                query: "budget",
+                locale: locale,
+                previousSelection: staleSelection,
+                isSameQueryRefresh: true
+            )
+        }
+
+        // Wait until the refresh is in-flight, then advance the user's selection to seg2.
+        var startedIter = startedStream.makeAsyncIterator()
+        _ = await startedIter.next()
+        let stepped = try #require(LiveTranscriptFind.adjacent(to: initial.selected, direction: .next, in: initial.matches))
+        #expect(stepped.match.segmentID == seg2.id)
+        let latestSelection = stepped.match
+
+        // Release the suspended refresh and reconcile against the latest selection at publication time.
+        releaseCont.yield()
+        releaseCont.finish()
+        let rawResult = try await refreshTask.value
+        let reconciled = LiveTranscriptFind.reconcileSelection(
+            in: rawResult.matches,
+            preferredSelection: latestSelection,
+            isSameQueryRefresh: true
+        )
+        #expect(rawResult.matches.count == 3)
+        #expect(reconciled.selected?.segmentID == seg2.id)
+        #expect(reconciled.selectedIndex == 1)
+        #expect(!reconciled.shouldNavigate)
     }
 }

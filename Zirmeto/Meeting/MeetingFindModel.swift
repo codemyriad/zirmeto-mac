@@ -28,6 +28,7 @@ import Observation
     private(set) var completedQuery: String?
     private(set) var completedRevision = 0
     @ObservationIgnored private var revision = 0
+    @ObservationIgnored private var selectionGeneration = 0
 
     var hasMatches: Bool {
         !matches.isEmpty || !liveMatches.isEmpty
@@ -60,6 +61,7 @@ import Observation
         return true
     }
     func step(_ direction: TranscriptFind.Direction) {
+        selectionGeneration &+= 1
         if !liveMatches.isEmpty {
             if let next = LiveTranscriptFind.adjacent(to: selectedLiveMatch, direction: direction, in: liveMatches) {
                 selectedLiveMatch = next.match
@@ -101,6 +103,7 @@ import Observation
         let requestedQuery = query
         let trimmed = requestedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let isSameQueryRefresh = (completedQuery == requestedQuery) && !trimmed.isEmpty
+        let initialSelectionGeneration = selectionGeneration
         let previousTurnSelection = selected
         let previousLiveSelection = selectedLiveMatch
 
@@ -146,15 +149,22 @@ import Observation
             do {
                 let result = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
                 guard !Task.isCancelled, requestedRevision == revision, requestedQuery == query else { return }
+                // Reconcile against the latest live selection at publication time so Next/Previous
+                // steps taken while this refresh was suspended are never overwritten (D130 review).
+                let reconciled = LiveTranscriptFind.reconcileSelection(
+                    in: result.matches,
+                    preferredSelection: isSameQueryRefresh ? selectedLiveMatch : nil,
+                    isSameQueryRefresh: isSameQueryRefresh
+                )
                 // Atomic publication of live search results.
                 matches = []
                 selected = nil
                 ranges = [:]
                 liveMatches = result.matches
                 liveRanges = result.rangesBySegmentID
-                selectedLiveMatch = result.selected
-                selectedIndex = result.selectedIndex
-                if result.shouldNavigate, let target = result.selected {
+                selectedLiveMatch = reconciled.selected
+                selectedIndex = reconciled.selectedIndex
+                if reconciled.shouldNavigate, let target = reconciled.selected {
                     navigationTarget = .liveSegment(target.segmentID)
                     navigationRequestID &+= 1
                 }
@@ -185,6 +195,7 @@ import Observation
             )
             return (
                 matches: found,
+                paragraphs: paragraphs,
                 ranges: Dictionary(grouping: found, by: \.paragraph).mapValues { $0.map(\.range) },
                 transition: transition
             )
@@ -192,15 +203,29 @@ import Observation
         do {
             let found = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
             guard !Task.isCancelled, requestedRevision == revision, requestedQuery == query else { return }
+            let resolvedTransition: LiveTranscriptFind.PublishedTransitionResult
+            if isSameQueryRefresh && selectionGeneration != initialSelectionGeneration {
+                resolvedTransition = LiveTranscriptFind.resolvePublishedSelection(
+                    matches: found.matches,
+                    paragraphs: found.paragraphs,
+                    turns: turns,
+                    previousTurnSelection: selected,
+                    previousLiveSelection: selectedLiveMatch,
+                    isSameQueryRefresh: isSameQueryRefresh,
+                    locale: locale
+                )
+            } else {
+                resolvedTransition = found.transition
+            }
             // Atomic publication of published-turn search results.
             liveMatches = []
             selectedLiveMatch = nil
             liveRanges = [:]
             matches = found.matches
             ranges = found.ranges
-            selected = found.transition.selected
-            selectedIndex = found.transition.selectedIndex
-            if found.transition.shouldNavigate, let nextSelected = found.transition.selected {
+            selected = resolvedTransition.selected
+            selectedIndex = resolvedTransition.selectedIndex
+            if resolvedTransition.shouldNavigate, let nextSelected = resolvedTransition.selected {
                 navigationTarget = .turn(nextSelected.paragraph)
                 navigationRequestID &+= 1
             }

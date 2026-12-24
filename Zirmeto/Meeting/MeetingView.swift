@@ -22,6 +22,7 @@ struct MeetingView: View {
     @State private var currentRawOffset: CGFloat = 0
     @State private var currentTopInset: CGFloat = 0
     @State private var topFindHeaderPadding: CGFloat = 0
+    @State private var pinnedHeaderHeight: CGFloat = 44
     @State private var maxScrollOffset: CGFloat = 0
     @State private var followingLive = true
     @State private var canonicalFolderKey: String?
@@ -340,6 +341,12 @@ struct MeetingView: View {
         }
     }
 
+    private var hasPinnedStatusStrip: Bool {
+        recordingModel != nil || isTranscribing
+    }
+    private var extraFindTopInset: CGFloat {
+        (model.find.visible && !hasPinnedStatusStrip) ? findBarHeight : 0
+    }
     private var transcriptScrollBase: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
@@ -351,20 +358,33 @@ struct MeetingView: View {
                     transcriptContent
                 } header: {
                     pinnedStatusStrip
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            if height > 1, abs(pinnedHeaderHeight - height) > 0.5 {
+                                pinnedHeaderHeight = height
+                            }
+                        }
                 }
             }
             .padding(.horizontal, 44)
-            .padding(.top, 12 + topFindHeaderPadding)
+            .padding(.top, 12 + (hasPinnedStatusStrip ? 0 : topFindHeaderPadding))
             .padding(.bottom, 16)
             .background {
-                LegacyScrollBarTopInsetBridge(topInset: model.find.visible ? findBarHeight : 0)
+                LegacyScrollBarTopInsetBridge(topInset: extraFindTopInset)
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if hasPinnedStatusStrip && model.find.visible {
+                Color.clear.frame(height: findBarHeight)
             }
         }
         .scrollPosition($scrollPosition)
-        .contentMargins(.top, model.find.visible ? findBarHeight : 0, for: .scrollIndicators)
+        .contentMargins(.top, extraFindTopInset, for: .scrollIndicators)
         .zirmetoTopScrollEdge(
+            pinnedHeaderActive: hasPinnedStatusStrip && model.compactHeader,
+            pinnedHeaderHeight: pinnedHeaderHeight,
+            headerApproaching: hasPinnedStatusStrip && !model.compactHeader && currentScrollOffset > 1,
             fadeRampDistance: model.find.visible ? 18 : 30,
-            extraTopInset: model.find.visible ? findBarHeight : 0
+            extraTopInset: extraFindTopInset
         )
         .modifier(MeetingScrollEdgeModifier())
         .accessibilityIdentifier("meeting-transcript")
@@ -394,11 +414,26 @@ struct MeetingView: View {
             if RecordingPageFixture.liveTranscriptEnabled {
                 let youSpeaker = LiveSpeakerInfo(id: "me", name: UXText.text("live.speaker.you"), provenance: .track, colourIndex: 0)
                 let remoteSpeaker = LiveSpeakerInfo(id: "track-remote-1", name: "Alex", provenance: .track, colourIndex: 1)
-                LiveTranscriptFeed.shared.seedForScreenshot(folder: meeting.folder, segments: [
+                var seeded: [LiveTranscriptSegment] = [
                     LiveTranscriptSegment(key: "seg-1", trackId: "mic", startMs: 4_000, endMs: 9_200, text: "Let's walk through the Q4 rollout timeline before we lock the release branch.", speaker: youSpeaker),
                     LiveTranscriptSegment(key: "seg-2", trackId: "remote-1", startMs: 11_500, endMs: 17_800, text: "Sounds good. Audio capture and export checks are green, and the remaining item is live preview.", speaker: remoteSpeaker),
                     LiveTranscriptSegment(key: "seg-3", trackId: "mic", startMs: 19_400, endMs: 25_100, text: "Great — once we confirm thermal headroom under load, we can cut the candidate build today.", speaker: youSpeaker)
-                ])
+                ]
+                if LibraryLaunchContext.argument("-ZirmetoLongMeetingFixture") == "YES" {
+                    for i in 4...30 {
+                        let start = Int64(i * 10_000)
+                        let speaker = (i % 2 == 0) ? remoteSpeaker : youSpeaker
+                        seeded.append(LiveTranscriptSegment(
+                            key: "seg-\(i)",
+                            trackId: (i % 2 == 0) ? "remote-1" : "mic",
+                            startMs: start,
+                            endMs: start + 6_000,
+                            text: "Update \(i): confirming rollout checklist, audio levels, and live transcript scroll headroom.",
+                            speaker: speaker
+                        ))
+                    }
+                }
+                LiveTranscriptFeed.shared.seedForScreenshot(folder: meeting.folder, segments: seeded)
             }
             #endif
         }
@@ -478,6 +513,9 @@ struct MeetingView: View {
                     scrollToTurn(paragraphID)
                 case .liveSegment(let segmentID):
                     if hasLiveTranscriptContent { followingLive = false }
+                    if let targetMatch = model.find.selectedLiveMatch, targetMatch.segmentID == segmentID {
+                        liveTransition.recordReadingAnchor(timestampMs: targetMatch.startMs)
+                    }
                     scrollToLiveID(segmentID, anchor: .center)
                 }
             }
@@ -812,6 +850,7 @@ struct MeetingView: View {
             } else if let liveTargetSegment {
                 Button {
                     followingLive = false
+                    liveTransition.recordReadingAnchor(timestampMs: liveTargetSegment.startMs)
                     scrollToLiveID(liveTargetSegment.id, anchor: .center, animated: !reduceMotion)
                 } label: {
                     markedMomentRowContent(position: position, preview: preview)

@@ -726,4 +726,53 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
 
         XCTAssertTrue(failures.isEmpty, "[D-1273-find-scroll] \(failures.joined(separator: "; "))")
     }
+
+    @MainActor func testFindWhileScrolledKeepsPinnedRecordingControlsVisibleAndClickable() throws {
+        let app = try launchAcceptance(
+            "recording",
+            fixture: "main",
+            size: "1120x720",
+            dark: false,
+            extra: [
+                "-ZirmetoLiveTranscriptFixture", "YES",
+                "-ZirmetoLongMeetingFixture", "YES",
+                "-ZirmetoSilentMicrophone", "NO",
+            ]
+        )
+        defer { app.terminate() }
+
+        let window = app.windows["zirmeto-library-window"]
+        XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
+        let scroll = window.scrollViews["meeting-transcript"].firstMatch
+        let sources = window.buttons["recording-sources-button"].firstMatch
+        let timer = window.staticTexts["recording-big-timer"].firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(sources.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(timer.waitForExistence(timeout: 15), app.debugDescription)
+
+        // Scroll down past the inline meeting header so the recording status strip pins to the top.
+        for _ in 0..<5 {
+            scroll.scroll(byDeltaX: 0, deltaY: -320)
+        }
+
+        // Open Find while scrolled down.
+        app.typeKey("f", modifierFlags: .command)
+        let findField = window.textFields["meeting-find"].firstMatch
+        XCTAssertTrue(findField.waitForExistence(timeout: 10), app.debugDescription)
+
+        // Wait for layout to settle with Find bar above the pinned status strip.
+        let cleared = waitFor({
+            findField.exists && sources.exists && timer.exists &&
+            sources.frame.minY >= findField.frame.maxY - 1 &&
+            timer.frame.minY >= findField.frame.maxY - 1
+        }, timeout: 10)
+        XCTAssertTrue(
+            cleared,
+            "Pinned recording controls must sit below Find bar: find=\(findField.frame) sources=\(sources.frame) timer=\(timer.frame)"
+        )
+        XCTAssertTrue(sources.isHittable, "Sources button must remain clickable while Find is open")
+        sources.click()
+        XCTAssertTrue(window.buttons["recording-change-sources"].waitForExistence(timeout: 5), app.debugDescription)
+        app.typeKey(.escape, modifierFlags: [])
+    }
 }

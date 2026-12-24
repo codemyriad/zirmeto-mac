@@ -45,20 +45,36 @@ public struct LiveTranscriptTransition: Equatable, Sendable {
 
         if !liveSnapshot.isEmpty {
             retainedSnapshot = liveSnapshot
-            wasFollowingLive = followingLive
-            if followingLive {
-                anchorTimestampMs = liveSnapshot.segments.last?.startMs
-            } else if let topVisibleTimestampMs {
-                anchorTimestampMs = topVisibleTimestampMs
-            } else if anchorTimestampMs == nil {
-                anchorTimestampMs = liveSnapshot.segments.first?.startMs
-            }
         } else if !isLiveOrPreparing {
             // Terminal non-speech / failed / empty state with no pending turn preparation:
             // release any stale retained snapshot so the terminal state renders normally.
             retainedSnapshot = nil
             anchorTimestampMs = nil
+            wasFollowingLive = true
+            return
         }
+
+        // Keep updating the reading anchor from the retained snapshot even after the live
+        // feed clears, so scrolling up or selecting a Find result during final preparation
+        // is respected when published turns arrive (D130 review).
+        if let activeSnapshot = retainedSnapshot, !activeSnapshot.isEmpty {
+            wasFollowingLive = followingLive
+            if followingLive {
+                anchorTimestampMs = activeSnapshot.segments.last?.startMs
+            } else if let topVisibleTimestampMs {
+                anchorTimestampMs = topVisibleTimestampMs
+            } else if anchorTimestampMs == nil {
+                anchorTimestampMs = activeSnapshot.segments.first?.startMs
+            }
+        }
+    }
+
+    /// Explicitly records a reading anchor (e.g. when jumping to a live Find result or
+    /// marked moment while the retained live snapshot is still displayed).
+    public mutating func recordReadingAnchor(timestampMs: Int64) {
+        guard retainedSnapshot != nil else { return }
+        wasFollowingLive = false
+        anchorTimestampMs = timestampMs
     }
 
     /// The live snapshot to render while `displayEntries` is still empty.
@@ -242,6 +258,23 @@ public enum LiveTranscriptFind {
         }
         let nextIndex = (index + (direction == .next ? 1 : matches.count - 1)) % matches.count
         return (matches[nextIndex], nextIndex)
+    }
+
+    /// Reconciles freshly computed live matches against the latest selection at publication
+    /// time so user Next/Previous steps performed while a same-query refresh was suspended
+    /// are never overwritten (D130 review).
+    public static func reconcileSelection(
+        in matches: [Match],
+        preferredSelection: Match?,
+        isSameQueryRefresh: Bool
+    ) -> (selected: Match?, selectedIndex: Int?, shouldNavigate: Bool) {
+        if let preferredSelection, let preservedIndex = matches.firstIndex(of: preferredSelection) {
+            return (matches[preservedIndex], preservedIndex, !isSameQueryRefresh)
+        }
+        if !matches.isEmpty {
+            return (matches[0], 0, true)
+        }
+        return (nil, nil, false)
     }
 
     /// Resolves the published-turn Find selection across same-query refreshes and
