@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import AppKit
 import ZirmetoLibrary
 import SwiftUI
 
@@ -17,12 +18,10 @@ struct MeetingView: View {
     @State private var scrollPosition = ScrollPosition(y: 0)
     @State private var findBarHeight: CGFloat = 52
     @State private var currentScrollOffset: CGFloat = 0
-    @State private var lastStableOffset: CGFloat = 0
+    @State private var currentRawOffset: CGFloat = 0
+    @State private var currentTopInset: CGFloat = 0
+    @State private var topFindHeaderPadding: CGFloat = 0
     @State private var maxScrollOffset: CGFloat = 0
-    @State private var findScrollRestoreTarget: CGFloat?
-    @State private var findRestoreToken = 0
-    @State private var lastObservedFindVisible = false
-    @State private var lastObservedFocusRequest = 0
     var showsCompanionSuggestion: Bool { !suggestionDismissed && !CaptureCollection.shared.connected }
     private var meeting: LibraryMeeting { model.meeting }
     private var isTranscribing: Bool {
@@ -55,137 +54,6 @@ struct MeetingView: View {
     private func colour(_ speaker: MeetingSpeaker?) -> Color {
         ZirmetoTheme.speakerInk(speaker)
     }
-    /// One transcript turn. Its own function so Xcode 16.4 can type-check `body`.
-    private func turnRow(_ turn: MeetingPresentation.Turn, background: Bool = false) -> some View {
-        let display = model.cachedTurnDisplay(for: turn, language: UXText.language, locale: UXText.locale)
-        let playFromHere = UXText.text("player.playFromHere")
-        return HStack(alignment: .top, spacing: 20) {
-            turnHeader(turn, display: display, playFromHere: playFromHere, background: background)
-            turnText(turn, background: background)
-                .frame(maxWidth:.infinity,alignment:.leading)
-        }.id(turn.id)
-            .overlay(alignment:.leading) {
-                if !model.transcriptListening.words(in:turn.id,listeningTo:model.listen.turn?.index).isEmpty {
-                    Rectangle().fill(ZirmetoTheme.accent).frame(width:3).padding(.leading,-8).accessibilityHidden(true)
-                }
-            }
-            .focusable(isEnabled)
-            .focusedValue(\.playTranscriptTurn,{
-                if model.canUseTranscriptShortcuts { model.playFrom(Int(turn.startMs)) }
-            })
-            .onKeyPress(keys:[.return,KeyEquivalent("\u{03}")],phases:.down) { event in
-                guard event.modifiers == .shift, model.canUseTranscriptShortcuts else { return .ignored }
-                model.playFrom(Int(turn.startMs)); return .handled
-            }
-            .accessibilityElement(children:.contain)
-            .accessibilityLabel(display.accessibilityLabel)
-            .accessibilityHint(display.over == nil ? "" : UXText.text("meeting.turn.over.tooltip"))
-            .accessibilityIdentifier("meeting-turn-" + String(turn.id))
-            .accessibilityAction(named:Text(playFromHere)) { model.playFrom(Int(turn.startMs)) }
-            .contextMenu {
-                if model.canMarkMoment {
-                    Button(UXText.text("moments.markThisMoment")) {
-                        model.markMoment(atMs: turn.startMs)
-                    }
-                }
-            }
-    }
-    private func turnHeader(_ turn: MeetingPresentation.Turn, display: MeetingPresentation.TurnDisplay, playFromHere: String, background: Bool = false) -> some View {
-        let speaker = model.speaker(for: turn.speaker)
-        return VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    if background {
-                        if rename.canEditSpeakers(meeting) {
-                            Button { rename.showSpeaker(meeting, id: turn.speaker) } label: {
-                                Text(display.speakerName).fontWeight(.semibold)
-                                    .foregroundStyle(ZirmetoTheme.ink3)
-                                    .lineLimit(1)
-                            }.buttonStyle(.borderless)
-                                .help(UXText.text("meeting.nameSpeakers"))
-                                .accessibilityLabel(display.speakerName)
-                                .accessibilityIdentifier("background-turn-speaker-\(turn.id)")
-                        } else {
-                            Text(display.speakerName).fontWeight(.semibold)
-                                .foregroundStyle(ZirmetoTheme.ink3)
-                                .lineLimit(1)
-                        }
-                    } else {
-                        Button { model.listenFromReadingTurn(turn.id) } label: {
-                            Text(display.speakerName).fontWeight(.semibold)
-                                .foregroundStyle(colour(speaker))
-                                .lineLimit(1)
-                        }.buttonStyle(.borderless).disabled(!model.canPlay)
-                            .help(display.speakerTooltip)
-                            .accessibilityLabel(display.speakerTooltip)
-                            .accessibilityIdentifier("turn-listen-\(turn.id)")
-                            .focusable(isEnabled)
-                            .onKeyPress(keys:[.return,KeyEquivalent("\u{03}")],phases:.down) { event in
-                                guard event.modifiers.isEmpty, model.canUseTranscriptShortcuts else { return .ignored }
-                                model.listenFromReadingTurn(turn.id); return .handled
-                            }
-                        if speaker?.provenance == .recognised { autoTag }
-                    }
-                }.fixedSize(horizontal: false, vertical: true)
-                Button { model.playFrom(Int(turn.startMs)) } label: {
-                    Text(display.time).font(.system(size:11.5)).foregroundStyle(background ? ZirmetoTheme.ink3 : ZirmetoTheme.secondaryInk).monospacedDigit()
-                }.buttonStyle(.borderless).disabled(!model.canPlay)
-                    .help(playFromHere)
-                    .accessibilityLabel(display.playFromHereAccessibilityLabel)
-                    .accessibilityIdentifier("turn-play-\(turn.id)")
-                    .focusable(isEnabled)
-                    .onKeyPress(keys:[.return,KeyEquivalent("\u{03}")],phases:.down) { event in
-                        guard event.modifiers.isEmpty, model.canUseTranscriptShortcuts else { return .ignored }
-                        model.playFrom(Int(turn.startMs)); return .handled
-                    }
-                if !background, let over = display.over {
-                    Text(over).font(.system(size: 11.5)).foregroundStyle(ZirmetoTheme.secondaryInk)
-                        .help(UXText.text("meeting.turn.over.tooltip"))
-                }
-            }.frame(width: 110, alignment: .leading)
-    }
-    private func turnText(_ turn: MeetingPresentation.Turn, background: Bool = false) -> MeetingTranscriptText {
-        MeetingTranscriptText(items:turn.items,asides:asides(turn, includeBackground: background),positionMs:model.positionMs,seek:model.seek,
-                                  listeningWords:model.transcriptListening.words(in:turn.id,listeningTo:model.listen.turn?.index),
-                                  canPlay:model.canPlay,findRanges:background ? [] : model.find.ranges[turn.id,default:[]],
-                                  selectedFindRange:(!background && model.find.selected?.paragraph == turn.id) ? model.find.selected?.range : nil,
-                                  dark:colorScheme == .dark,muted:background,listen:model.listenFromReadingTurn,playFromHere:{
-                                      if model.canUseTranscriptShortcuts { model.playFrom(Int(turn.startMs)) }
-                                  },markMoment: model.canMarkMoment ? { model.markMoment(atMs: turn.startMs) } : nil)
-    }
-    /// D112 (L-86): folded background run indented to the transcript text column (110 pt name + 20 pt gap).
-    private func backgroundRunSection(id: String, turnIDs: [Int], distinctVoiceCount: Int) -> some View {
-        let expanded = expandedBackgroundRuns.contains(id)
-        let label = UXText.text("speakers.backgroundVoice.hidden", ["n": String(distinctVoiceCount)])
-        return VStack(alignment: .leading, spacing: 14) {
-            Button {
-                if expanded { expandedBackgroundRuns.remove(id) } else { expandedBackgroundRuns.insert(id) }
-            } label: {
-                HStack(spacing: 5) {
-                    Text(label)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(ZirmetoTheme.ink3)
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(ZirmetoTheme.ink3)
-                        .accessibilityHidden(true)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.leading, 130)
-            .accessibilityIdentifier("background-run-\(id)")
-            .accessibilityLabel(label)
-            .accessibilityValue(expanded ? "1" : "0")
-
-            if expanded {
-                ForEach(turnIDs, id: \.self) { turnID in
-                    if model.turns.indices.contains(turnID) {
-                        turnRow(model.turns[turnID], background: true)
-                    }
-                }
-            }
-        }
-    }
     private var hasCaptureFailure: Bool {
         CaptureCollection.shared.hasFailure
     }
@@ -205,7 +73,7 @@ struct MeetingView: View {
         }
     }
     private var transcriptContent: some View {
-        LazyVStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
             if !isTranscribing && meeting.canWriteDown && meeting.state.transcript == .none {
                 let stoppedPartial = meeting.isStoppedPartialTranscript
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -239,14 +107,7 @@ struct MeetingView: View {
                     )
                 }
             }
-            ForEach(model.displayEntries) { entry in
-                switch entry {
-                case .turn(let turnID):
-                    if model.turns.indices.contains(turnID) { turnRow(model.turns[turnID]) }
-                case .backgroundRun(let id, let turnIDs, let distinctVoiceCount):
-                    backgroundRunSection(id: id, turnIDs: turnIDs, distinctVoiceCount: distinctVoiceCount)
-                }
-            }
+            MeetingTranscriptRows(model: model, expandedBackgroundRuns: $expandedBackgroundRuns)
         }
     }
     private var bottomPlayerBar: some View {
@@ -262,14 +123,9 @@ struct MeetingView: View {
     }
     private struct TranscriptScrollMetrics: Equatable {
         var offset: CGFloat
+        var rawOffset: CGFloat
+        var topInset: CGFloat
         var maxOffset: CGFloat
-    }
-
-    private var canPreserveFindScroll: Bool {
-        !handScrolling &&
-        model.find.selected == nil &&
-        model.revealTurnID == nil &&
-        model.revealPositionMs == nil
     }
 
     private func updateCompactHeader(forOffset offset: CGFloat) {
@@ -284,46 +140,30 @@ struct MeetingView: View {
         }
     }
 
-    private func clearFindScrollLock() {
-        findScrollRestoreTarget = nil
-        findRestoreToken &+= 1
-    }
-
-    private func applyScrollOffsetWithoutAnimation(_ target: CGFloat) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            scrollPosition.scrollTo(y: target)
+    private func scrollToTurn(_ turnID: Int, animated: Bool = false) {
+        let entryID = MeetingPresentation.TranscriptDisplayEntry.turn(turnID).id
+        if animated {
+            withAnimation {
+                scrollPosition.scrollTo(id: entryID, anchor: .center)
+            }
+        } else {
+            scrollPosition.scrollTo(id: entryID, anchor: .center)
         }
     }
 
-    private func activateFindScrollLock(target: CGFloat) {
-        guard target > 1, canPreserveFindScroll else { return }
-        findRestoreToken &+= 1
-        let token = findRestoreToken
-        findScrollRestoreTarget = target
-        Task { @MainActor in
-            for delayMs in [0, 16, 50, 120] {
-                if delayMs > 0 {
-                    try? await Task.sleep(for: .milliseconds(delayMs))
-                } else {
-                    await Task.yield()
-                }
-                guard findRestoreToken == token,
-                      let activeTarget = findScrollRestoreTarget,
-                      canPreserveFindScroll else { return }
-                let effective = min(activeTarget, maxScrollOffset)
-                if abs(currentScrollOffset - effective) > 2 {
-                    applyScrollOffsetWithoutAnimation(effective)
-                }
+    private func updateTopFindHeaderSpacing(visible: Bool) {
+        if visible {
+            if currentScrollOffset <= 1 {
+                topFindHeaderPadding = findBarHeight
             }
-            guard findRestoreToken == token else { return }
-            findScrollRestoreTarget = nil
+        } else if topFindHeaderPadding > 0 {
+            let remaining = min(topFindHeaderPadding, max(0, currentScrollOffset))
+            topFindHeaderPadding = remaining <= 1 ? 0 : remaining
         }
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
+        Group {
             let scroll = ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     MeetingPaneHeader(model: model, format: format)
@@ -333,63 +173,60 @@ struct MeetingView: View {
                     transcriptContent
                 }
                 .padding(.horizontal, 44)
-                .padding(.top, 12)
+                .padding(.top, 12 + topFindHeaderPadding)
                 .padding(.bottom, 16)
+                .background {
+                    LegacyScrollBarTopInsetBridge(topInset: model.find.visible ? findBarHeight : 0)
+                }
             }
             .scrollPosition($scrollPosition)
-            .safeAreaPadding(.top, model.find.visible ? findBarHeight : 0)
-            .zirmetoTopScrollEdge(fadeRampDistance: model.find.visible ? 18 : 30)
+            .contentMargins(.top, model.find.visible ? findBarHeight : 0, for: .scrollIndicators)
+            .zirmetoTopScrollEdge(
+                fadeRampDistance: model.find.visible ? 18 : 30,
+                extraTopInset: model.find.visible ? findBarHeight : 0
+            )
             .modifier(MeetingScrollEdgeModifier())
             .accessibilityIdentifier("meeting-transcript")
             .onAppear {
-                lastObservedFindVisible = model.find.visible
-                lastObservedFocusRequest = model.find.focusRequest
+                updateTopFindHeaderSpacing(visible: model.find.visible)
             }
             .onScrollPhaseChange { _,phase in
                 handScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
-                if handScrolling { clearFindScrollLock() }
             }
             .onScrollGeometryChange(for: TranscriptScrollMetrics.self) { geometry in
-                let offset = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+                let topInset = geometry.contentInsets.top
+                let rawOffset = geometry.contentOffset.y
+                let offset = max(0, rawOffset + topInset)
                 let maxOffset = max(
                     0,
                     geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height
                 )
-                return TranscriptScrollMetrics(offset: offset, maxOffset: maxOffset)
+                return TranscriptScrollMetrics(offset: offset, rawOffset: rawOffset, topInset: topInset, maxOffset: maxOffset)
             } action: { _, metrics in
                 maxScrollOffset = metrics.maxOffset
                 currentScrollOffset = metrics.offset
-                if model.find.visible != lastObservedFindVisible || model.find.focusRequest != lastObservedFocusRequest {
-                    lastObservedFindVisible = model.find.visible
-                    lastObservedFocusRequest = model.find.focusRequest
-                    activateFindScrollLock(target: lastStableOffset)
-                }
-                if let target = findScrollRestoreTarget, canPreserveFindScroll {
-                    let clampedTarget = min(target, metrics.maxOffset)
-                    if abs(metrics.offset - clampedTarget) > 2 {
-                        applyScrollOffsetWithoutAnimation(clampedTarget)
-                        updateCompactHeader(forOffset: clampedTarget)
-                        return
+                currentRawOffset = metrics.rawOffset
+                currentTopInset = metrics.topInset
+                if model.find.visible {
+                    if topFindHeaderPadding < findBarHeight, metrics.offset < findBarHeight {
+                        let needed = metrics.offset <= 1 ? findBarHeight : min(findBarHeight, max(topFindHeaderPadding, findBarHeight - metrics.offset))
+                        if abs(needed - topFindHeaderPadding) > 0.5 {
+                            topFindHeaderPadding = needed
+                        }
                     }
-                } else {
-                    lastStableOffset = metrics.offset
+                } else if topFindHeaderPadding > 0, metrics.offset < topFindHeaderPadding {
+                    topFindHeaderPadding = metrics.offset <= 1 ? 0 : max(0, metrics.offset)
                 }
-                updateCompactHeader(forOffset: metrics.offset)
+                updateCompactHeader(forOffset: max(0, metrics.offset - topFindHeaderPadding))
                 if handScrolling { model.handScrolledTranscript() }
             }
             .onChange(of: model.find.visible) { _, visible in
-                lastObservedFindVisible = visible
-                activateFindScrollLock(target: lastStableOffset)
-            }
-            .onChange(of: model.find.focusRequest) { _, request in
-                lastObservedFocusRequest = request
-                activateFindScrollLock(target: lastStableOffset)
+                updateTopFindHeaderSpacing(visible: visible)
             }
             .onChange(of: model.find.selected) { _, match in
                 if let match {
-                    clearFindScrollLock()
                     model.handScrolledTranscript()
-                    proxy.scrollTo(match.paragraph, anchor: .center)
+                    scrollToTurn(match.paragraph)
                 }
             }
             .task(id: RevealRequest(tab: model.tab, revision: model.turnsRevision,
@@ -399,32 +236,24 @@ struct MeetingView: View {
                 await Task.yield()
                 guard !Task.isCancelled else { return }
                 if model.revealTurnID != nil || model.revealPositionMs != nil {
-                    clearFindScrollLock()
-                    revealSearchHit(in: proxy)
+                    revealSearchHit()
                 } else if let turn = model.listeningHost {
-                    clearFindScrollLock()
-                    proxy.scrollTo(turn, anchor: .center)
+                    scrollToTurn(turn)
                 }
             }
             .onChange(of:model.followRevision) { _,_ in
                 if let host = model.listeningHost {
-                    clearFindScrollLock()
-                    if reduceMotion { proxy.scrollTo(host,anchor:.center) }
-                    else { withAnimation { proxy.scrollTo(host,anchor:.center) } }
+                    scrollToTurn(host, animated: !reduceMotion)
                 }
             }
             .onChange(of:model.listen.turn?.index) { _,_ in
                 if model.canFollowTranscript, let host = model.listeningHost {
-                    clearFindScrollLock()
-                    if reduceMotion { proxy.scrollTo(host,anchor:.center) }
-                    else { withAnimation { proxy.scrollTo(host,anchor:.center) } }
+                    scrollToTurn(host, animated: !reduceMotion)
                 }
             }
             .onChange(of: currentTurn) { _, turn in
                 if model.canFollowTranscript, let turn = model.transcriptListening.followHost(forReading:turn,listeningTo:model.listen.turn?.index) {
-                    clearFindScrollLock()
-                    if reduceMotion { proxy.scrollTo(turn,anchor:.center) }
-                    else { withAnimation { proxy.scrollTo(turn,anchor:.center) } }
+                    scrollToTurn(turn, animated: !reduceMotion)
                 }
             }
             .onChange(of: isTranscribing) { wasTranscribing, nowTranscribing in
@@ -455,12 +284,27 @@ struct MeetingView: View {
                 }
                 #endif
             }
+            .overlay(alignment: .topLeading) {
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["ZIRMETO_HOSTED_SCREENSHOTS"] == "1" {
+                    Text(verbatim: "offset=\(Int(currentScrollOffset.rounded()));max=\(Int(maxScrollOffset.rounded()));locked=0;sel=\(model.find.selected?.paragraph.description ?? "none");rawY=\(Int(currentRawOffset.rounded()));inTop=\(Int(currentTopInset.rounded()))")
+                        .font(.system(size: 1))
+                        .opacity(0.001)
+                        .frame(width: 1, height: 1)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("meeting-transcript-scroll-state")
+                }
+                #endif
+            }
             .overlay(alignment: .top) {
                 if model.find.visible {
                     MeetingFindBar(model: model.find) { model.tab = .transcript }
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                             if height > 1, abs(findBarHeight - height) > 0.5 {
                                 findBarHeight = height
+                                if model.find.visible, topFindHeaderPadding > 0, currentScrollOffset <= 1 {
+                                    topFindHeaderPadding = height
+                                }
                             }
                         }
                 }
@@ -483,21 +327,23 @@ struct MeetingView: View {
             await model.refreshMomentPreviews()
         }
         .onChange(of: meeting.libraryKey) { _, _ in
-            clearFindScrollLock()
             currentScrollOffset = 0
-            lastStableOffset = 0
+            currentRawOffset = 0
+            currentTopInset = 0
+            topFindHeaderPadding = 0
+            maxScrollOffset = 0
             expandedBackgroundRuns = []
             model.compactHeader = false
             model.compactHeaderProgress = 0
         }
     }
-    private func revealSearchHit(in proxy: ScrollViewProxy) {
+    private func revealSearchHit() {
         guard model.tab == .transcript else { return }
         let exact = model.revealTurnID.flatMap { id in visibleTurns.first { $0.id == id } }
         let fallbackID = model.revealPositionMs.flatMap { MeetingPresentation.readingTurn(at: $0, in: model.turns, background: meeting.backgroundSpeakerIDs) }
         let fallback = fallbackID.flatMap { id in visibleTurns.first { $0.id == id } }
         guard let target = exact ?? fallback else { return }
-        proxy.scrollTo(target.id, anchor: .center)
+        scrollToTurn(target.id)
         model.revealTurnID = nil; model.revealPositionMs = nil
     }
     private struct RevealRequest: Equatable {
@@ -1040,3 +886,239 @@ extension SpeakerSidebarRow {
     }
 }
 #endif
+
+/// Isolated from MeetingView's Find/chrome state so toggling Find or 1 Hz status ticks
+/// do not re-evaluate realized transcript rows on macOS 15 or macOS 27.
+private struct MeetingTranscriptRows: View {
+    let model: MeetingDetailModel
+    @Binding var expandedBackgroundRuns: Set<String>
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var rename = MeetingRenameCoordinator.shared
+
+    private var meeting: LibraryMeeting { model.meeting }
+    private func name(_ speaker: String) -> String { model.speakerName(speaker) }
+    private func colour(_ speaker: MeetingSpeaker?) -> Color { ZirmetoTheme.speakerInk(speaker) }
+    private func asides(_ turn: MeetingPresentation.Turn, includeBackground: Bool = false) -> [MeetingTranscriptText.Aside] {
+        guard !turn.asides.isEmpty else { return [] }
+        let backgroundIDs = meeting.backgroundSpeakerIDs
+        return turn.asides.compactMap { aside in
+            guard model.turns.indices.contains(aside.turn) else { return nil }
+            let asideTurn = model.turns[aside.turn]
+            if includeBackground {
+                if !backgroundIDs.contains(asideTurn.speaker) { return nil }
+            } else {
+                if backgroundIDs.contains(asideTurn.speaker) { return nil }
+            }
+            let speaker = model.speaker(for: asideTurn.speaker)
+            return .init(id: aside.turn, listeningWords: model.transcriptListening.words(in: aside.turn, listeningTo: model.listen.turn?.index),
+                         after: aside.after, name: name(asideTurn.speaker), items: asideTurn.items,
+                         speakerInk: ZirmetoTheme.nsSpeakerInk(speaker), speakerWash: ZirmetoTheme.nsSpeakerWash(speaker))
+        }
+    }
+    /// One transcript turn. Its own function so Xcode 16.4 can type-check `body`.
+    private func turnRow(_ turn: MeetingPresentation.Turn, background: Bool = false) -> some View {
+        let display = model.cachedTurnDisplay(for: turn, language: UXText.language, locale: UXText.locale)
+        let playFromHere = UXText.text("player.playFromHere")
+        return HStack(alignment: .top, spacing: 20) {
+            turnHeader(turn, display: display, playFromHere: playFromHere, background: background)
+            turnText(turn, background: background)
+                .frame(maxWidth:.infinity,alignment:.leading)
+        }
+            .overlay(alignment:.leading) {
+                if !model.transcriptListening.words(in:turn.id,listeningTo:model.listen.turn?.index).isEmpty {
+                    Rectangle().fill(ZirmetoTheme.accent).frame(width:3).padding(.leading,-8).accessibilityHidden(true)
+                }
+            }
+            .focusable(isEnabled)
+            .focusedValue(\.playTranscriptTurn,{
+                if model.canUseTranscriptShortcuts { model.playFrom(Int(turn.startMs)) }
+            })
+            .onKeyPress(keys:[.return,KeyEquivalent("\u{03}")],phases:.down) { event in
+                guard event.modifiers == .shift, model.canUseTranscriptShortcuts else { return .ignored }
+                model.playFrom(Int(turn.startMs)); return .handled
+            }
+            .accessibilityElement(children:.contain)
+            .accessibilityLabel(display.accessibilityLabel)
+            .accessibilityHint(display.over == nil ? "" : UXText.text("meeting.turn.over.tooltip"))
+            .accessibilityIdentifier("meeting-turn-" + String(turn.id))
+            .accessibilityAction(named:Text(playFromHere)) { model.playFrom(Int(turn.startMs)) }
+            .contextMenu {
+                if model.canMarkMoment {
+                    Button(UXText.text("moments.markThisMoment")) {
+                        model.markMoment(atMs: turn.startMs)
+                    }
+                }
+            }
+    }
+    private func turnHeader(_ turn: MeetingPresentation.Turn, display: MeetingPresentation.TurnDisplay, playFromHere: String, background: Bool = false) -> some View {
+        let speaker = model.speaker(for: turn.speaker)
+        return VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    if background {
+                        if rename.canEditSpeakers(meeting) {
+                            Button { rename.showSpeaker(meeting, id: turn.speaker) } label: {
+                                Text(display.speakerName).fontWeight(.semibold)
+                                    .foregroundStyle(ZirmetoTheme.ink3)
+                                    .lineLimit(1)
+                            }.buttonStyle(.borderless)
+                                .help(UXText.text("meeting.nameSpeakers"))
+                                .accessibilityLabel(display.speakerName)
+                                .accessibilityIdentifier("background-turn-speaker-\(turn.id)")
+                        } else {
+                            Text(display.speakerName).fontWeight(.semibold)
+                                .foregroundStyle(ZirmetoTheme.ink3)
+                                .lineLimit(1)
+                        }
+                    } else {
+                        Button { model.listenFromReadingTurn(turn.id) } label: {
+                            Text(display.speakerName).fontWeight(.semibold)
+                                .foregroundStyle(colour(speaker))
+                                .lineLimit(1)
+                        }.buttonStyle(.borderless).disabled(!model.canPlay)
+                            .help(display.speakerTooltip)
+                            .accessibilityLabel(display.speakerTooltip)
+                            .accessibilityIdentifier("turn-listen-\(turn.id)")
+                            .focusable(isEnabled)
+                            .onKeyPress(keys:[.return,KeyEquivalent("\u{03}")],phases:.down) { event in
+                                guard event.modifiers.isEmpty, model.canUseTranscriptShortcuts else { return .ignored }
+                                model.listenFromReadingTurn(turn.id); return .handled
+                            }
+                        if speaker?.provenance == .recognised { autoTag }
+                    }
+                }.fixedSize(horizontal: false, vertical: true)
+                Button { model.playFrom(Int(turn.startMs)) } label: {
+                    Text(display.time).font(.system(size:11.5)).foregroundStyle(background ? ZirmetoTheme.ink3 : ZirmetoTheme.secondaryInk).monospacedDigit()
+                }.buttonStyle(.borderless).disabled(!model.canPlay)
+                    .help(playFromHere)
+                    .accessibilityLabel(display.playFromHereAccessibilityLabel)
+                    .accessibilityIdentifier("turn-play-\(turn.id)")
+                    .focusable(isEnabled)
+                    .onKeyPress(keys:[.return,KeyEquivalent("\u{03}")],phases:.down) { event in
+                        guard event.modifiers.isEmpty, model.canUseTranscriptShortcuts else { return .ignored }
+                        model.playFrom(Int(turn.startMs)); return .handled
+                    }
+                if !background, let over = display.over {
+                    Text(over).font(.system(size: 11.5)).foregroundStyle(ZirmetoTheme.secondaryInk)
+                        .help(UXText.text("meeting.turn.over.tooltip"))
+                }
+            }.frame(width: 110, alignment: .leading)
+    }
+    private func turnText(_ turn: MeetingPresentation.Turn, background: Bool = false) -> MeetingTranscriptText {
+        MeetingTranscriptText(items:turn.items,asides:asides(turn, includeBackground: background),positionMs:model.positionMs,seek:model.seek,
+                                  listeningWords:model.transcriptListening.words(in:turn.id,listeningTo:model.listen.turn?.index),
+                                  canPlay:model.canPlay,findRanges:background ? [] : model.find.ranges[turn.id,default:[]],
+                                  selectedFindRange:(!background && model.find.selected?.paragraph == turn.id) ? model.find.selected?.range : nil,
+                                  dark:colorScheme == .dark,muted:background,listen:model.listenFromReadingTurn,playFromHere:{
+                                      if model.canUseTranscriptShortcuts { model.playFrom(Int(turn.startMs)) }
+                                  },markMoment: model.canMarkMoment ? { model.markMoment(atMs: turn.startMs) } : nil)
+    }
+    /// D112 (L-86): folded background run indented to the transcript text column (110 pt name + 20 pt gap).
+    private func backgroundRunSection(id: String, turnIDs: [Int], distinctVoiceCount: Int) -> some View {
+        let expanded = expandedBackgroundRuns.contains(id)
+        let label = UXText.text("speakers.backgroundVoice.hidden", ["n": String(distinctVoiceCount)])
+        return VStack(alignment: .leading, spacing: 14) {
+            Button {
+                if expanded { expandedBackgroundRuns.remove(id) } else { expandedBackgroundRuns.insert(id) }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(label)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(ZirmetoTheme.ink3)
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(ZirmetoTheme.ink3)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, 130)
+            .accessibilityIdentifier("background-run-\(id)")
+            .accessibilityLabel(label)
+            .accessibilityValue(expanded ? "1" : "0")
+
+            if expanded {
+                ForEach(turnIDs, id: \.self) { turnID in
+                    if model.turns.indices.contains(turnID) {
+                        turnRow(model.turns[turnID], background: true)
+                    }
+                }
+            }
+        }
+    }
+
+    private var autoTag: some View {
+        Text(UXText.text("common.autoTag")).font(.system(size: 10.5)).foregroundStyle(ZirmetoTheme.secondaryInk).padding(.horizontal, 4)
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(ZirmetoTheme.secondaryTagStroke))
+            .help(UXText.text("common.autoTag.tooltip"))
+    }
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 14) {
+            ForEach(model.displayEntries) { entry in
+                switch entry {
+                case .turn(let turnID):
+                    if model.turns.indices.contains(turnID) { turnRow(model.turns[turnID]) }
+                case .backgroundRun(let id, let turnIDs, let distinctVoiceCount):
+                    backgroundRunSection(id: id, turnIDs: turnIDs, distinctVoiceCount: distinctVoiceCount)
+                }
+            }
+        }
+    }
+}
+
+/// On macOS 15, SwiftUI ignores `.contentMargins(.top, ..., for: .scrollIndicators)` on AppKit
+/// `NSScrollView`; setting `scrollerInsets.top` directly keeps the scroll bar below the Find bar
+/// without touching `contentInsets` or shifting the transcript scroll offset.
+private struct LegacyScrollBarTopInsetBridge: NSViewRepresentable {
+    let topInset: CGFloat
+
+    private static var usesAppKitScrollerInsets: Bool {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) { return false }
+        return true
+        #else
+        return true
+        #endif
+    }
+
+    final class ProbeView: NSView {
+        var topInset: CGFloat = 0 {
+            didSet { apply() }
+        }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+        }
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            apply()
+        }
+        func apply() {
+            guard LegacyScrollBarTopInsetBridge.usesAppKitScrollerInsets else { return }
+            var cursor: NSView? = self
+            while let view = cursor {
+                if let scrollView = view as? NSScrollView {
+                    var insets = scrollView.scrollerInsets
+                    if abs(insets.top - topInset) > 0.5 {
+                        insets.top = topInset
+                        scrollView.scrollerInsets = insets
+                        scrollView.tile()
+                    }
+                    return
+                }
+                cursor = view.superview
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> ProbeView {
+        let view = ProbeView(frame: .zero)
+        view.topInset = topInset
+        return view
+    }
+
+    func updateNSView(_ nsView: ProbeView, context: Context) {
+        nsView.topInset = topInset
+    }
+}

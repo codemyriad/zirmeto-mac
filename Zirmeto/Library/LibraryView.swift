@@ -49,6 +49,11 @@ struct LibraryView: View {
     @State private var floatingSidebarMounted = false
     @State private var floatingSidebarVisualVisible = false
     @State private var floatingSidebarCloseToken = 0
+    #if DEBUG
+    private static let tracksTransitionProbe = ProcessInfo.processInfo.arguments.contains("-ZirmetoSidebarTransitionProbe")
+    @State private var transitionProbe: SidebarTransitionProbeState? = Self.tracksTransitionProbe ? SidebarTransitionProbeState() : nil
+    @State private var dockedSidebarAnimToken = 0
+    #endif
     @State private var windowRef = LibraryWindowRef()
     @State private var contextMenuMeetingKey: String?
     @State private var sidebarSearchPresented = false
@@ -316,8 +321,29 @@ struct LibraryView: View {
             .accessibilityHidden(rename.presentation == .speakers)
     }
 
-    var body: some View {
+    @ViewBuilder private var probedChromeSurface: some View {
+        #if DEBUG
+        if let transitionProbe {
+            chromeWrappedSurface
+                .overlay(alignment: .topLeading) {
+                    SidebarTransitionProbeOverlay(
+                        probe: transitionProbe,
+                        mode: isNarrowWindow ? "narrow" : "wide",
+                        docked: columnVisibility != .detailOnly ? "open" : "closed",
+                        floating: floatingSidebarOpen ? "open" : "closed",
+                        mounted: floatingSidebarMounted ? "1" : "0"
+                    )
+                }
+        } else {
+            chromeWrappedSurface
+        }
+        #else
         chromeWrappedSurface
+        #endif
+    }
+
+    var body: some View {
+        probedChromeSurface
         .overlay(alignment: .leading) {
             ZStack(alignment: .leading) {
                 Group {
@@ -655,6 +681,9 @@ struct LibraryView: View {
                 floatingSidebarOpen = false
                 floatingSidebarVisualVisible = false
                 floatingSidebarMounted = false
+                #if DEBUG
+                transitionProbe?.floatingAnimating = false
+                #endif
                 userHidSidebar = false
                 autoCollapsedSidebar = false
                 setDockedSidebarVisibility(.all, animate: animate)
@@ -667,9 +696,21 @@ struct LibraryView: View {
     }
 
     private func setDockedSidebarVisibility(_ visibility: NavigationSplitViewVisibility, animate: Bool) {
+        #if DEBUG
+        let animToken: Int
+        if transitionProbe != nil {
+            dockedSidebarAnimToken &+= 1
+            animToken = dockedSidebarAnimToken
+        } else {
+            animToken = 0
+        }
+        #endif
         if visibility == .detailOnly {
             if animate {
                 collapsedWithoutAnimation = false
+                #if DEBUG
+                transitionProbe?.dockedAnimating = true
+                #endif
                 if let window = windowRef.window {
                     MeetingTitlebarOverlayController.controller(for: window).noteTransition()
                 }
@@ -677,9 +718,17 @@ struct LibraryView: View {
                     columnVisibility = .detailOnly
                 } completion: {
                     handOverLegacyToolbarIfNeeded()
+                    #if DEBUG
+                    if dockedSidebarAnimToken == animToken {
+                        transitionProbe?.dockedAnimating = false
+                    }
+                    #endif
                 }
             } else {
                 collapsedWithoutAnimation = true
+                #if DEBUG
+                transitionProbe?.dockedAnimating = false
+                #endif
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
@@ -702,11 +751,31 @@ struct LibraryView: View {
                 if let window = windowRef.window {
                     MeetingTitlebarOverlayController.controller(for: window).noteTransition()
                 }
+                #if DEBUG
+                if let transitionProbe {
+                    transitionProbe.dockedAnimating = true
+                    withAnimation(Self.sidebarSlideAnimation) {
+                        columnVisibility = visibility
+                    } completion: {
+                        if dockedSidebarAnimToken == animToken {
+                            transitionProbe.dockedAnimating = false
+                        }
+                    }
+                } else {
+                    withAnimation(Self.sidebarSlideAnimation) {
+                        columnVisibility = visibility
+                    }
+                }
+                #else
                 withAnimation(Self.sidebarSlideAnimation) {
                     columnVisibility = visibility
                 }
+                #endif
             } else {
                 toolbarInSidebar = true
+                #if DEBUG
+                transitionProbe?.dockedAnimating = false
+                #endif
                 if needsPlainReveal {
                     // On macOS 26+, SwiftUI's `withAnimation` after an unanimated collapse
                     // leaves the sidebar wrapper at width 0 (`x = -390`). Yield past the
@@ -739,6 +808,9 @@ struct LibraryView: View {
         if open {
             guard isNarrowWindow else { return }
             floatingSidebarOpen = true
+            #if DEBUG
+            transitionProbe?.floatingAnimating = true
+            #endif
             if !floatingSidebarMounted {
                 floatingSidebarVisualVisible = false
                 floatingSidebarMounted = true
@@ -749,16 +821,38 @@ struct LibraryView: View {
             Task { @MainActor in
                 await Task.yield()
                 guard floatingSidebarCloseToken == token, floatingSidebarOpen else { return }
+                #if DEBUG
+                if let transitionProbe {
+                    withAnimation(Self.sidebarSlideAnimation) {
+                        floatingSidebarVisualVisible = true
+                    } completion: {
+                        if floatingSidebarCloseToken == token {
+                            transitionProbe.floatingAnimating = false
+                        }
+                    }
+                } else {
+                    withAnimation(Self.sidebarSlideAnimation) {
+                        floatingSidebarVisualVisible = true
+                    }
+                }
+                #else
                 withAnimation(Self.sidebarSlideAnimation) {
                     floatingSidebarVisualVisible = true
                 }
+                #endif
             }
         } else {
             floatingSidebarOpen = false
             guard floatingSidebarMounted else {
+                #if DEBUG
+                transitionProbe?.floatingAnimating = false
+                #endif
                 syncTitlebarOverlayNow()
                 return
             }
+            #if DEBUG
+            transitionProbe?.floatingAnimating = true
+            #endif
             syncTitlebarOverlayNow()
             Task { @MainActor in
                 await Task.yield()
@@ -772,6 +866,9 @@ struct LibraryView: View {
                     guard floatingSidebarCloseToken == token, !floatingSidebarOpen else { return }
                 }
                 floatingSidebarMounted = false
+                #if DEBUG
+                transitionProbe?.floatingAnimating = false
+                #endif
             }
         }
     }
@@ -1265,7 +1362,19 @@ struct LibraryView: View {
     }
 
     private func updateTitlebarOverlay(in window: NSWindow, state: MeetingTitlebarOverlayState) {
-        MeetingTitlebarOverlayController.controller(for: window).update(
+        let controller = MeetingTitlebarOverlayController.controller(for: window)
+        #if DEBUG
+        if let transitionProbe {
+            controller.onTitleMaskStateChange = { next in
+                Task { @MainActor in
+                    if transitionProbe.titleMask != next {
+                        transitionProbe.titleMask = next
+                    }
+                }
+            }
+        }
+        #endif
+        controller.update(
             state: state,
             onCommit: { newTitle in
                 if let meeting = navigation.savedDetail?.meeting {
@@ -2025,3 +2134,30 @@ private struct LegacyRecordPillButtonStyle: ButtonStyle {
             .onHover { isHovered = $0 }
     }
 }
+
+#if DEBUG
+@MainActor @Observable
+private final class SidebarTransitionProbeState {
+    var dockedAnimating = false
+    var floatingAnimating = false
+    var titleMask = "hidden"
+}
+
+private struct SidebarTransitionProbeOverlay: View {
+    let probe: SidebarTransitionProbeState
+    let mode: String
+    let docked: String
+    let floating: String
+    let mounted: String
+
+    var body: some View {
+        let animating = (probe.dockedAnimating || probe.floatingAnimating) ? "1" : "0"
+        Text("mode=\(mode);docked=\(docked);floating=\(floating);mounted=\(mounted);animating=\(animating);titleMask=\(probe.titleMask)")
+            .font(.system(size: 1))
+            .opacity(0.001)
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("sidebar-transition-state")
+    }
+}
+#endif

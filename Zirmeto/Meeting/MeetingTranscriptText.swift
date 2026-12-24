@@ -36,10 +36,11 @@ struct MeetingTranscriptText: NSViewRepresentable {
         let view = MeetingTurnTextView(frame: .zero)
         view.isEditable = false; view.isSelectable = true; view.isRichText = true
         view.drawsBackground = false; view.textContainerInset = .zero
+        _ = view.layoutManager
         view.textContainer?.lineFragmentPadding = 0
         view.isHorizontallyResizable = false; view.isVerticallyResizable = true
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        view.textContainer?.widthTracksTextView = true
+        view.textContainer?.widthTracksTextView = false
         return view
     }
     func updateNSView(_ view: MeetingTurnTextView, context: Context) {
@@ -171,7 +172,16 @@ struct MeetingTranscriptText: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: MeetingTurnTextView, context: Context) -> CGSize? {
         let width = proposal.width.flatMap { $0.isFinite ? max(1,$0) : nil } ?? 320
         guard let container = view.textContainer, let layout = view.layoutManager else { return nil }
-        container.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        container.widthTracksTextView = false
+        if abs(container.containerSize.width - width) > 0.5 {
+            container.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            layout.textContainerChangedGeometry(container)
+        }
+        update(view, isEnabled: context.environment.isEnabled)
+        if abs(container.containerSize.width - width) > 0.5 {
+            container.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            layout.textContainerChangedGeometry(container)
+        }
         layout.ensureLayout(for: container)
         view.positionInlineButtons()
         return NSSize(width: width, height: ceil(layout.usedRect(for: container).height))
@@ -280,6 +290,14 @@ final class MeetingTurnTextView: NSTextView {
     override var canBecomeKeyView: Bool { false }
     override func insertTab(_ sender: Any?) { window?.selectNextKeyView(self) }
     override func insertBacktab(_ sender: Any?) { window?.selectPreviousKeyView(self) }
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if newSize.width > 0, let container = textContainer, let layout = layoutManager,
+           abs(container.containerSize.width - newSize.width) > 0.5 {
+            container.containerSize = NSSize(width: newSize.width, height: CGFloat.greatestFiniteMagnitude)
+            layout.textContainerChangedGeometry(container)
+        }
+    }
     override func layout() { super.layout(); positionInlineButtons() }
     override func accessibilityChildren() -> [Any]? { inlineButtons }
     override func keyDown(with event: NSEvent) {
