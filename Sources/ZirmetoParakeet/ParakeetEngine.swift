@@ -55,11 +55,23 @@ public enum ParakeetWords {
 public final class ParakeetEngine {
     private let handle: OpaquePointer
     private let operations = NSLock()
+    /// One thread for each performance core, from 2 to 4. Two is the count of every earlier version; on an M4, four
+    /// were over 50% faster with the same words and times, and more than four were no faster.
+    static func threads(performanceCores: Int) -> Int32 { Int32(min(4,max(2,performanceCores))) }
+    /// Intel Macs have no `perflevel0`: all of their cores count.
+    static func performanceCores() -> Int {
+        for name in ["hw.perflevel0.physicalcpu","hw.physicalcpu"] {
+            var count: Int32 = 0; var size = MemoryLayout<Int32>.size
+            if sysctlbyname(name,&count,&size,nil,0) == 0, count > 0 { return Int(count) }
+        }
+        return 0
+    }
     public init(assets: ParakeetAssets) throws {
         guard let value = getenv("ORT_DISABLE_TELEMETRY"), String(cString:value) == "1" else { throw ParakeetFailure.privacy }
         var error = [CChar](repeating:0,count:4096)
+        let threads = Self.threads(performanceCores:Self.performanceCores())
         let handle = assets.library.path.withCString { library in assets.ort.path.withCString { ort in assets.model.path.withCString { model in
-            zirmeto_sherpa_create(library,ort,model,&error,error.count)
+            zirmeto_sherpa_create(library,ort,model,threads,&error,error.count)
         } } }
         guard let handle else { throw ParakeetFailure.runtime(String(decoding:error.prefix { $0 != 0 }.map { UInt8(bitPattern:$0) },as:UTF8.self)) }
         self.handle = handle
