@@ -207,7 +207,7 @@ final class LibraryBoards: XCTestCase {
             XCTAssertTrue(client.waitForExistence(timeout:20),app.debugDescription)
             client.click()
             XCTAssertTrue(window.descendants(matching:.any)["meeting-transcribing"].waitForExistence(timeout:5))
-            XCTAssertFalse(window.buttons["speaker-name-marta"].exists,"Active transcription hides partial speakers")
+            XCTAssertTrue(window.buttons["speaker-name-marta"].exists,"Active transcription exposes published speakers for renaming (D130)")
             let status = window.staticTexts["transcribing-status"]
             XCTAssertTrue(status.waitForExistence(timeout:10),app.debugDescription)
             XCTAssertEqual(visibleText(status),"Transcribing · about 4 min left")

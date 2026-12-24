@@ -27,7 +27,7 @@ struct MeetingPaneHeader: View {
         )
         let canSetDate = !isLive && dateTime.canSetDateTime(meeting)
         let visibleSpeakers = meeting.visibleSpeakers
-        let showSpeakers = !isLive && !TranscribingPresentation.isActive(meeting.state) && !visibleSpeakers.isEmpty
+        let showSpeakers = !isLive && !visibleSpeakers.isEmpty
 
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 6) {

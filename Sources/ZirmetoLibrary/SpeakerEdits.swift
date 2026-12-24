@@ -52,8 +52,14 @@ public enum SpeakerEdits {
         var snapshot: BatchSnapshot?
         try MeetingMetadataWriter(directory:directory,id:meeting.id).transaction(skippingUnchanged:true) { document in
             guard let fresh=scanner.meeting(at:directory),fresh.id==meeting.id,
-                  fresh.metadataRevision != nil,!fresh.metadataReadOnly,fresh.state.lifecycle == .saved,
-                  ![.queued,.running].contains(fresh.state.transcript) else {throw POSIXError(.EPERM)}
+                  fresh.metadataRevision != nil,!fresh.metadataReadOnly,fresh.state.lifecycle == .saved else {throw POSIXError(.EPERM)}
+            let activeTranscription = [.queued,.running].contains(fresh.state.transcript)
+            switch edit {
+            case .merge, .undoMerge:
+                if activeTranscription { throw POSIXError(.EPERM) }
+            case .name, .batch, .restore:
+                break
+            }
             switch edit {
             case .name(let id,let value):
                 guard validName(value),let speaker=fresh.speakers.first(where:{$0.id==id}) else {throw POSIXError(.EINVAL)}

@@ -87,6 +87,40 @@ public struct LiveTranscriptTransition: Equatable, Sendable {
         return retainedSnapshot ?? .empty
     }
 
+    /// Hashable identity of the effective live snapshot rendered by the UI, so tasks
+    /// (Find, moment previews) rerun whenever a retained snapshot is released on terminal
+    /// failure or empty completion even if the live feed revision did not change (D130 review).
+    public struct SnapshotIdentity: Hashable, Sendable {
+        public let hasContent: Bool
+        public let revision: UInt64
+        public let segmentCount: Int
+        public let lastSegmentID: String?
+
+        public static let empty = SnapshotIdentity(hasContent: false, revision: 0, segmentCount: 0, lastSegmentID: nil)
+
+        public init(snapshot: LiveTranscriptSnapshot) {
+            self.hasContent = !snapshot.isEmpty
+            self.revision = snapshot.revision
+            self.segmentCount = snapshot.segments.count
+            self.lastSegmentID = snapshot.segments.last?.id
+        }
+
+        public init(hasContent: Bool, revision: UInt64, segmentCount: Int, lastSegmentID: String?) {
+            self.hasContent = hasContent
+            self.revision = revision
+            self.segmentCount = segmentCount
+            self.lastSegmentID = lastSegmentID
+        }
+    }
+
+    /// Returns the hashable identity of the effective snapshot currently shown for this meeting.
+    public func effectiveSnapshotIdentity(
+        current: LiveTranscriptSnapshot,
+        hasPublishedEntries: Bool
+    ) -> SnapshotIdentity {
+        SnapshotIdentity(snapshot: effectiveSnapshot(current: current, hasPublishedEntries: hasPublishedEntries))
+    }
+
     /// Whether the live transcript section should stay mounted (avoiding empty collapse
     /// while published turns are still being prepared).
     public func shouldShowLiveTranscript(
@@ -125,6 +159,45 @@ public struct LiveTranscriptTransition: Equatable, Sendable {
         }
         // Fallback: nearest visible turn by startMs.
         return visibleTurns.min(by: { abs($0.startMs - anchor) < abs($1.startMs - anchor) })?.id
+    }
+}
+
+/// Tail target of a growing transcript across both live segments (Recording/Saving/early
+/// Transcribing) and partial published display entries while transcription is still running (D130).
+public enum ActiveTranscriptTail: Equatable, Hashable, Sendable {
+    case liveSegment(String)
+    case publishedEntry(String)
+
+    public static func current(
+        hasLiveTranscriptContent: Bool,
+        lastLiveRowID: String?,
+        isTranscribing: Bool,
+        lastPublishedEntryID: String?
+    ) -> ActiveTranscriptTail? {
+        if hasLiveTranscriptContent, let lastLiveRowID {
+            return .liveSegment(lastLiveRowID)
+        }
+        if isTranscribing, let lastPublishedEntryID {
+            return .publishedEntry(lastPublishedEntryID)
+        }
+        return nil
+    }
+
+    public static func shouldShowFollowPill(
+        tail: ActiveTranscriptTail?,
+        followingLive: Bool
+    ) -> Bool {
+        tail != nil && !followingLive
+    }
+
+    public static func shouldAutoScroll(
+        from previous: ActiveTranscriptTail?,
+        to current: ActiveTranscriptTail?,
+        followingLive: Bool,
+        findVisible: Bool
+    ) -> Bool {
+        guard let current, current != previous else { return false }
+        return followingLive && !findVisible
     }
 }
 

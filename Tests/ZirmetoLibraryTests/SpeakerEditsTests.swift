@@ -128,8 +128,13 @@ struct SpeakerEditsTests {
             var transcript=$0["transcript"] as! [String:Any];transcript["status"]="queued";$0["transcript"]=transcript
         }
         let before=try document(m)
-        #expect(throws:(any Error).self) {try SpeakerEdits.apply(.name(speaker:"a",value:"Alice"),to:m,roots:[root])}
+        // Merging speaker IDs while queued/running is still refused; renaming published speakers is allowed (D130).
+        #expect(throws:(any Error).self) {try SpeakerEdits.apply(.merge(from:"b",into:"a"),to:m,roots:[root])}
         #expect(try document(m)==before)
+        try SpeakerEdits.apply(.name(speaker:"a",value:"Alice"),to:m,roots:[root])
+        let updated = try #require(LibraryScanner(root:root).meeting(at:m.folder))
+        #expect(updated.speaker(for:"a")?.name == "Alice")
+        #expect(updated.speaker(for:"a")?.provenance == .user)
     }
     @Test func chipOnlySpeakerCanBeNamedAndMerged() throws {
         let (root,m)=try fixture();defer {try? FileManager.default.removeItem(at:root)}

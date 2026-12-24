@@ -69,8 +69,19 @@ struct MeetingView: View {
         )
     }
     private var hasLiveTranscriptContent: Bool { showsLiveTranscript && !activeLiveSnapshot.isEmpty }
-    private var observedLiveTailID: String? {
-        hasLiveTranscriptContent ? activeLiveSnapshot.rows.last?.id : nil
+    private var effectiveLiveSnapshotIdentity: LiveTranscriptTransition.SnapshotIdentity {
+        liveTransition.effectiveSnapshotIdentity(
+            current: currentLiveSnapshot,
+            hasPublishedEntries: !model.displayEntries.isEmpty
+        )
+    }
+    private var observedTranscriptTail: ActiveTranscriptTail? {
+        ActiveTranscriptTail.current(
+            hasLiveTranscriptContent: hasLiveTranscriptContent,
+            lastLiveRowID: activeLiveSnapshot.rows.last?.id,
+            isTranscribing: isTranscribing,
+            lastPublishedEntryID: model.displayEntries.last?.id
+        )
     }
     /// M11: paragraphs only; an aside is shown inside its host.
     private var visibleTurns: [MeetingPresentation.Turn] { model.visibleTurns }
@@ -250,7 +261,14 @@ struct MeetingView: View {
     private var followLivePill: some View {
         Button {
             followingLive = true
-            scrollToLiveID("live-transcript-tail", anchor: .bottom, animated: !reduceMotion)
+            switch observedTranscriptTail {
+            case .liveSegment:
+                scrollToLiveID("live-transcript-tail", anchor: .bottom, animated: !reduceMotion)
+            case .publishedEntry(let entryID):
+                scrollToEntryID(entryID, anchor: .bottom, animated: !reduceMotion)
+            case nil:
+                break
+            }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.down")
@@ -270,7 +288,7 @@ struct MeetingView: View {
     }
     private var bottomDock: some View {
         VStack(spacing: 8) {
-            if hasLiveTranscriptContent && !followingLive {
+            if ActiveTranscriptTail.shouldShowFollowPill(tail: observedTranscriptTail, followingLive: followingLive) {
                 followLivePill
             }
             if let recModel = recordingModel {
@@ -327,6 +345,16 @@ struct MeetingView: View {
             }
         } else {
             scrollPosition.scrollTo(id: id, anchor: anchor)
+        }
+    }
+
+    private func scrollToEntryID(_ entryID: String, anchor: UnitPoint = .bottom, animated: Bool = false) {
+        if animated {
+            withAnimation {
+                scrollPosition.scrollTo(id: entryID, anchor: anchor)
+            }
+        } else {
+            scrollPosition.scrollTo(id: entryID, anchor: anchor)
         }
     }
 
@@ -469,9 +497,19 @@ struct MeetingView: View {
 
     private var transcriptScrollLiveObserved: some View {
         transcriptScrollBase
-            .onChange(of: observedLiveTailID) { _, lastID in
-                guard lastID != nil, hasLiveTranscriptContent, followingLive, !model.find.visible else { return }
-                scrollToLiveID("live-transcript-tail", anchor: .bottom, animated: !reduceMotion)
+            .onChange(of: observedTranscriptTail) { previousTail, tail in
+                guard ActiveTranscriptTail.shouldAutoScroll(
+                    from: previousTail,
+                    to: tail,
+                    followingLive: followingLive,
+                    findVisible: model.find.visible
+                ), let tail else { return }
+                switch tail {
+                case .liveSegment:
+                    scrollToLiveID("live-transcript-tail", anchor: .bottom, animated: !reduceMotion)
+                case .publishedEntry(let entryID):
+                    scrollToEntryID(entryID, anchor: .bottom, animated: !reduceMotion)
+                }
             }
             .onChange(of: liveFeedRevisionForMeeting) { _, _ in
                 syncLiveTransition()
@@ -640,7 +678,7 @@ struct MeetingView: View {
             if !Task.isCancelled { sourceProblem = problem }
         }
         .task(id: FindRequest(query: model.find.query, revision: model.turnsRevision,
-                              liveRevision: liveFeedRevisionForMeeting,
+                              liveSnapshot: effectiveLiveSnapshotIdentity,
                               language: UXText.language.rawValue, locale: UXText.locale.identifier,
                               names: meeting.speakerDisplayNames, mergedInto: meeting.mergedInto,
                               background: meeting.backgroundSpeakerIDs)) {
@@ -653,7 +691,7 @@ struct MeetingView: View {
             )
         }
         .task(id: MomentPreviewRequest(moments: meeting.moments, revision: model.turnsRevision,
-                                       liveRevision: liveFeedRevisionForMeeting,
+                                       liveSnapshot: effectiveLiveSnapshotIdentity,
                                        language: UXText.language.rawValue, locale: UXText.locale.identifier,
                                        names: meeting.speakerDisplayNames, background: meeting.backgroundSpeakerIDs)) {
             await model.refreshMomentPreviews(liveSnapshot: activeLiveSnapshot)
@@ -718,7 +756,7 @@ struct MeetingView: View {
     private struct FindRequest: Hashable {
         let query: String
         let revision: Int
-        let liveRevision: UInt64
+        let liveSnapshot: LiveTranscriptTransition.SnapshotIdentity
         let language: String
         let locale: String
         let names: [String:String]
@@ -728,7 +766,7 @@ struct MeetingView: View {
     private struct MomentPreviewRequest: Hashable {
         let moments: [MeetingMoment]
         let revision: Int
-        let liveRevision: UInt64
+        let liveSnapshot: LiveTranscriptTransition.SnapshotIdentity
         let language: String
         let locale: String
         let names: [String: String]

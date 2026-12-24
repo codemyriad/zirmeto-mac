@@ -1501,4 +1501,186 @@ struct LiveTranscriptionTests {
         #expect(resolved.selected?.paragraph == turns[3].id)
         #expect(resolved.shouldNavigate)
     }
+
+    @Test func activeTranscriptFollowTracksLiveAndMultiplePartialPublishedUpdatesWhileTranscribing() {
+        var followingLive = true
+
+        // 1. Live transcript segments arrive while recording/early transcribing.
+        let tail1 = ActiveTranscriptTail.current(
+            hasLiveTranscriptContent: true,
+            lastLiveRowID: "mic:s1",
+            isTranscribing: true,
+            lastPublishedEntryID: nil
+        )
+        #expect(tail1 == .liveSegment("mic:s1"))
+        #expect(!ActiveTranscriptTail.shouldShowFollowPill(tail: tail1, followingLive: followingLive))
+
+        // 2. First partial published transcript batch arrives while still transcribing:
+        // live transcript is replaced, but follow state and tail tracking continue!
+        let partial1 = ActiveTranscriptTail.current(
+            hasLiveTranscriptContent: false,
+            lastLiveRowID: nil,
+            isTranscribing: true,
+            lastPublishedEntryID: "turn-0"
+        )
+        #expect(partial1 == .publishedEntry("turn-0"))
+        #expect(ActiveTranscriptTail.shouldAutoScroll(from: tail1, to: partial1, followingLive: followingLive, findVisible: false))
+
+        // 3. Second partial published batch arrives while still transcribing: auto-scrolls to new tail.
+        let partial2 = ActiveTranscriptTail.current(
+            hasLiveTranscriptContent: false,
+            lastLiveRowID: nil,
+            isTranscribing: true,
+            lastPublishedEntryID: "turn-3"
+        )
+        #expect(ActiveTranscriptTail.shouldAutoScroll(from: partial1, to: partial2, followingLive: followingLive, findVisible: false))
+
+        // 4. User scrolls up while transcribing: Follow live pill appears and 3rd partial batch does NOT auto-scroll.
+        followingLive = false
+        #expect(ActiveTranscriptTail.shouldShowFollowPill(tail: partial2, followingLive: followingLive))
+        let partial3 = ActiveTranscriptTail.current(
+            hasLiveTranscriptContent: false,
+            lastLiveRowID: nil,
+            isTranscribing: true,
+            lastPublishedEntryID: "turn-7"
+        )
+        #expect(!ActiveTranscriptTail.shouldAutoScroll(from: partial2, to: partial3, followingLive: followingLive, findVisible: false))
+        #expect(ActiveTranscriptTail.shouldShowFollowPill(tail: partial3, followingLive: followingLive))
+
+        // 5. User taps Follow live: resumes following on the 4th partial batch.
+        followingLive = true
+        let partial4 = ActiveTranscriptTail.current(
+            hasLiveTranscriptContent: false,
+            lastLiveRowID: nil,
+            isTranscribing: true,
+            lastPublishedEntryID: "turn-11"
+        )
+        #expect(ActiveTranscriptTail.shouldAutoScroll(from: partial3, to: partial4, followingLive: followingLive, findVisible: false))
+
+        // 6. Transcription completes: tail tracking ends and Follow live pill disappears.
+        let completedTail = ActiveTranscriptTail.current(
+            hasLiveTranscriptContent: false,
+            lastLiveRowID: nil,
+            isTranscribing: false,
+            lastPublishedEntryID: "turn-11"
+        )
+        #expect(completedTail == nil)
+        #expect(!ActiveTranscriptTail.shouldShowFollowPill(tail: completedTail, followingLive: false))
+    }
+
+    @Test func renamingPublishedSpeakerWhileTranscribingPersistsAcrossSubsequentUpdate() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zirmeto-rename-transcribing-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let session = try RecordingSession(parent: root, title: "Active transcribing meeting", source: "macos")
+        try session.addTrack(id: "track-1", label: "Mic", kind: "microphone", sampleRate: 8000, channels: 1)
+        try session.appendNative(id: "track-1", pcm: Data(repeating: 0, count: 160), offsetMs: 0)
+        try session.finish()
+        let folder = session.directory
+        let id = session.manifest.id
+
+        // Create a saved meeting currently in active Transcribing (`status == "running"`)
+        // with one published partial speaker ("track-1").
+        let partialItems: [[String: Any]] = [
+            ["speaker": "track-1", "startMs": 1_000, "endMs": 4_000, "text": "Hello everyone."],
+        ]
+        try JSONSerialization.data(withJSONObject: ["items": partialItems])
+            .write(to: folder.appendingPathComponent("transcript.json"))
+        let writer = try MeetingMetadataWriter(directory: folder, id: id)
+        try writer.createIfNeeded()
+        try writer.transaction { doc in
+            doc["speakers"] = [
+                ["id": "track-1", "name": NSNull(), "provenance": "unnamed", "colourIndex": 0, "label": "Speaker 1"],
+            ]
+            doc["transcript"] = [
+                "status": "running",
+                "reference": ["kind": "sidecar", "file": "transcript.json", "format": "cassini.words.v1"],
+            ]
+            doc["etaMinutes"] = 2
+        }
+
+        let scanner = LibraryScanner(root: root)
+        let runningMeeting = try #require(scanner.meeting(at: folder))
+        #expect(runningMeeting.state.transcript == .running)
+        #expect(runningMeeting.speaker(for: "track-1")?.provenance == .unnamed)
+
+        // Rename the published speaker while transcription is actively running.
+        try SpeakerEdits.apply(.name(speaker: "track-1", value: "Elena"), to: runningMeeting, roots: [root], scanner: scanner)
+        let afterRename = try #require(scanner.meeting(at: folder))
+        #expect(afterRename.speaker(for: "track-1")?.name == "Elena")
+        #expect(afterRename.speaker(for: "track-1")?.provenance == .user)
+
+        // Simulate a subsequent transcription update publishing additional words and completing.
+        let existingJSON = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("meeting.json"))) as! [String: Any]
+        let existingSpeakers = existingJSON["speakers"] as? [[String: Any]] ?? []
+        let updatedOrdered: [LibraryTranscriptItem] = [
+            .init(speaker: "track-1", startMs: 1_000, endMs: 4_000, text: "Hello everyone."),
+            .init(speaker: "track-1", startMs: 5_000, endMs: 9_000, text: "Next agenda item."),
+            .init(speaker: "track-2", startMs: 10_000, endMs: 14_000, text: "Sounds good."),
+        ]
+        let nextSpeakers = MeetingTranscriber.updatedSpeakerMetadata(
+            existing: existingSpeakers,
+            tracks: [
+                .init(id: "track-1", name: nil),
+                .init(id: "track-2", name: nil),
+            ],
+            ordered: updatedOrdered,
+            status: "done",
+            uiLanguage: .en,
+            recognisedSpeakers: ["track-1": "AutoNameShouldNotOverwriteUser"]
+        )
+        let elenaEntry = try #require(nextSpeakers.first(where: { ($0["id"] as? String) == "track-1" }))
+        #expect((elenaEntry["name"] as? String) == "Elena")
+        #expect((elenaEntry["provenance"] as? String) == "user")
+    }
+
+    @Test func feedClearToTerminalFailureChangesEffectiveSnapshotIdentity() {
+        let segs = [
+            LiveTranscriptSegment(key: "s1", trackId: "mic", startMs: 1_000, endMs: 4_000, text: "Draft line one"),
+            LiveTranscriptSegment(key: "s2", trackId: "mic", startMs: 5_000, endMs: 8_000, text: "Draft line two"),
+        ]
+        let liveSnapshot = LiveTranscriptSnapshot(revision: 2, segments: segs, speakers: [:])
+
+        var transition = LiveTranscriptTransition()
+        transition.update(
+            meetingKey: "meeting-terminal",
+            liveSnapshot: liveSnapshot,
+            hasPublishedEntries: false,
+            isLiveOrPreparing: true,
+            followingLive: true,
+            topVisibleTimestampMs: 5_000
+        )
+        let activeIdentity = transition.effectiveSnapshotIdentity(current: liveSnapshot, hasPublishedEntries: false)
+        #expect(activeIdentity.hasContent)
+        #expect(activeIdentity.segmentCount == 2)
+        #expect(activeIdentity.lastSegmentID == "mic:s2")
+
+        // Live feed clears while transcription is still settling: retained snapshot stays active,
+        // so effective identity stays identical.
+        transition.update(
+            meetingKey: "meeting-terminal",
+            liveSnapshot: .empty,
+            hasPublishedEntries: false,
+            isLiveOrPreparing: true,
+            followingLive: true,
+            topVisibleTimestampMs: nil
+        )
+        let retainedIdentity = transition.effectiveSnapshotIdentity(current: .empty, hasPublishedEntries: false)
+        #expect(retainedIdentity == activeIdentity)
+
+        // Later, terminal failure or no-speech releases the retained snapshot without changing turns:
+        // effective identity MUST change to `.empty` so Find and moment-preview tasks rerun and clear.
+        transition.update(
+            meetingKey: "meeting-terminal",
+            liveSnapshot: .empty,
+            hasPublishedEntries: false,
+            isLiveOrPreparing: false,
+            followingLive: true,
+            topVisibleTimestampMs: nil
+        )
+        let terminalIdentity = transition.effectiveSnapshotIdentity(current: .empty, hasPublishedEntries: false)
+        #expect(terminalIdentity == .empty)
+        #expect(terminalIdentity != retainedIdentity)
+    }
 }
