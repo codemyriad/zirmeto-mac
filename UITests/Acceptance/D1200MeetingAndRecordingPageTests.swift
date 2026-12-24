@@ -427,4 +427,303 @@ final class D1200MeetingAndRecordingPageTests: AcceptanceTestCase {
 
         XCTAssertTrue(failures.isEmpty, "[D-1200-item19-recording] \(failures.joined(separator: "; "))")
     }
+
+    private struct TranscriptScrollSnapshot: Equatable {
+        let offset: Int
+        let maxOffset: Int
+        let locked: Bool
+        let selectedTurn: Int?
+        let rawY: Int?
+        let inTop: Int?
+
+        static func parse(_ raw: String) -> TranscriptScrollSnapshot? {
+            var map: [String: String] = [:]
+            for part in raw.split(separator: ";") {
+                let pair = part.split(separator: "=", maxSplits: 1)
+                if pair.count == 2 {
+                    map[String(pair[0])] = String(pair[1])
+                }
+            }
+            guard let offsetStr = map["offset"], let offset = Int(offsetStr),
+                  let maxStr = map["max"], let maxOffset = Int(maxStr),
+                  let lockedStr = map["locked"] else { return nil }
+            let selectedTurn = map["sel"].flatMap(Int.init)
+            let rawY = map["rawY"].flatMap(Int.init)
+            let inTop = map["inTop"].flatMap(Int.init)
+            return TranscriptScrollSnapshot(
+                offset: offset,
+                maxOffset: maxOffset,
+                locked: lockedStr == "1",
+                selectedTurn: selectedTurn,
+                rawY: rawY,
+                inTop: inTop
+            )
+        }
+    }
+
+    /// D-1273 / D-1199: Scrolling deeply in a long meeting and repeatedly opening, closing,
+    /// and refocusing Find (toolbar button, Done, Escape, repeated ⌘F) must preserve the
+    /// transcript reading position (both contentOffset.y and the turn's on-screen y), while
+    /// intentional match navigation (including near the bottom of the transcript) scrolls to
+    /// the match and stays there when Find closes.
+    @MainActor func testFindPreservesTranscriptScrollPosition() throws {
+        let app = try launchAcceptance(
+            "meeting",
+            fixture: "main",
+            size: "1120x720",
+            dark: false,
+            extra: ["-ZirmetoLongMeetingFixture", "YES", "-ZirmetoFixtureActivity", "none"]
+        )
+        defer { app.terminate() }
+
+        let window = app.windows["zirmeto-library-window"]
+        XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
+        let scroll = window.scrollViews["meeting-transcript"].firstMatch
+        let findButton = window.buttons["meeting-find-button"].firstMatch
+        let scrollProbe = window.staticTexts["meeting-transcript-scroll-state"].firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(findButton.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(scrollProbe.waitForExistence(timeout: 10), app.debugDescription)
+
+        let dismissSetup = window.buttons["library-setup-not-now"]
+        if dismissSetup.exists && dismissSetup.isHittable {
+            dismissSetup.click()
+            let gone = NSPredicate { _, _ in !window.descendants(matching: .any)["library-default-setup"].exists }
+            _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 5)
+        }
+
+        func currentScroll() -> TranscriptScrollSnapshot? {
+            guard scrollProbe.exists else { return nil }
+            return TranscriptScrollSnapshot.parse(visibleText(scrollProbe))
+        }
+
+        func waitForSettledScroll(
+            timeout: TimeInterval = 10,
+            matching predicate: @escaping (TranscriptScrollSnapshot) -> Bool = { !$0.locked }
+        ) -> TranscriptScrollSnapshot? {
+            var matched: TranscriptScrollSnapshot?
+            let ok = waitFor({
+                if let snap = currentScroll(), predicate(snap) {
+                    matched = snap
+                    return true
+                }
+                return false
+            }, timeout: timeout)
+            return ok ? matched : nil
+        }
+
+        func turnWindowRelY(_ turnID: String) -> CGFloat? {
+            let el = window.descendants(matching: .any)[turnID].firstMatch
+            guard el.exists else { return nil }
+            let f = el.frame
+            guard f.height > 0 else { return nil }
+            return f.minY - window.frame.minY
+        }
+
+        func visibleMidTurnID() -> String? {
+            let sFrame = scroll.frame
+            let turns = scroll.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier BEGINSWITH %@", "meeting-turn-")
+            )
+            for el in turns.allElementsBoundByIndex {
+                let f = el.frame
+                if f.height > 10, f.minY >= sFrame.minY + 60, f.maxY <= sFrame.maxY - 20 {
+                    return el.identifier
+                }
+            }
+            return nil
+        }
+
+        // Dismiss optional companion card so scroll range is clean and consistent.
+        if window.buttons["Not now"].exists && window.buttons["Not now"].isHittable {
+            window.buttons["Not now"].click()
+        }
+
+        // Scroll deeply into the long transcript (past the header and several turns, well away from both ends).
+        guard let initial = waitForSettledScroll(matching: { !$0.locked && $0.maxOffset > 600 }) else {
+            XCTFail("Long meeting transcript did not produce scrollable content: raw='\(scrollProbe.exists ? visibleText(scrollProbe) : "<missing>")' parsed=\(String(describing: currentScroll()))")
+            return
+        }
+        let targetMidOffset = min(max(450, initial.maxOffset / 2), initial.maxOffset - 250)
+        for _ in 0..<6 {
+            if let snap = currentScroll(), snap.offset >= targetMidOffset { break }
+            scroll.scroll(byDeltaX: 0, deltaY: -320)
+        }
+        guard let baseline = waitForSettledScroll(matching: { !$0.locked && $0.offset >= 350 }) else {
+            XCTFail("Failed to scroll deeply into transcript: \(String(describing: currentScroll()))")
+            return
+        }
+        let baselineRawY = try XCTUnwrap(baseline.rawY, "Expected rawY in scroll probe: '\(visibleText(scrollProbe))'")
+        let midTurnID = try XCTUnwrap(visibleMidTurnID(), "Expected a visible mid-transcript turn")
+        let baselineTurnRelY = try XCTUnwrap(turnWindowRelY(midTurnID), "Expected baseline screen y for \(midTurnID)")
+        let tolerance = 10
+
+        let findField = window.textFields["meeting-find"].firstMatch
+        let doneButton = window.buttons["meeting-find-done"].firstMatch
+        var failures: [String] = []
+        var metricLines: [String] = [
+            "baseline: rawY=\(baselineRawY) offset=\(baseline.offset) max=\(baseline.maxOffset) inTop=\(baseline.inTop ?? -1) turn=\(midTurnID) winRelY=\(baselineTurnRelY)"
+        ]
+
+        func checkPreserved(_ step: String) {
+            guard let settled = waitForSettledScroll(matching: { !$0.locked }),
+                  let settledRawY = settled.rawY else {
+                failures.append("Scroll state unavailable after \(step)")
+                return
+            }
+            guard let currentTurnRelY = turnWindowRelY(midTurnID) else {
+                failures.append("\(midTurnID) frame unavailable after \(step)")
+                return
+            }
+            let rawDelta = settledRawY - baselineRawY
+            let screenDy = currentTurnRelY - baselineTurnRelY
+            let line = "\(step): rawY=\(settledRawY) (rawDelta=\(rawDelta)) offset=\(settled.offset) max=\(settled.maxOffset) inTop=\(settled.inTop ?? -1) winRelY=\(currentTurnRelY) (dy=\(screenDy))"
+            metricLines.append(line)
+            NSLog("[D1273-METRICS] \(line)")
+            if abs(rawDelta) > tolerance {
+                failures.append("Transcript rawOffset jumped after \(step): expected rawY \(baselineRawY) ±\(tolerance), got \(settledRawY) (offset=\(settled.offset), max=\(settled.maxOffset))")
+            }
+            if abs(screenDy) > CGFloat(tolerance) {
+                failures.append("\(midTurnID) moved on screen after \(step): expected winRelY \(baselineTurnRelY) ±\(tolerance), got \(currentTurnRelY) (dy=\(screenDy))")
+            }
+        }
+
+        // 1. Open Find via toolbar button, then close via toolbar button.
+        findButton.click()
+        XCTAssertTrue(findField.waitForExistence(timeout: 5), app.debugDescription)
+        checkPreserved("toolbar-open-1")
+
+        findButton.click()
+        XCTAssertTrue(waitFor({ !findField.exists }, timeout: 5), "Toolbar button must close Find")
+        checkPreserved("toolbar-close-1")
+
+        // 2. Open Find via toolbar button, refocus twice with repeated ⌘F, close via Done.
+        findButton.click()
+        XCTAssertTrue(findField.waitForExistence(timeout: 5), app.debugDescription)
+        checkPreserved("toolbar-open-2")
+
+        app.typeKey("f", modifierFlags: .command)
+        checkPreserved("cmd-f-refocus-1")
+        app.typeKey("f", modifierFlags: .command)
+        checkPreserved("cmd-f-refocus-2")
+
+        XCTAssertTrue(doneButton.waitForExistence(timeout: 5), app.debugDescription)
+        doneButton.click()
+        XCTAssertTrue(waitFor({ !findField.exists }, timeout: 5), "Done button must close Find")
+        checkPreserved("done-close")
+
+        // 3. Open Find via ⌘F, refocus with ⌘F, close via Escape; repeat once more.
+        for cycle in 1...2 {
+            app.typeKey("f", modifierFlags: .command)
+            XCTAssertTrue(findField.waitForExistence(timeout: 5), app.debugDescription)
+            checkPreserved("cmd-f-open-\(cycle)")
+
+            app.typeKey("f", modifierFlags: .command)
+            checkPreserved("cmd-f-repeat-\(cycle)")
+
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(waitFor({ !findField.exists }, timeout: 5), "Escape must close Find (cycle \(cycle))")
+            checkPreserved("escape-close-\(cycle)")
+        }
+
+        // 4. Intentional navigation to a match near the bottom of the transcript, then back to the first match.
+        app.typeKey("f", modifierFlags: .command)
+        XCTAssertTrue(findField.waitForExistence(timeout: 5), app.debugDescription)
+        checkPreserved("cmd-f-before-query")
+
+        app.typeText("updated figures")
+        let countLabel = window.staticTexts["meeting-find-count"].firstMatch
+        XCTAssertTrue(countLabel.waitForExistence(timeout: 10), app.debugDescription)
+
+        var totalMatches = 0
+        let firstReady = waitFor({
+            let text = self.visibleText(countLabel)
+            let parts = text.components(separatedBy: " of ")
+            if parts.count == 2, let idx = Int(parts[0]), let total = Int(parts[1]), idx == 1, total >= 25 {
+                totalMatches = total
+                return true
+            }
+            return false
+        }, timeout: 10)
+        XCTAssertTrue(firstReady, "Expected >=25 matches for 'updated figures', got '\(visibleText(countLabel))'")
+
+        let prevButton = window.buttons["meeting-find-previous"].firstMatch
+        let nextButton = window.buttons["meeting-find-next"].firstMatch
+        XCTAssertTrue(prevButton.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(nextButton.waitForExistence(timeout: 5), app.debugDescription)
+
+        guard let firstMatchSnap = waitForSettledScroll(timeout: 10, matching: { !$0.locked }) else {
+            failures.append("Scroll state unavailable at first match (1 of \(totalMatches)): \(String(describing: currentScroll()))")
+            XCTAssertTrue(failures.isEmpty, "[D-1273-find-scroll] \(failures.joined(separator: "; "))")
+            return
+        }
+
+        // Wrap from "1 of N" to "N of N" (last match at the bottom of the transcript).
+        prevButton.click()
+        XCTAssertTrue(waitFor({ self.visibleText(countLabel) == "\(totalMatches) of \(totalMatches)" }, timeout: 5),
+                      "Expected '\(totalMatches) of \(totalMatches)', got '\(visibleText(countLabel))'")
+        let bottomSnap = waitForSettledScroll(timeout: 10) { snap in
+            !snap.locked && snap.offset >= max(firstMatchSnap.offset + 200, snap.maxOffset - 220)
+        }
+        guard let bottomSnap,
+              let bottomRawYBefore = bottomSnap.rawY,
+              let bottomSelected = bottomSnap.selectedTurn else {
+            failures.append("Navigating to last match (\(totalMatches) of \(totalMatches)) did not scroll near bottom: actual=\(String(describing: currentScroll())) (firstMatch=\(firstMatchSnap), baselineRawY=\(baselineRawY))")
+            XCTAssertTrue(failures.isEmpty, "[D-1273-find-scroll] \(failures.joined(separator: "; "))")
+            return
+        }
+        let bottomTurnID = "meeting-turn-\(bottomSelected)"
+        var bottomTurnRelYBefore: CGFloat?
+        _ = waitFor({
+            bottomTurnRelYBefore = turnWindowRelY(bottomTurnID)
+            return bottomTurnRelYBefore != nil
+        }, timeout: 5)
+        let bottomRelBefore = try XCTUnwrap(bottomTurnRelYBefore, "Expected bottom match frame for \(bottomTurnID)")
+
+        // Closing Find after navigating to the bottom match must keep the bottom reading position
+        // (both rawOffset / contentOffset.y and the matched turn's on-screen y within 10 pt).
+        doneButton.click()
+        XCTAssertTrue(waitFor({ !findField.exists }, timeout: 5), "Done must close Find after bottom navigation")
+        if let afterBottomClose = waitForSettledScroll(matching: { !$0.locked }),
+           let bottomRawYAfter = afterBottomClose.rawY,
+           let bottomRelAfter = turnWindowRelY(bottomTurnID) {
+            let topInsetAfter = afterBottomClose.inTop ?? 52
+            let rawMaxAfter = max(0, afterBottomClose.maxOffset - topInsetAfter)
+            let expectedBottomRaw = min(bottomRawYBefore, rawMaxAfter)
+            let rawDelta = bottomRawYAfter - expectedBottomRaw
+            let screenDy = bottomRelAfter - bottomRelBefore
+            let line = "bottom-close (\(bottomTurnID)): rawY \(bottomRawYBefore)->\(bottomRawYAfter) (delta=\(rawDelta)) offset \(bottomSnap.offset)->\(afterBottomClose.offset) max \(bottomSnap.maxOffset)->\(afterBottomClose.maxOffset) inTop \(bottomSnap.inTop ?? -1)->\(topInsetAfter) winRelY \(bottomRelBefore)->\(bottomRelAfter) (dy=\(screenDy))"
+            metricLines.append(line)
+            NSLog("[D1273-METRICS] \(line)")
+            if abs(rawDelta) > tolerance
+                || afterBottomClose.offset < afterBottomClose.maxOffset - 240 {
+                failures.append("Closing Find after bottom match jumped rawOffset from \(expectedBottomRaw) to \(bottomRawYAfter) (offset=\(afterBottomClose.offset), max=\(afterBottomClose.maxOffset))")
+            }
+            if abs(screenDy) > CGFloat(tolerance) {
+                failures.append("Closing Find after bottom match moved \(bottomTurnID) on screen from \(bottomRelBefore) to \(bottomRelAfter) (dy=\(screenDy))")
+            }
+        } else {
+            failures.append("Scroll state or \(bottomTurnID) unavailable after closing Find at bottom match: \(String(describing: currentScroll()))")
+        }
+
+        let metricsAttachment = XCTAttachment(string: metricLines.joined(separator: "\n"))
+        metricsAttachment.name = "d1273-find-scroll-metrics"
+        metricsAttachment.lifetime = .keepAlways
+        add(metricsAttachment)
+
+        // Reopen Find, search again, and verify forward navigation to match 1 scrolls back up cleanly.
+        app.typeKey("f", modifierFlags: .command)
+        XCTAssertTrue(findField.waitForExistence(timeout: 5), app.debugDescription)
+        app.typeText("updated figures")
+        XCTAssertTrue(waitFor({ self.visibleText(countLabel) == "1 of \(totalMatches)" }, timeout: 10),
+                      "Expected '1 of \(totalMatches)', got '\(visibleText(countLabel))'")
+        let topMatchSnap = waitForSettledScroll(timeout: 10) { snap in
+            !snap.locked && snap.offset < bottomSnap.offset - 200
+        }
+        if topMatchSnap == nil {
+            failures.append("Navigating to first match did not scroll up from bottom (\(bottomSnap.offset)): actual=\(String(describing: currentScroll()))")
+        }
+
+        XCTAssertTrue(failures.isEmpty, "[D-1273-find-scroll] \(failures.joined(separator: "; "))")
+    }
 }

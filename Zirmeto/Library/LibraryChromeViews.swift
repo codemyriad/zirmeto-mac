@@ -1504,6 +1504,31 @@ fileprivate final class MeetingTitlebarOverlayModel {
     nonisolated(unsafe) private var displayLink: CADisplayLink?
     private var transitionDeadline: CFTimeInterval = 0
     private var isUpdatingLayout = false
+    private var titleMaskAnimationToken = 0
+    private var titleMaskAnimating = false
+    private var lastNotifiedTitleMaskState = ""
+    var onTitleMaskStateChange: ((String) -> Void)?
+
+    var titleMaskState: String {
+        guard state.mounted else { return "hidden" }
+        if titleMaskAnimating { return "animating" }
+        guard let maskHostView else { return "unmasked" }
+        if maskHostView.layer?.mask === titleMaskRootLayer && coveredMaskLayer.opacity <= 0.01 {
+            return "masked"
+        }
+        if maskHostView.layer?.mask == nil {
+            return "unmasked"
+        }
+        return "animating"
+    }
+
+    private func notifyTitleMaskStateIfNeeded() {
+        guard onTitleMaskStateChange != nil else { return }
+        let next = titleMaskState
+        guard next != lastNotifiedTitleMaskState else { return }
+        lastNotifiedTitleMaskState = next
+        onTitleMaskStateChange?(next)
+    }
 
     private init(window: NSWindow) {
         self.window = window
@@ -1579,6 +1604,22 @@ fileprivate final class MeetingTitlebarOverlayModel {
         }
         CATransaction.commit()
 
+        let trackTitleMask = onTitleMaskStateChange != nil
+        if trackTitleMask {
+            titleMaskAnimationToken &+= 1
+            let animToken = titleMaskAnimationToken
+            titleMaskAnimating = true
+            notifyTitleMaskStateIfNeeded()
+
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.titleMaskAnimationToken == animToken else { return }
+                    self.titleMaskAnimating = false
+                    self.notifyTitleMaskStateIfNeeded()
+                }
+            }
+        }
         let coverAnim = CABasicAnimation(keyPath: "opacity")
         coverAnim.fromValue = currentCover
         coverAnim.toValue = targetCover
@@ -1594,12 +1635,17 @@ fileprivate final class MeetingTitlebarOverlayModel {
             blurAnim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             blurLayer.add(blurAnim, forKey: "coverBlurOpacity")
         }
+        if trackTitleMask {
+            CATransaction.commit()
+        }
     }
 
     private func resetFloatingCutoutAnimations() {
         guard cutoutEffectsActive || committedFloatingPanelVisualVisible else { return }
         cutoutEffectsActive = false
         committedFloatingPanelVisualVisible = false
+        titleMaskAnimationToken &+= 1
+        titleMaskAnimating = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         coveredMaskLayer.removeAllAnimations()
@@ -1613,6 +1659,7 @@ fileprivate final class MeetingTitlebarOverlayModel {
         }
         blurMaskLayer.path = nil
         CATransaction.commit()
+        notifyTitleMaskStateIfNeeded()
     }
 
     func noteTransition(duration: TimeInterval = 0.65) {
@@ -1897,6 +1944,7 @@ fileprivate final class MeetingTitlebarOverlayModel {
             blurMaskHostView?.isHidden = true
             blurMaskLayer.path = nil
         }
+        notifyTitleMaskStateIfNeeded()
     }
 
     private func floatingCardAppKitWindowRect(for window: NSWindow) -> NSRect {

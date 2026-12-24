@@ -127,7 +127,6 @@ jobs:
           build/b19-acceptance.log
     - name: Record D-1199 Step 1 Option E transitions via Xcode screen recording (macOS 15)
       if: ${{ !cancelled() }}
-      continue-on-error: true
       shell: bash
       env:
         TEST_RUNNER_ZIRMETO_HOSTED_SCREENSHOTS: '1'
@@ -155,15 +154,17 @@ jobs:
             plistlib.dump(data, f)
         PYEOF
         rm -rf build/Step1Recordings.xcresult build/d1199-step1-recordings-macos15
+        step1_status=0
         xcodebuild test-without-building -xctestrun "$PATCHED_XCTESTRUN" \
           -destination 'platform=macOS' -parallel-testing-enabled NO \
           -only-testing:ZirmetoWindowScreenshots/D1199SidebarAndToolbarTests/testStep1SidebarTransitionRecordings \
           -resultBundlePath build/Step1Recordings.xcresult \
-          2>&1 | tee build/d1199-step1-macos15.log || true
+          2>&1 | tee build/d1199-step1-macos15.log || step1_status=$?
         if [ -d build/Step1Recordings.xcresult ]; then
           xcrun xcresulttool export attachments --path build/Step1Recordings.xcresult \
             --output-path build/d1199-step1-recordings-macos15 || true
         fi
+        exit "$step1_status"
     - uses: actions/upload-artifact@v7
       if: always()
       continue-on-error: true
@@ -620,7 +621,6 @@ jobs:
           build/b19-macos27-build.log
     - name: Record D-1199 Step 1 Option E transitions via Xcode screen recording (macOS 27)
       if: ${{ !cancelled() }}
-      continue-on-error: true
       # Use the same prebuilt UI suite as acceptance, on the serialized GUI runner.
       timeout-minutes: 10
       shell: bash
@@ -650,15 +650,17 @@ jobs:
             plistlib.dump(data, f)
         PYEOF
         rm -rf build/Step1RecordingsMacOS27.xcresult build/d1199-step1-recordings-macos27
+        step1_status=0
         "$DEVELOPER_DIR/usr/bin/xcodebuild" test-without-building -xctestrun "$PATCHED_XCTESTRUN" \
           -destination 'platform=macOS' -parallel-testing-enabled NO \
           -only-testing:ZirmetoWindowScreenshots/D1199SidebarAndToolbarTests/testStep1SidebarTransitionRecordings \
           -resultBundlePath build/Step1RecordingsMacOS27.xcresult \
-          2>&1 | tee build/d1199-step1-macos27.log || true
+          2>&1 | tee build/d1199-step1-macos27.log || step1_status=$?
         if [ -d build/Step1RecordingsMacOS27.xcresult ]; then
           xcrun xcresulttool export attachments --path build/Step1RecordingsMacOS27.xcresult \
             --output-path build/d1199-step1-recordings-macos27 || true
         fi
+        exit "$step1_status"
     - uses: actions/upload-artifact@v7
       if: always()
       continue-on-error: true
