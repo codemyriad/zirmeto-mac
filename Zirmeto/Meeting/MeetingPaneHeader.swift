@@ -106,9 +106,10 @@ struct MeetingPaneHeader: View {
                     .accessibilityIdentifier("meeting-status-badge")
             }
             if showSpeakers {
+                let canEditSpeakers = rename.canEditSpeakers(meeting)
                 SpeakerFlowLayout(horizontalSpacing: 18, verticalSpacing: 8) {
                     ForEach(visibleSpeakers, id: \.id) { speaker in
-                        inlineSpeaker(speaker)
+                        inlineSpeaker(speaker, canEdit: canEditSpeakers)
                     }
                 }
                 .padding(.top, 2)
@@ -124,6 +125,9 @@ struct MeetingPaneHeader: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meeting-heading")
         .onChange(of: meeting.libraryKey) { _, _ in editingTitle = false }
+        .task(id: "\(meeting.folder.standardizedFileURL.path)#\(LibraryLocationModel.shared.roots.map { $0.standardizedFileURL.path }.joined(separator: "|"))") {
+            await rename.resolveLibraryMembership(for: meeting.folder)
+        }
         .onChange(of: editingTitle) { _, focused in
             if !focused, meeting.state.lifecycle != .saved {
                 let editor = RecordingPageModel.editor(for: meeting)
@@ -133,7 +137,7 @@ struct MeetingPaneHeader: View {
         }
     }
 
-    private func inlineSpeaker(_ speaker: MeetingSpeaker) -> some View {
+    private func inlineSpeaker(_ speaker: MeetingSpeaker, canEdit: Bool) -> some View {
         let turns = model.listen.turns(of: speaker.id)
         let row = SpeakerRowPresentation(
             speaker: speaker,
@@ -157,7 +161,7 @@ struct MeetingPaneHeader: View {
         }
 
         return Group {
-            if rename.canEditSpeakers(meeting) {
+            if canEdit {
                 Button { rename.showSpeaker(meeting, id: speaker.id) } label: { labelView }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("speaker-name-" + speaker.id)
@@ -174,7 +178,7 @@ struct MeetingPaneHeader: View {
         .help(row.accessibilityLabel)
         .contextMenu {
             Button(UXText.text("meeting.renameEllipsis")) { rename.showSpeaker(meeting, id: speaker.id) }
-                .disabled(!rename.canEditSpeakers(meeting))
+                .disabled(!canEdit)
             Button(UXText.text(listening ? "common.stop" : "speakers.listen")) { model.toggleSpeakerListening(speaker.id) }
                 .disabled(!canListen)
                 .accessibilityIdentifier("speaker-listen-menu-" + speaker.id)

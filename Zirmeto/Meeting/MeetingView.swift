@@ -47,10 +47,17 @@ struct MeetingView: View {
     private var currentLiveSnapshot: LiveTranscriptSnapshot {
         liveTranscript.snapshot(forCanonicalKey: activeCanonicalFolderKey)
     }
+    private var publishedTurnsReadyForDisplay: Bool {
+        liveTransition.publishedTurnsReadyForHandover(
+            turns: model.turns,
+            hasPublishedEntries: !model.displayEntries.isEmpty,
+            isTranscribing: isTranscribing
+        )
+    }
     private var activeLiveSnapshot: LiveTranscriptSnapshot {
         liveTransition.effectiveSnapshot(
             current: currentLiveSnapshot,
-            hasPublishedEntries: !model.displayEntries.isEmpty
+            hasPublishedEntries: publishedTurnsReadyForDisplay
         )
     }
     private var liveFeedRevisionForMeeting: UInt64 {
@@ -58,12 +65,12 @@ struct MeetingView: View {
     }
     private var isLiveOrAwaitingPublishedTurns: Bool {
         isRecordingOrSaving || isTranscribing || model.preparingTurns ||
-        (meeting.state.transcript == .done && !meeting.transcriptItems.isEmpty && model.displayEntries.isEmpty)
+        (meeting.state.transcript == .done && !meeting.transcriptItems.isEmpty && !publishedTurnsReadyForDisplay)
     }
     private var showsLiveTranscript: Bool {
         liveTransition.shouldShowLiveTranscript(
             current: currentLiveSnapshot,
-            hasPublishedEntries: !model.displayEntries.isEmpty,
+            hasPublishedEntries: publishedTurnsReadyForDisplay,
             isRecordingOrSaving: isRecordingOrSaving,
             isTranscribing: isTranscribing
         )
@@ -72,7 +79,7 @@ struct MeetingView: View {
     private var effectiveLiveSnapshotIdentity: LiveTranscriptTransition.SnapshotIdentity {
         liveTransition.effectiveSnapshotIdentity(
             current: currentLiveSnapshot,
-            hasPublishedEntries: !model.displayEntries.isEmpty
+            hasPublishedEntries: publishedTurnsReadyForDisplay
         )
     }
     private var observedTranscriptTail: ActiveTranscriptTail? {
@@ -80,7 +87,7 @@ struct MeetingView: View {
             hasLiveTranscriptContent: hasLiveTranscriptContent,
             lastLiveRowID: activeLiveSnapshot.rows.last?.id,
             isTranscribing: isTranscribing,
-            lastPublishedEntryID: model.displayEntries.last?.id,
+            lastPublishedEntryID: publishedTurnsReadyForDisplay ? model.displayEntries.last?.id : nil,
             turnsRevision: model.turnsRevision
         )
     }
@@ -257,7 +264,9 @@ struct MeetingView: View {
                     .id("live-transcript-tail")
             }
         }
-        MeetingTranscriptRows(model: model, expandedBackgroundRuns: $expandedBackgroundRuns)
+        if publishedTurnsReadyForDisplay {
+            MeetingTranscriptRows(model: model, expandedBackgroundRuns: $expandedBackgroundRuns)
+        }
     }
     private var followLivePill: some View {
         Button {
@@ -503,7 +512,8 @@ struct MeetingView: View {
                     from: previousTail,
                     to: tail,
                     followingLive: followingLive,
-                    findVisible: model.find.visible
+                    findVisible: model.find.visible,
+                    isPlaying: model.isPlaying
                 ), let tail else { return }
                 switch tail {
                 case .liveSegment:
@@ -524,19 +534,27 @@ struct MeetingView: View {
             .onChange(of: visibleLiveTimestamps) { _, _ in
                 if !followingLive { syncLiveTransition() }
             }
-            .onChange(of: model.displayEntries.isEmpty) { wasEmpty, isEmpty in
-                guard wasEmpty, !isEmpty else { return }
-                if let targetTurnID = liveTransition.consumeAnchorForPublishedTurns(
-                    turns: model.turns,
-                    visibleTurns: visibleTurns,
-                    background: meeting.backgroundSpeakerIDs
-                ) {
-                    Task { @MainActor in
-                        await Task.yield()
-                        scrollToTurn(targetTurnID, anchor: .top)
-                    }
-                }
+            .onChange(of: model.turnsRevision) { _, _ in
+                attemptLiveToPublishedHandover()
             }
+            .onChange(of: isTranscribing) { _, _ in
+                attemptLiveToPublishedHandover()
+            }
+    }
+
+    private func attemptLiveToPublishedHandover() {
+        guard !model.displayEntries.isEmpty else { return }
+        if let targetTurnID = liveTransition.consumeAnchorForPublishedTurns(
+            turns: model.turns,
+            visibleTurns: visibleTurns,
+            background: meeting.backgroundSpeakerIDs,
+            isTranscribing: isTranscribing
+        ) {
+            Task { @MainActor in
+                await Task.yield()
+                scrollToTurn(targetTurnID, anchor: .top)
+            }
+        }
     }
 
     private var transcriptScrollNavigationObserved: some View {
@@ -547,16 +565,19 @@ struct MeetingView: View {
             .onChange(of: model.find.navigationRequestID) { _, _ in
                 guard let target = model.find.navigationTarget else { return }
                 model.handScrolledTranscript()
+                followingLive = false
                 switch target {
                 case .turn(let paragraphID):
                     scrollToTurn(paragraphID)
                 case .liveSegment(let segmentID):
-                    if hasLiveTranscriptContent { followingLive = false }
                     if let targetMatch = model.find.selectedLiveMatch, targetMatch.segmentID == segmentID {
                         liveTransition.recordReadingAnchor(timestampMs: targetMatch.startMs)
                     }
                     scrollToLiveID(segmentID, anchor: .center)
                 }
+            }
+            .onChange(of: model.isPlaying) { _, playing in
+                if playing { followingLive = false }
             }
             .task(id: RevealRequest(tab: model.tab, revision: model.turnsRevision,
                                     turn: model.revealTurnID, position: model.revealPositionMs)) {
@@ -733,7 +754,7 @@ struct MeetingView: View {
         liveTransition.update(
             meetingKey: meeting.libraryKey,
             liveSnapshot: currentLiveSnapshot,
-            hasPublishedEntries: !model.displayEntries.isEmpty,
+            hasPublishedEntries: publishedTurnsReadyForDisplay,
             isLiveOrPreparing: isLiveOrAwaitingPublishedTurns,
             followingLive: followingLive,
             topVisibleTimestampMs: visibleLiveTimestamps.values.min()
@@ -745,6 +766,7 @@ struct MeetingView: View {
         let fallbackID = model.revealPositionMs.flatMap { MeetingPresentation.readingTurn(at: $0, in: model.turns, background: meeting.backgroundSpeakerIDs) }
         let fallback = fallbackID.flatMap { id in visibleTurns.first { $0.id == id } }
         guard let target = exact ?? fallback else { return }
+        followingLive = false
         scrollToTurn(target.id)
         model.revealTurnID = nil; model.revealPositionMs = nil
     }
@@ -879,6 +901,7 @@ struct MeetingView: View {
         return HStack(spacing: 10) {
             if model.canPlay {
                 Button {
+                    followingLive = false
                     model.seekToMoment(moment)
                 } label: {
                     markedMomentRowContent(position: position, preview: preview)
@@ -980,7 +1003,7 @@ struct MeetingView: View {
                     .monospacedDigit().foregroundStyle(ZirmetoTheme.secondaryInk)
                     .font(.system(size: 11.5)).accessibilityIdentifier("meeting-elapsed")
             }.fixedSize()
-            MeetingPositionSlider(position:Binding(get:{ Double(model.positionMs) },set:{ model.seek(Int($0)) }),duration:Double(max(1,model.durationMs)),
+            MeetingPositionSlider(position:Binding(get:{ Double(model.positionMs) },set:{ followingLive = false; model.seek(Int($0)) }),duration:Double(max(1,model.durationMs)),
                                   readout:isTranscribing ? TimelineReadout() : model.timelineReadout,
                                   names:isTranscribing ? [:] : meeting.speakerDisplayNames,
                                   timeline:isTranscribing ? ListeningTimeline() : model.listen.timeline)

@@ -156,13 +156,70 @@ import ZirmetoLibrary
         return !working && titleName != original && (normalized == nil || normalized != original) && canRename(meeting)
     }
 
+    private(set) var membershipRevision = 0
+    @ObservationIgnored private var cachedRootPaths: [String] = []
+    @ObservationIgnored private var cachedParentMembership: [String: Bool] = [:]
+    @ObservationIgnored private var pendingMembershipParents: Set<String> = []
+
+    /// Resolves and caches Library root membership for `folder` off the main actor so view
+    /// rendering (`MeetingPaneHeader`, speaker rows, merge controls) never blocks on `realpath`.
+    func resolveLibraryMembership(for folder: URL) async {
+        let roots = LibraryLocationModel.shared.roots
+        let rootPaths = roots.map { $0.standardizedFileURL.path }
+        let parent = folder.deletingLastPathComponent()
+        let parentPath = parent.standardizedFileURL.path
+        if rootPaths != cachedRootPaths {
+            cachedRootPaths = rootPaths
+            cachedParentMembership.removeAll()
+            pendingMembershipParents.removeAll()
+        }
+        if cachedParentMembership[parentPath] != nil { return }
+        pendingMembershipParents.insert(parentPath)
+        let inRoots = await Task.detached(priority: .userInitiated) {
+            let canonicalParent = LibraryLocation.canonical(parent)
+            return roots.contains { LibraryLocation.canonical($0) == canonicalParent }
+        }.value
+        guard cachedRootPaths == rootPaths else { return }
+        pendingMembershipParents.remove(parentPath)
+        if cachedParentMembership[parentPath] != inRoots {
+            cachedParentMembership[parentPath] = inRoots
+            membershipRevision &+= 1
+        }
+    }
+
+    private func isInLibraryRoots(_ folder: URL) -> Bool {
+        _ = membershipRevision
+        let roots = LibraryLocationModel.shared.roots
+        let rootPaths = roots.map { $0.standardizedFileURL.path }
+        let parentPath = folder.deletingLastPathComponent().standardizedFileURL.path
+        if rootPaths != cachedRootPaths {
+            cachedRootPaths = rootPaths
+            cachedParentMembership.removeAll()
+            pendingMembershipParents.removeAll()
+        }
+        if let cached = cachedParentMembership[parentPath] {
+            return cached
+        }
+        // Fast non-blocking standardized-path check while off-main canonical resolution runs.
+        if rootPaths.contains(parentPath) {
+            cachedParentMembership[parentPath] = true
+            return true
+        }
+        if !pendingMembershipParents.contains(parentPath) {
+            Task { @MainActor [weak self] in
+                await self?.resolveLibraryMembership(for: folder)
+            }
+        }
+        return false
+    }
+
     func canRename(_ meeting: LibraryMeeting?) -> Bool {
         guard !closing, !working, !LibraryMoveCoordinator.shared.busy, !MeetingTrashCoordinator.shared.busy,
               !MeetingDateTimeCoordinator.shared.working,
               let meeting, meeting.state.lifecycle == .saved, !meeting.metadataReadOnly,
               !LibraryStore.shared.context.screenshot, LibraryLocationModel.shared.available, !LibraryStore.shared.offline else { return false }
         if let detail = MeetingNavigation.shared.detail, detail.meeting.folder == meeting.folder, detail.fileURL != nil { return false }
-        return LibraryLocationModel.shared.roots.contains { LibraryLocation.canonical($0) == LibraryLocation.canonical(meeting.folder.deletingLastPathComponent()) }
+        return isInLibraryRoots(meeting.folder)
     }
 
     var commandMeeting: LibraryMeeting? {

@@ -1701,4 +1701,90 @@ struct LiveTranscriptionTests {
         #expect(terminalIdentity == .empty)
         #expect(terminalIdentity != retainedIdentity)
     }
+
+    @Test func transitionDefersPartialPublishedHandoverUntilAnchorTimestampIsCovered() {
+        let min45: Int64 = 45 * 60_000
+        let liveSegs = [
+            LiveTranscriptSegment(key: "s1", trackId: "mic", startMs: 60_000, endMs: 120_000, text: "Minute one"),
+            LiveTranscriptSegment(key: "s2", trackId: "mic", startMs: min45, endMs: min45 + 10_000, text: "Minute forty-five decision"),
+            LiveTranscriptSegment(key: "s3", trackId: "mic", startMs: 50 * 60_000, endMs: 50 * 60_000 + 8_000, text: "Minute fifty wrap-up"),
+        ]
+        let liveSnapshot = LiveTranscriptSnapshot(revision: 3, segments: liveSegs, speakers: [:])
+
+        var transition = LiveTranscriptTransition()
+        // Reader is reading minute 45 in the live transcript.
+        transition.update(
+            meetingKey: "meeting-long",
+            liveSnapshot: liveSnapshot,
+            hasPublishedEntries: false,
+            isLiveOrPreparing: true,
+            followingLive: false,
+            topVisibleTimestampMs: min45
+        )
+
+        // Partial publication 1 arrives covering only 0–2 minutes while still transcribing:
+        // must NOT consume the minute-45 anchor or swap away the retained live snapshot!
+        let partial1Items: [LibraryTranscriptItem] = [
+            .init(speaker: "sp1", startMs: 10_000, endMs: 60_000, text: "Minute one."),
+            .init(speaker: "sp2", startMs: 65_000, endMs: 120_000, text: "Minute two."),
+        ]
+        let partial1Turns = MeetingPresentation.turns(partial1Items, gaps: [:], endsBoundedByAudio: false)
+        let partial1Visible = MeetingPresentation.foregroundTurns(in: partial1Turns, background: [])
+        #expect(!transition.publishedTurnsReadyForHandover(turns: partial1Turns, hasPublishedEntries: true, isTranscribing: true))
+        let deferred = transition.consumeAnchorForPublishedTurns(
+            turns: partial1Turns,
+            visibleTurns: partial1Visible,
+            background: [],
+            isTranscribing: true
+        )
+        #expect(deferred == nil)
+        #expect(transition.retainedSnapshot != nil)
+        #expect(transition.anchorTimestampMs == min45)
+
+        // Partial publication 2 arrives covering 0–50 minutes while still transcribing:
+        // minute 45 is now covered, so handover succeeds and lands on the minute-45 turn!
+        let partial2Items: [LibraryTranscriptItem] = [
+            .init(speaker: "sp1", startMs: 10_000, endMs: 60_000, text: "Minute one."),
+            .init(speaker: "sp2", startMs: 65_000, endMs: 120_000, text: "Minute two."),
+            .init(speaker: "sp1", startMs: min45 - 500, endMs: min45 + 10_500, text: "Minute forty-five decision."),
+            .init(speaker: "sp2", startMs: 50 * 60_000, endMs: 50 * 60_000 + 8_000, text: "Minute fifty wrap-up."),
+        ]
+        let partial2Turns = MeetingPresentation.turns(partial2Items, gaps: [:], endsBoundedByAudio: false)
+        let partial2Visible = MeetingPresentation.foregroundTurns(in: partial2Turns, background: [])
+        #expect(transition.publishedTurnsReadyForHandover(turns: partial2Turns, hasPublishedEntries: true, isTranscribing: true))
+        let restored = transition.consumeAnchorForPublishedTurns(
+            turns: partial2Turns,
+            visibleTurns: partial2Visible,
+            background: [],
+            isTranscribing: true
+        )
+        #expect(restored == partial2Turns[2].id)
+        #expect(transition.retainedSnapshot == nil)
+    }
+
+    @Test func activeTranscriptFollowDoesNotCompeteWithPlaybackOrExplicitNavigation() {
+        let partial1 = ActiveTranscriptTail.publishedEntry("turn-0", revision: 1)
+        let partial2 = ActiveTranscriptTail.publishedEntry("turn-1", revision: 2)
+
+        // While playing an earlier passage during transcription, tail updates do NOT auto-scroll.
+        #expect(!ActiveTranscriptTail.shouldAutoScroll(
+            from: partial1,
+            to: partial2,
+            followingLive: true,
+            findVisible: false,
+            isPlaying: true
+        ))
+
+        // After explicit navigation/seek disengages followingLive, subsequent partial updates
+        // do NOT auto-scroll back to the tail, and Follow live pill stays available.
+        let followingLiveAfterJump = false
+        #expect(!ActiveTranscriptTail.shouldAutoScroll(
+            from: partial1,
+            to: partial2,
+            followingLive: followingLiveAfterJump,
+            findVisible: false,
+            isPlaying: false
+        ))
+        #expect(ActiveTranscriptTail.shouldShowFollowPill(tail: partial2, followingLive: followingLiveAfterJump))
+    }
 }

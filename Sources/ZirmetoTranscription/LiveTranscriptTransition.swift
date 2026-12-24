@@ -134,21 +134,48 @@ public struct LiveTranscriptTransition: Equatable, Sendable {
         return !effectiveSnapshot(current: current, hasPublishedEntries: false).isEmpty
     }
 
-    /// Consumes the retained live snapshot once published turns arrive and returns the
-    /// published turn ID that best matches the reader's timestamp anchor (if any).
+    /// Returns `true` when `turns` are ready to replace any retained live snapshot:
+    /// - If no live snapshot is retained, published entries are immediately ready.
+    /// - If transcription has finished (`!isTranscribing`), always hand over (falling back to nearest turn).
+    /// - While `isTranscribing`, defer handover until published turns actually reach the reader's
+    ///   `anchorTimestampMs` so reading minute 45 is not jumped back to minute 2 (D130 review).
+    public func publishedTurnsReadyForHandover(
+        turns: [MeetingPresentation.Turn],
+        hasPublishedEntries: Bool,
+        isTranscribing: Bool
+    ) -> Bool {
+        guard hasPublishedEntries else { return false }
+        guard retainedSnapshot != nil else { return true }
+        guard isTranscribing else { return true }
+        guard let anchor = anchorTimestampMs else { return true }
+        let maxPublishedEndMs = turns.reduce(Int64.min) { currentMax, turn in
+            max(currentMax, turn.items.last?.endMs ?? turn.startMs)
+        }
+        return maxPublishedEndMs >= anchor
+    }
+
+    /// Consumes the retained live snapshot once published turns cover the reader's anchor
+    /// (or on terminal completion when `!isTranscribing`) and returns the published turn ID
+    /// that best matches the reader's timestamp anchor (if any).
     public mutating func consumeAnchorForPublishedTurns(
         turns: [MeetingPresentation.Turn],
         visibleTurns: [MeetingPresentation.Turn],
-        background: Set<String>
+        background: Set<String>,
+        isTranscribing: Bool = false
     ) -> Int? {
-        guard retainedSnapshot != nil else { return nil }
+        guard retainedSnapshot != nil, !visibleTurns.isEmpty else { return nil }
+        if isTranscribing, let anchor = anchorTimestampMs {
+            let maxPublishedEndMs = turns.reduce(Int64.min) { currentMax, turn in
+                max(currentMax, turn.items.last?.endMs ?? turn.startMs)
+            }
+            guard maxPublishedEndMs >= anchor else { return nil }
+        }
         let anchor = anchorTimestampMs
         let followed = wasFollowingLive
         retainedSnapshot = nil
         anchorTimestampMs = nil
         wasFollowingLive = true
 
-        guard !visibleTurns.isEmpty else { return nil }
         if followed {
             return visibleTurns.last?.id
         }
@@ -197,10 +224,11 @@ public enum ActiveTranscriptTail: Equatable, Hashable, Sendable {
         from previous: ActiveTranscriptTail?,
         to current: ActiveTranscriptTail?,
         followingLive: Bool,
-        findVisible: Bool
+        findVisible: Bool,
+        isPlaying: Bool = false
     ) -> Bool {
         guard let current, current != previous else { return false }
-        return followingLive && !findVisible
+        return followingLive && !findVisible && !isPlaying
     }
 }
 
