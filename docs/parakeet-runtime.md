@@ -25,7 +25,7 @@ id's known installation and partials under revision locks; active job links surv
 only by the explicit Download action, and never by opening Settings or About.
 
 The recognizer uses the D16 zero-initialized C config, 16 kHz/128 features,
-CPU/two threads, greedy decoding and a new stream per segment. Token float32
+CPU with one thread for each performance core (from two to four), greedy decoding and a new stream per segment. Token float32
 values are promoted to double before half-away-from-zero rounding. All Unicode
 L*/N* categories count toward word ends; punctuation and combining marks do not
 extend them. Output language is `und`; segment text is only trimmed at its ends.

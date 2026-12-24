@@ -14,7 +14,7 @@ typedef struct ZirmetoDiarizerSegment {
 typedef struct ZirmetoVoiceExtractor ZirmetoVoiceExtractor;
 // Inputs are verified by the Swift asset capability before this call. No
 // direct sherpa/ORT symbols are linked, so importing the module loads no engine.
-ZirmetoSherpa *zirmeto_sherpa_create(const char *library, const char *ort, const char *model, char *error, size_t capacity);
+ZirmetoSherpa *zirmeto_sherpa_create(const char *library, const char *ort, const char *model, int32_t num_threads, char *error, size_t capacity);
 void zirmeto_sherpa_destroy(ZirmetoSherpa *engine);
 ZirmetoSherpaResult *zirmeto_sherpa_decode(ZirmetoSherpa *engine, const float *samples, int32_t count);
 void zirmeto_sherpa_result_destroy(ZirmetoSherpa *engine, ZirmetoSherpaResult *result);
