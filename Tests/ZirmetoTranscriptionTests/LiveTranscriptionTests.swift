@@ -1220,4 +1220,108 @@ struct LiveTranscriptionTests {
         #expect(overlapIndex.coveringIndex(at: 16_000, in: overlapping) == 2)
         #expect(overlapIndex.coveringIndex(at: 65_000, in: overlapping) == nil)
     }
+
+    @Test @MainActor func findPreservesLaterLiveSelectionAndRestoredScrollAcrossDelayedFinalization() async throws {
+        let locale = Locale(identifier: "en_US")
+        let liveSegs = [
+            LiveTranscriptSegment(key: "s1", trackId: "mic", startMs: 5_000, endMs: 10_000, text: "First budget note"),
+            LiveTranscriptSegment(key: "s2", trackId: "mic", startMs: 20_000, endMs: 26_000, text: "Unrelated roadmap discussion"),
+            LiveTranscriptSegment(key: "s3", trackId: "mic", startMs: 45_000, endMs: 52_000, text: "Second budget review"),
+            LiveTranscriptSegment(key: "s4", trackId: "mic", startMs: 80_000, endMs: 86_000, text: "Final budget signoff"),
+        ]
+        let liveSnapshot = LiveTranscriptSnapshot(revision: 1, segments: liveSegs, speakers: [:])
+
+        // 1. Reader searches for "budget" and steps to the later live match at 45s (index 1).
+        let liveSearch = try LiveTranscriptFind.search(
+            segments: liveSegs,
+            query: "budget",
+            locale: locale,
+            previousSelection: nil,
+            isSameQueryRefresh: false
+        )
+        #expect(liveSearch.matches.count == 3)
+        let laterLive = try #require(LiveTranscriptFind.adjacent(to: liveSearch.selected, direction: .next, in: liveSearch.matches))
+        #expect(laterLive.match.segmentID == "mic:s3")
+        #expect(laterLive.match.startMs == 45_000)
+        #expect(laterLive.match.matchedText.lowercased() == "budget")
+        #expect(laterLive.index == 1)
+
+        // 2. Reader manually scrolls away to 20s while keeping Find open.
+        var transition = LiveTranscriptTransition()
+        transition.update(
+            meetingKey: "meeting-find-finalize",
+            liveSnapshot: liveSnapshot,
+            hasPublishedEntries: false,
+            isLiveOrPreparing: true,
+            followingLive: false,
+            topVisibleTimestampMs: 20_000
+        )
+
+        // 3. Delayed TurnPreparation runs while live feed is already cleared.
+        let gate = DispatchSemaphore(value: 0)
+        var deliveredTurns: [MeetingPresentation.Turn] = []
+        let prep = TurnPreparation(prepare: { items, gaps in
+            gate.wait()
+            return MeetingPresentation.turns(items, gaps: gaps, endsBoundedByAudio: false)
+        }) { turns in
+            deliveredTurns = turns
+        }
+        let publishedItems: [LibraryTranscriptItem] = [
+            .init(speaker: "sp1", startMs: 4_800, endMs: 10_200, text: "First budget note."),
+            .init(speaker: "sp2", startMs: 19_800, endMs: 26_200, text: "Unrelated roadmap discussion."),
+            .init(speaker: "sp1", startMs: 44_900, endMs: 52_100, text: "Second budget review."),
+            .init(speaker: "sp2", startMs: 79_800, endMs: 86_200, text: "Final budget signoff."),
+        ]
+        prep.request(publishedItems)
+
+        transition.update(
+            meetingKey: "meeting-find-finalize",
+            liveSnapshot: .empty,
+            hasPublishedEntries: false,
+            isLiveOrPreparing: prep.preparing,
+            followingLive: false,
+            topVisibleTimestampMs: nil
+        )
+        #expect(transition.shouldShowLiveTranscript(current: .empty, hasPublishedEntries: false, isRecordingOrSaving: false, isTranscribing: false))
+
+        // 4. Release delayed TurnPreparation and wait for published turns.
+        gate.signal()
+        while deliveredTurns.isEmpty {
+            await Task.yield()
+        }
+        let visibleTurns = MeetingPresentation.foregroundTurns(in: deliveredTurns, background: [])
+        let restoredTurnID = transition.consumeAnchorForPublishedTurns(
+            turns: deliveredTurns,
+            visibleTurns: visibleTurns,
+            background: []
+        )
+        // Restored reading position is the 20s turn where the reader manually scrolled.
+        #expect(restoredTurnID == deliveredTurns[1].id)
+
+        // 5. Same-query Find refresh transitions from live match (45s) to published turns:
+        // preserves the 45s match (index 1, NOT resetting to index 0) and suppresses navigation
+        // so the restored 20s scroll position is not overridden.
+        let paragraphs = try TranscriptFind.paragraphs(
+            in: deliveredTurns,
+            names: ["sp1": "Speaker 1", "sp2": "Speaker 2"],
+            background: [],
+            locale: locale,
+            language: .en
+        )
+        let publishedMatches = try TranscriptFind.matches(in: paragraphs, query: "budget", locale: locale)
+        #expect(publishedMatches.count == 3)
+
+        let resolved = LiveTranscriptFind.resolvePublishedSelection(
+            matches: publishedMatches,
+            paragraphs: paragraphs,
+            turns: deliveredTurns,
+            previousTurnSelection: nil,
+            previousLiveSelection: laterLive.match,
+            isSameQueryRefresh: true,
+            locale: locale
+        )
+        #expect(resolved.selectedIndex == 1)
+        #expect(resolved.selected?.paragraph == deliveredTurns[2].id)
+        #expect(!resolved.shouldNavigate)
+    }
 }

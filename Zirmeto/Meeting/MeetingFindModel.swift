@@ -174,23 +174,33 @@ import Observation
             let paragraphs = try TranscriptFind.paragraphs(in: turns, names: names, background: backgroundIDs, locale: locale, language: language)
             let found = try TranscriptFind.matches(in: paragraphs, query: requestedQuery, locale: locale)
             try Task.checkCancellation()
-            return (matches: found, ranges: Dictionary(grouping: found, by: \.paragraph).mapValues { $0.map(\.range) })
+            let transition = LiveTranscriptFind.resolvePublishedSelection(
+                matches: found,
+                paragraphs: paragraphs,
+                turns: turns,
+                previousTurnSelection: previousTurnSelection,
+                previousLiveSelection: previousLiveSelection,
+                isSameQueryRefresh: isSameQueryRefresh,
+                locale: locale
+            )
+            return (
+                matches: found,
+                ranges: Dictionary(grouping: found, by: \.paragraph).mapValues { $0.map(\.range) },
+                transition: transition
+            )
         }
         do {
             let found = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
             guard !Task.isCancelled, requestedRevision == revision, requestedQuery == query else { return }
-            let preserved = previousTurnSelection.flatMap { found.matches.contains($0) ? $0 : nil }
-            let nextSelected = preserved ?? found.matches.first
-            let shouldNavigate = nextSelected != nil && (!isSameQueryRefresh || preserved == nil)
             // Atomic publication of published-turn search results.
             liveMatches = []
             selectedLiveMatch = nil
             liveRanges = [:]
             matches = found.matches
             ranges = found.ranges
-            selected = nextSelected
-            selectedIndex = nextSelected.flatMap { found.matches.firstIndex(of: $0) }
-            if shouldNavigate, let nextSelected {
+            selected = found.transition.selected
+            selectedIndex = found.transition.selectedIndex
+            if found.transition.shouldNavigate, let nextSelected = found.transition.selected {
                 navigationTarget = .turn(nextSelected.paragraph)
                 navigationRequestID &+= 1
             }

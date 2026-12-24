@@ -119,10 +119,34 @@ public enum LiveTranscriptFind {
     public struct Match: Equatable, Hashable, Sendable {
         public let segmentID: String
         public let range: NSRange
+        public let startMs: Int64
+        public let endMs: Int64
+        public let matchedText: String
 
-        public init(segmentID: String, range: NSRange) {
+        public init(
+            segmentID: String,
+            range: NSRange,
+            startMs: Int64 = 0,
+            endMs: Int64 = 0,
+            matchedText: String = ""
+        ) {
             self.segmentID = segmentID
             self.range = range
+            self.startMs = startMs
+            self.endMs = endMs
+            self.matchedText = matchedText
+        }
+    }
+
+    public struct PublishedTransitionResult: Equatable, Sendable {
+        public let selected: TranscriptFind.Match?
+        public let selectedIndex: Int?
+        public let shouldNavigate: Bool
+
+        public init(selected: TranscriptFind.Match?, selectedIndex: Int?, shouldNavigate: Bool) {
+            self.selected = selected
+            self.selectedIndex = selectedIndex
+            self.shouldNavigate = shouldNavigate
         }
     }
 
@@ -165,10 +189,18 @@ public enum LiveTranscriptFind {
         var ranges: [String: [NSRange]] = [:]
         for raw in rawMatches {
             guard segments.indices.contains(raw.paragraph) else { continue }
-            let segID = segments[raw.paragraph].id
-            let match = Match(segmentID: segID, range: raw.range)
+            let segment = segments[raw.paragraph]
+            let native = segment.text as NSString
+            let text = NSMaxRange(raw.range) <= native.length ? native.substring(with: raw.range) : ""
+            let match = Match(
+                segmentID: segment.id,
+                range: raw.range,
+                startMs: segment.startMs,
+                endMs: segment.endMs,
+                matchedText: text
+            )
             matches.append(match)
-            ranges[segID, default: []].append(raw.range)
+            ranges[segment.id, default: []].append(raw.range)
         }
 
         let preservedIndex = previousSelection.flatMap { matches.firstIndex(of: $0) }
@@ -210,5 +242,99 @@ public enum LiveTranscriptFind {
         }
         let nextIndex = (index + (direction == .next ? 1 : matches.count - 1)) % matches.count
         return (matches[nextIndex], nextIndex)
+    }
+
+    /// Resolves the published-turn Find selection across same-query refreshes and
+    /// live-to-published finalization. When transitioning from a live match, maps it to the
+    /// published match closest in timestamp with matching text and suppresses automatic
+    /// navigation so the reader's restored reading position survives (D130).
+    public static func resolvePublishedSelection(
+        matches: [TranscriptFind.Match],
+        paragraphs: [TranscriptFind.Paragraph],
+        turns: [MeetingPresentation.Turn],
+        previousTurnSelection: TranscriptFind.Match?,
+        previousLiveSelection: Match?,
+        isSameQueryRefresh: Bool,
+        locale: Locale
+    ) -> PublishedTransitionResult {
+        guard !matches.isEmpty else {
+            return PublishedTransitionResult(selected: nil, selectedIndex: nil, shouldNavigate: false)
+        }
+
+        if let previousTurnSelection, let preservedIndex = matches.firstIndex(of: previousTurnSelection) {
+            return PublishedTransitionResult(
+                selected: matches[preservedIndex],
+                selectedIndex: preservedIndex,
+                shouldNavigate: !isSameQueryRefresh
+            )
+        }
+
+        if isSameQueryRefresh, previousTurnSelection == nil, let live = previousLiveSelection {
+            let paragraphByID = Dictionary(uniqueKeysWithValues: paragraphs.map { ($0.id, $0) })
+            let turnByID = Dictionary(uniqueKeysWithValues: turns.map { ($0.id, $0) })
+            let liveMid = live.startMs + (live.endMs - live.startMs) / 2
+
+            var bestIndex = 0
+            var bestScore: (textMismatch: Int, gapMs: Int64, midDistanceMs: Int64) = (2, Int64.max, Int64.max)
+
+            for (index, candidate) in matches.enumerated() {
+                let textMismatch: Int
+                if !live.matchedText.isEmpty,
+                   let paragraph = paragraphByID[candidate.paragraph] {
+                    let native = paragraph.text as NSString
+                    if NSMaxRange(candidate.range) <= native.length {
+                        let snippet = native.substring(with: candidate.range)
+                        let equal = snippet.compare(
+                            live.matchedText,
+                            options: [.caseInsensitive, .diacriticInsensitive],
+                            range: nil,
+                            locale: locale
+                        ) == .orderedSame
+                        textMismatch = equal ? 0 : 1
+                    } else {
+                        textMismatch = 1
+                    }
+                } else {
+                    textMismatch = 0
+                }
+
+                let gapMs: Int64
+                let midDistanceMs: Int64
+                if let turn = turnByID[candidate.paragraph] {
+                    let turnStart = turn.startMs
+                    let turnEnd = turn.items.last?.endMs ?? turn.startMs
+                    if turnStart <= live.endMs && live.startMs <= turnEnd {
+                        gapMs = 0
+                    } else if turnEnd < live.startMs {
+                        gapMs = live.startMs - turnEnd
+                    } else {
+                        gapMs = turnStart - live.endMs
+                    }
+                    let turnMid = turnStart + max(0, turnEnd - turnStart) / 2
+                    midDistanceMs = abs(turnMid - liveMid)
+                } else {
+                    gapMs = Int64.max
+                    midDistanceMs = Int64.max
+                }
+
+                let score = (textMismatch, gapMs, midDistanceMs)
+                if score < bestScore {
+                    bestScore = score
+                    bestIndex = index
+                }
+            }
+
+            return PublishedTransitionResult(
+                selected: matches[bestIndex],
+                selectedIndex: bestIndex,
+                shouldNavigate: false
+            )
+        }
+
+        return PublishedTransitionResult(
+            selected: matches[0],
+            selectedIndex: 0,
+            shouldNavigate: true
+        )
     }
 }
