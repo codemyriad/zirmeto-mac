@@ -340,91 +340,100 @@ struct MeetingView: View {
         }
     }
 
-    var body: some View {
-        Group {
-            let scroll = ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
-                    MeetingPaneHeader(model: model, format: format)
-                    Section {
-                        if hasMeetingNotices {
-                            meetingNotices
-                        }
-                        transcriptContent
-                    } header: {
-                        pinnedStatusStrip
+    private var transcriptScrollBase: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
+                MeetingPaneHeader(model: model, format: format)
+                Section {
+                    if hasMeetingNotices {
+                        meetingNotices
                     }
-                }
-                .padding(.horizontal, 44)
-                .padding(.top, 12 + topFindHeaderPadding)
-                .padding(.bottom, 16)
-                .background {
-                    LegacyScrollBarTopInsetBridge(topInset: model.find.visible ? findBarHeight : 0)
+                    transcriptContent
+                } header: {
+                    pinnedStatusStrip
                 }
             }
-            .scrollPosition($scrollPosition)
-            .contentMargins(.top, model.find.visible ? findBarHeight : 0, for: .scrollIndicators)
-            .zirmetoTopScrollEdge(
-                fadeRampDistance: model.find.visible ? 18 : 30,
-                extraTopInset: model.find.visible ? findBarHeight : 0
+            .padding(.horizontal, 44)
+            .padding(.top, 12 + topFindHeaderPadding)
+            .padding(.bottom, 16)
+            .background {
+                LegacyScrollBarTopInsetBridge(topInset: model.find.visible ? findBarHeight : 0)
+            }
+        }
+        .scrollPosition($scrollPosition)
+        .contentMargins(.top, model.find.visible ? findBarHeight : 0, for: .scrollIndicators)
+        .zirmetoTopScrollEdge(
+            fadeRampDistance: model.find.visible ? 18 : 30,
+            extraTopInset: model.find.visible ? findBarHeight : 0
+        )
+        .modifier(MeetingScrollEdgeModifier())
+        .accessibilityIdentifier("meeting-transcript")
+        .onAppear { handleTranscriptAppear() }
+        .onScrollPhaseChange { _, phase in
+            handScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+        }
+        .onScrollGeometryChange(for: TranscriptScrollMetrics.self) { geometry in
+            let topInset = geometry.contentInsets.top
+            let rawOffset = geometry.contentOffset.y
+            let offset = max(0, rawOffset + topInset)
+            let maxOffset = max(
+                0,
+                geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height
             )
-            .modifier(MeetingScrollEdgeModifier())
-            .accessibilityIdentifier("meeting-transcript")
-            .onAppear {
-                updateTopFindHeaderSpacing(visible: model.find.visible)
-                if let recModel = recordingModel {
-                    recModel.update(meeting)
-                    #if DEBUG
-                    if RecordingPageFixture.liveTranscriptEnabled {
-                        let youSpeaker = LiveSpeakerInfo(id: "me", name: UXText.text("live.speaker.you"), provenance: .track, colourIndex: 0)
-                        let remoteSpeaker = LiveSpeakerInfo(id: "track-remote-1", name: "Alex", provenance: .track, colourIndex: 1)
-                        LiveTranscriptFeed.shared.seedForScreenshot(folder: meeting.folder, segments: [
-                            LiveTranscriptSegment(key: "seg-1", trackId: "mic", startMs: 4_000, endMs: 9_200, text: "Let's walk through the Q4 rollout timeline before we lock the release branch.", speaker: youSpeaker),
-                            LiveTranscriptSegment(key: "seg-2", trackId: "remote-1", startMs: 11_500, endMs: 17_800, text: "Sounds good. Audio capture and export checks are green, and the remaining item is live preview.", speaker: remoteSpeaker),
-                            LiveTranscriptSegment(key: "seg-3", trackId: "mic", startMs: 19_400, endMs: 25_100, text: "Great — once we confirm thermal headroom under load, we can cut the candidate build today.", speaker: youSpeaker)
-                        ])
-                    }
-                    #endif
-                }
-                syncLiveTransition()
+            return TranscriptScrollMetrics(offset: offset, rawOffset: rawOffset, topInset: topInset, maxOffset: maxOffset)
+        } action: { _, metrics in
+            handleScrollMetricsChange(metrics)
+        }
+    }
+
+    private func handleTranscriptAppear() {
+        updateTopFindHeaderSpacing(visible: model.find.visible)
+        if let recModel = recordingModel {
+            recModel.update(meeting)
+            #if DEBUG
+            if RecordingPageFixture.liveTranscriptEnabled {
+                let youSpeaker = LiveSpeakerInfo(id: "me", name: UXText.text("live.speaker.you"), provenance: .track, colourIndex: 0)
+                let remoteSpeaker = LiveSpeakerInfo(id: "track-remote-1", name: "Alex", provenance: .track, colourIndex: 1)
+                LiveTranscriptFeed.shared.seedForScreenshot(folder: meeting.folder, segments: [
+                    LiveTranscriptSegment(key: "seg-1", trackId: "mic", startMs: 4_000, endMs: 9_200, text: "Let's walk through the Q4 rollout timeline before we lock the release branch.", speaker: youSpeaker),
+                    LiveTranscriptSegment(key: "seg-2", trackId: "remote-1", startMs: 11_500, endMs: 17_800, text: "Sounds good. Audio capture and export checks are green, and the remaining item is live preview.", speaker: remoteSpeaker),
+                    LiveTranscriptSegment(key: "seg-3", trackId: "mic", startMs: 19_400, endMs: 25_100, text: "Great — once we confirm thermal headroom under load, we can cut the candidate build today.", speaker: youSpeaker)
+                ])
             }
-            .onScrollPhaseChange { _,phase in
-                handScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
-            }
-            .onScrollGeometryChange(for: TranscriptScrollMetrics.self) { geometry in
-                let topInset = geometry.contentInsets.top
-                let rawOffset = geometry.contentOffset.y
-                let offset = max(0, rawOffset + topInset)
-                let maxOffset = max(
-                    0,
-                    geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height
-                )
-                return TranscriptScrollMetrics(offset: offset, rawOffset: rawOffset, topInset: topInset, maxOffset: maxOffset)
-            } action: { _, metrics in
-                maxScrollOffset = metrics.maxOffset
-                currentScrollOffset = metrics.offset
-                currentRawOffset = metrics.rawOffset
-                currentTopInset = metrics.topInset
-                if model.find.visible {
-                    if topFindHeaderPadding < findBarHeight, metrics.offset < findBarHeight {
-                        let needed = metrics.offset <= 1 ? findBarHeight : min(findBarHeight, max(topFindHeaderPadding, findBarHeight - metrics.offset))
-                        if abs(needed - topFindHeaderPadding) > 0.5 {
-                            topFindHeaderPadding = needed
-                        }
-                    }
-                } else if topFindHeaderPadding > 0, metrics.offset < topFindHeaderPadding {
-                    topFindHeaderPadding = metrics.offset <= 1 ? 0 : max(0, metrics.offset)
-                }
-                updateCompactHeader(forOffset: max(0, metrics.offset - topFindHeaderPadding))
-                if handScrolling {
-                    model.handScrolledTranscript()
-                    let isAtBottom = metrics.maxOffset <= 4 || metrics.offset >= metrics.maxOffset - 36
-                    if !isAtBottom && followingLive {
-                        followingLive = false
-                    } else if isAtBottom && !followingLive {
-                        followingLive = true
-                    }
+            #endif
+        }
+        syncLiveTransition()
+    }
+
+    private func handleScrollMetricsChange(_ metrics: TranscriptScrollMetrics) {
+        maxScrollOffset = metrics.maxOffset
+        currentScrollOffset = metrics.offset
+        currentRawOffset = metrics.rawOffset
+        currentTopInset = metrics.topInset
+        if model.find.visible {
+            if topFindHeaderPadding < findBarHeight, metrics.offset < findBarHeight {
+                let needed = metrics.offset <= 1 ? findBarHeight : min(findBarHeight, max(topFindHeaderPadding, findBarHeight - metrics.offset))
+                if abs(needed - topFindHeaderPadding) > 0.5 {
+                    topFindHeaderPadding = needed
                 }
             }
+        } else if topFindHeaderPadding > 0, metrics.offset < topFindHeaderPadding {
+            topFindHeaderPadding = metrics.offset <= 1 ? 0 : max(0, metrics.offset)
+        }
+        updateCompactHeader(forOffset: max(0, metrics.offset - topFindHeaderPadding))
+        if handScrolling {
+            model.handScrolledTranscript()
+            let isAtBottom = metrics.maxOffset <= 4 || metrics.offset >= metrics.maxOffset - 36
+            if !isAtBottom && followingLive {
+                followingLive = false
+            } else if isAtBottom && !followingLive {
+                followingLive = true
+            }
+        }
+    }
+
+    private var transcriptScrollLiveObserved: some View {
+        transcriptScrollBase
             .onChange(of: observedLiveTailID) { _, lastID in
                 guard lastID != nil, hasLiveTranscriptContent, followingLive, !model.find.visible else { return }
                 scrollToLiveID("live-transcript-tail", anchor: .bottom, animated: !reduceMotion)
@@ -454,6 +463,10 @@ struct MeetingView: View {
                     }
                 }
             }
+    }
+
+    private var transcriptScrollNavigationObserved: some View {
+        transcriptScrollLiveObserved
             .onChange(of: model.find.visible) { _, visible in
                 updateTopFindHeaderSpacing(visible: visible)
             }
@@ -480,18 +493,18 @@ struct MeetingView: View {
                     scrollToTurn(turn)
                 }
             }
-            .onChange(of:model.followRevision) { _,_ in
+            .onChange(of: model.followRevision) { _, _ in
                 if let host = model.listeningHost {
                     scrollToTurn(host, animated: !reduceMotion)
                 }
             }
-            .onChange(of:model.listen.turn?.index) { _,_ in
+            .onChange(of: model.listen.turn?.index) { _, _ in
                 if model.canFollowTranscript, let host = model.listeningHost {
                     scrollToTurn(host, animated: !reduceMotion)
                 }
             }
             .onChange(of: currentTurn) { _, turn in
-                if model.canFollowTranscript, let turn = model.transcriptListening.followHost(forReading:turn,listeningTo:model.listen.turn?.index) {
+                if model.canFollowTranscript, let turn = model.transcriptListening.followHost(forReading: turn, listeningTo: model.listen.turn?.index) {
                     scrollToTurn(turn, animated: !reduceMotion)
                 }
             }
@@ -504,52 +517,58 @@ struct MeetingView: View {
                     TranscribingFocusSafety.clearFallbackActionFocus(in: window)
                 }
             }
-            Group {
-                #if compiler(>=6.2)
-                if #available(macOS 26.0, *) {
-                    scroll.safeAreaInset(edge: .bottom, spacing: 0) {
-                        bottomDock
-                    }
-                } else {
-                    VStack(spacing: 0) {
-                        scroll
-                        bottomDock.padding(.top, 6)
-                    }
+    }
+
+    private var transcriptDockContainer: some View {
+        Group {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                transcriptScrollNavigationObserved.safeAreaInset(edge: .bottom, spacing: 0) {
+                    bottomDock
                 }
-                #else
+            } else {
                 VStack(spacing: 0) {
-                    scroll
+                    transcriptScrollNavigationObserved
                     bottomDock.padding(.top, 6)
                 }
-                #endif
             }
-            .overlay(alignment: .topLeading) {
-                #if DEBUG
-                if ProcessInfo.processInfo.environment["ZIRMETO_HOSTED_SCREENSHOTS"] == "1" {
-                    Text(verbatim: "offset=\(Int(currentScrollOffset.rounded()));max=\(Int(maxScrollOffset.rounded()));locked=0;sel=\(model.find.selected?.paragraph.description ?? "none");rawY=\(Int(currentRawOffset.rounded()));inTop=\(Int(currentTopInset.rounded()))")
-                        .font(.system(size: 1))
-                        .opacity(0.001)
-                        .frame(width: 1, height: 1)
-                        .allowsHitTesting(false)
-                        .accessibilityIdentifier("meeting-transcript-scroll-state")
-                }
-                #endif
+            #else
+            VStack(spacing: 0) {
+                transcriptScrollNavigationObserved
+                bottomDock.padding(.top, 6)
             }
-            .overlay(alignment: .top) {
-                if model.find.visible {
-                    MeetingFindBar(model: model.find) { model.tab = .transcript }
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                            if height > 1, abs(findBarHeight - height) > 0.5 {
-                                findBarHeight = height
-                                if model.find.visible, topFindHeaderPadding > 0, currentScrollOffset <= 1 {
-                                    topFindHeaderPadding = height
-                                }
+            #endif
+        }
+        .overlay(alignment: .topLeading) {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["ZIRMETO_HOSTED_SCREENSHOTS"] == "1" {
+                Text(verbatim: "offset=\(Int(currentScrollOffset.rounded()));max=\(Int(maxScrollOffset.rounded()));locked=0;sel=\(model.find.selected?.paragraph.description ?? "none");rawY=\(Int(currentRawOffset.rounded()));inTop=\(Int(currentTopInset.rounded()))")
+                    .font(.system(size: 1))
+                    .opacity(0.001)
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("meeting-transcript-scroll-state")
+            }
+            #endif
+        }
+        .overlay(alignment: .top) {
+            if model.find.visible {
+                MeetingFindBar(model: model.find) { model.tab = .transcript }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        if height > 1, abs(findBarHeight - height) > 0.5 {
+                            findBarHeight = height
+                            if model.find.visible, topFindHeaderPadding > 0, currentScrollOffset <= 1 {
+                                topFindHeaderPadding = height
                             }
                         }
-                }
+                    }
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: model.listen.active)
+    }
+
+    var body: some View {
+        transcriptDockContainer
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: model.listen.active)
         .font(.system(size: 13)).foregroundStyle(ZirmetoTheme.ink)
         .background(ZirmetoTheme.meetingPageBackground)
         .accessibilityElement(children: .contain)
