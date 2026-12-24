@@ -1521,48 +1521,66 @@ struct LiveTranscriptionTests {
             hasLiveTranscriptContent: false,
             lastLiveRowID: nil,
             isTranscribing: true,
-            lastPublishedEntryID: "turn-0"
+            lastPublishedEntryID: "turn-0",
+            turnsRevision: 1
         )
-        #expect(partial1 == .publishedEntry("turn-0"))
+        #expect(partial1 == .publishedEntry("turn-0", revision: 1))
         #expect(ActiveTranscriptTail.shouldAutoScroll(from: tail1, to: partial1, followingLive: followingLive, findVisible: false))
 
-        // 3. Second partial published batch arrives while still transcribing: auto-scrolls to new tail.
+        // 3. Second partial published batch extends the SAME final paragraph (unchanged entry ID,
+        // incremented turnsRevision): must still trigger auto-scroll!
+        let partial1Extended = ActiveTranscriptTail.current(
+            hasLiveTranscriptContent: false,
+            lastLiveRowID: nil,
+            isTranscribing: true,
+            lastPublishedEntryID: "turn-0",
+            turnsRevision: 2
+        )
+        #expect(partial1Extended == .publishedEntry("turn-0", revision: 2))
+        #expect(ActiveTranscriptTail.shouldAutoScroll(from: partial1, to: partial1Extended, followingLive: followingLive, findVisible: false))
+
+        // 4. Third partial published batch adds a new paragraph while still transcribing: auto-scrolls.
         let partial2 = ActiveTranscriptTail.current(
             hasLiveTranscriptContent: false,
             lastLiveRowID: nil,
             isTranscribing: true,
-            lastPublishedEntryID: "turn-3"
+            lastPublishedEntryID: "turn-3",
+            turnsRevision: 3
         )
-        #expect(ActiveTranscriptTail.shouldAutoScroll(from: partial1, to: partial2, followingLive: followingLive, findVisible: false))
+        #expect(ActiveTranscriptTail.shouldAutoScroll(from: partial1Extended, to: partial2, followingLive: followingLive, findVisible: false))
 
-        // 4. User scrolls up while transcribing: Follow live pill appears and 3rd partial batch does NOT auto-scroll.
+        // 5. User scrolls up while transcribing: Follow live pill appears and subsequent
+        // same-entry extension does NOT auto-scroll.
         followingLive = false
         #expect(ActiveTranscriptTail.shouldShowFollowPill(tail: partial2, followingLive: followingLive))
         let partial3 = ActiveTranscriptTail.current(
             hasLiveTranscriptContent: false,
             lastLiveRowID: nil,
             isTranscribing: true,
-            lastPublishedEntryID: "turn-7"
+            lastPublishedEntryID: "turn-3",
+            turnsRevision: 4
         )
         #expect(!ActiveTranscriptTail.shouldAutoScroll(from: partial2, to: partial3, followingLive: followingLive, findVisible: false))
         #expect(ActiveTranscriptTail.shouldShowFollowPill(tail: partial3, followingLive: followingLive))
 
-        // 5. User taps Follow live: resumes following on the 4th partial batch.
+        // 6. User taps Follow live: resumes following on the next partial batch.
         followingLive = true
         let partial4 = ActiveTranscriptTail.current(
             hasLiveTranscriptContent: false,
             lastLiveRowID: nil,
             isTranscribing: true,
-            lastPublishedEntryID: "turn-11"
+            lastPublishedEntryID: "turn-7",
+            turnsRevision: 5
         )
         #expect(ActiveTranscriptTail.shouldAutoScroll(from: partial3, to: partial4, followingLive: followingLive, findVisible: false))
 
-        // 6. Transcription completes: tail tracking ends and Follow live pill disappears.
+        // 7. Transcription completes: tail tracking ends and Follow live pill disappears.
         let completedTail = ActiveTranscriptTail.current(
             hasLiveTranscriptContent: false,
             lastLiveRowID: nil,
             isTranscribing: false,
-            lastPublishedEntryID: "turn-11"
+            lastPublishedEntryID: "turn-7",
+            turnsRevision: 5
         )
         #expect(completedTail == nil)
         #expect(!ActiveTranscriptTail.shouldShowFollowPill(tail: completedTail, followingLive: false))

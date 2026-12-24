@@ -100,7 +100,7 @@ struct AppCommands: Commands {
             }
             if let detail, detail.meeting.speakerMergeCount > 0 {
                 Button(UXText.text("meeting.undoMerge")) { MeetingRenameCoordinator.shared.undoSpeakerMerge(detail.meeting) }
-                    .disabled(speakerDialog || !MeetingRenameCoordinator.shared.canEditSpeakers(detail.meeting))
+                    .disabled(speakerDialog || !MeetingRenameCoordinator.shared.canMergeSpeakers(detail.meeting))
             }
             Button(UXText.text("common.moveToTrash")) {
                 let trash = MeetingTrashCoordinator.shared

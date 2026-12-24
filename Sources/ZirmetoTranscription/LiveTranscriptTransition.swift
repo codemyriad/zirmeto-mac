@@ -164,21 +164,24 @@ public struct LiveTranscriptTransition: Equatable, Sendable {
 
 /// Tail target of a growing transcript across both live segments (Recording/Saving/early
 /// Transcribing) and partial published display entries while transcription is still running (D130).
+/// Including `revision` on `.publishedEntry` ensures partial updates that extend the existing
+/// final paragraph still trigger auto-scroll even when the entry ID itself is unchanged.
 public enum ActiveTranscriptTail: Equatable, Hashable, Sendable {
     case liveSegment(String)
-    case publishedEntry(String)
+    case publishedEntry(String, revision: Int)
 
     public static func current(
         hasLiveTranscriptContent: Bool,
         lastLiveRowID: String?,
         isTranscribing: Bool,
-        lastPublishedEntryID: String?
+        lastPublishedEntryID: String?,
+        turnsRevision: Int = 0
     ) -> ActiveTranscriptTail? {
         if hasLiveTranscriptContent, let lastLiveRowID {
             return .liveSegment(lastLiveRowID)
         }
         if isTranscribing, let lastPublishedEntryID {
-            return .publishedEntry(lastPublishedEntryID)
+            return .publishedEntry(lastPublishedEntryID, revision: turnsRevision)
         }
         return nil
     }

@@ -192,13 +192,13 @@ import ZirmetoLibrary
     }
 
     func canEditSpeakers(_ meeting: LibraryMeeting?) -> Bool {
-        guard canRename(meeting), let meeting, meeting.metadataRevision != nil else { return false }
-        return !meeting.speakers.isEmpty
+        guard canRename(meeting), let meeting else { return false }
+        return SpeakerEdits.canEdit(meeting)
     }
 
     func canMergeSpeakers(_ meeting: LibraryMeeting?) -> Bool {
-        guard canEditSpeakers(meeting), let meeting else { return false }
-        return ![.queued, .running].contains(meeting.state.transcript)
+        guard canRename(meeting), let meeting else { return false }
+        return SpeakerEdits.canMerge(meeting)
     }
 
     func showSpeaker(_ meeting: LibraryMeeting, id: String? = nil) {

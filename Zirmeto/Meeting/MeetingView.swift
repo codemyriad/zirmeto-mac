@@ -80,7 +80,8 @@ struct MeetingView: View {
             hasLiveTranscriptContent: hasLiveTranscriptContent,
             lastLiveRowID: activeLiveSnapshot.rows.last?.id,
             isTranscribing: isTranscribing,
-            lastPublishedEntryID: model.displayEntries.last?.id
+            lastPublishedEntryID: model.displayEntries.last?.id,
+            turnsRevision: model.turnsRevision
         )
     }
     /// M11: paragraphs only; an aside is shown inside its host.
@@ -264,7 +265,7 @@ struct MeetingView: View {
             switch observedTranscriptTail {
             case .liveSegment:
                 scrollToLiveID("live-transcript-tail", anchor: .bottom, animated: !reduceMotion)
-            case .publishedEntry(let entryID):
+            case .publishedEntry(let entryID, _):
                 scrollToEntryID(entryID, anchor: .bottom, animated: !reduceMotion)
             case nil:
                 break
@@ -507,7 +508,7 @@ struct MeetingView: View {
                 switch tail {
                 case .liveSegment:
                     scrollToLiveID("live-transcript-tail", anchor: .bottom, animated: !reduceMotion)
-                case .publishedEntry(let entryID):
+                case .publishedEntry(let entryID, _):
                     scrollToEntryID(entryID, anchor: .bottom, animated: !reduceMotion)
                 }
             }

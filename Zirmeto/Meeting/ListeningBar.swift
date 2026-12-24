@@ -58,7 +58,7 @@ struct ListeningBar: View {
                         }
                     }
                 }
-            }.disabled(!MeetingRenameCoordinator.shared.canEditSpeakers(model.meeting) || model.meeting.speakers.count<2)
+            }.disabled(!MeetingRenameCoordinator.shared.canMergeSpeakers(model.meeting) || model.meeting.speakers.count<2)
                 .accessibilityIdentifier("listen-merge")
             if model.canMarkMoment {
                 Button { model.markCurrentMoment() } label: {

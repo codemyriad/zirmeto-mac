@@ -37,6 +37,17 @@ public enum SpeakerEdits {
             $0.properties.generalCategory == .control || $0.properties.generalCategory == .format
         }
     }
+    /// Published speakers can be renamed/marked background during Transcribing and Completed
+    /// (D130 / HARMONY §3.1), while provisional recording labels stay read-only.
+    public static func canEdit(_ meeting: LibraryMeeting) -> Bool {
+        meeting.metadataRevision != nil && !meeting.metadataReadOnly &&
+        meeting.state.lifecycle == .saved && !meeting.speakers.isEmpty
+    }
+    /// Speaker merges and undo-merge remain disabled while transcription is queued or running
+    /// so speaker IDs are never mutated underneath an active transcription pass.
+    public static func canMerge(_ meeting: LibraryMeeting) -> Bool {
+        canEdit(meeting) && ![.queued, .running].contains(meeting.state.transcript)
+    }
     /// Fresh validation runs inside the metadata transaction's directory lock.
     /// The UI supplies security-scoped Library roots and serializes against move/Trash/Quit.
     public static func apply(_ edit:Edit,to meeting:LibraryMeeting,roots:[URL],scanner:LibraryScanner? = nil) throws {
