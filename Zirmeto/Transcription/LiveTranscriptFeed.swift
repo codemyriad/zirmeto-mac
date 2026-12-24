@@ -5,54 +5,35 @@ import ZirmetoTranscription
 
 /// Coalesced `@MainActor` feed bridging off-main `WarmSpeechWorker` live-segment
 /// (`followSegment`) and retroactive speaker-relabel (`followSpeakerUpdate`) events
-/// to SwiftUI views without per-segment UI churn (BUG-CLASSES #2, D118 / D-1369).
+/// to SwiftUI views without per-segment UI churn or main-actor filesystem/snapshot work
+/// (BUG-CLASSES #1, #2, D118 / D-1369 / D130).
 @MainActor @Observable final class LiveTranscriptFeed {
     static let shared = LiveTranscriptFeed()
 
-    private final class PendingState: @unchecked Sendable {
-        private let lock = NSLock()
-        private var folders = Set<String>()
-        private var scheduled = false
+    private(set) var snapshotsByKey: [String: LiveTranscriptSnapshot] = [:]
+    private(set) var revisionsByKey: [String: UInt64] = [:]
+    private(set) var revision: UInt64 = 0
 
-        func markDirty(_ path: String) -> Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            folders.insert(path)
-            if scheduled { return false }
-            scheduled = true
-            return true
-        }
-
-        func drain() -> Set<String> {
-            lock.lock()
-            defer { lock.unlock() }
-            let result = folders
-            folders.removeAll()
-            scheduled = false
-            return result
-        }
-
-        func remove(_ path: String) {
-            lock.lock()
-            folders.remove(path)
-            lock.unlock()
-        }
-
-        func removeAll() {
-            lock.lock()
-            folders.removeAll()
-            lock.unlock()
-        }
+    private final class WeakFeed: @unchecked Sendable {
+        weak var value: LiveTranscriptFeed?
     }
 
-    private(set) var snapshots: [String: [LiveTranscriptSegment]] = [:]
-    private(set) var speakersByFolder: [String: [String: LiveSpeakerInfo]] = [:]
-    private(set) var revision: Int = 0
+    /// In-memory cache mapping `folder.standardizedFileURL.path` -> canonical `realpath` key,
+    /// populated off-main so rendering and clears avoid synchronous filesystem I/O.
+    @ObservationIgnored private var canonicalKeyCache: [String: String] = [:]
+    @ObservationIgnored private nonisolated let publisher: LiveTranscriptPublisher
+    @ObservationIgnored private let weakFeed: WeakFeed
 
-    @ObservationIgnored private nonisolated let store = LiveTranscriptStore()
-    @ObservationIgnored private nonisolated let pending = PendingState()
-
-    init() {}
+    init() {
+        let weakFeed = WeakFeed()
+        self.weakFeed = weakFeed
+        self.publisher = LiveTranscriptPublisher { publications in
+            await MainActor.run {
+                weakFeed.value?.apply(publications)
+            }
+        }
+        weakFeed.value = self
+    }
 
     nonisolated static func canonicalPath(_ folder: URL) -> String {
         if let resolved = realpath(folder.path, nil) {
@@ -62,89 +43,106 @@ import ZirmetoTranscription
         return folder.standardizedFileURL.path
     }
 
-    func segments(for folder: URL) -> [LiveTranscriptSegment] {
-        snapshots[Self.canonicalPath(folder)] ?? []
+    /// Resolves `folder` to its canonical key off the main actor once and caches it.
+    func resolveCanonicalKey(for folder: URL) async -> String {
+        let standardized = folder.standardizedFileURL.path
+        if let cached = canonicalKeyCache[standardized] {
+            return cached
+        }
+        let resolved = await Task.detached(priority: .userInitiated) {
+            Self.canonicalPath(folder)
+        }.value
+        canonicalKeyCache[standardized] = resolved
+        return resolved
     }
 
-    func speakers(for folder: URL) -> [String: LiveSpeakerInfo] {
-        speakersByFolder[Self.canonicalPath(folder)] ?? [:]
+    /// Pure in-memory lookup of an already-cached canonical key (zero filesystem I/O).
+    func cachedCanonicalKey(for folder: URL) -> String? {
+        canonicalKeyCache[folder.standardizedFileURL.path]
+    }
+
+    /// Pure in-memory snapshot lookup using a pre-resolved canonical folder key.
+    func snapshot(forCanonicalKey key: String?) -> LiveTranscriptSnapshot {
+        guard let key else { return .empty }
+        return snapshotsByKey[key] ?? .empty
+    }
+
+    /// Pure in-memory per-recording revision lookup using a pre-resolved canonical folder key.
+    func revision(forCanonicalKey key: String?) -> UInt64 {
+        guard let key else { return 0 }
+        return revisionsByKey[key] ?? 0
     }
 
     /// Parses and stores an unsolicited `followSegment` or `followSpeakerUpdate` JSON line
-    /// off the main actor, coalescing UI publication to at most one bounded main-actor snapshot per burst.
+    /// off the main actor, assembling immutable snapshots off-main with revision protection.
     nonisolated func ingest(eventData: Data, for canonicalFolderPath: String) {
-        struct EventKind: Decodable { let event: String }
-        guard let kind = try? JSONDecoder().decode(EventKind.self, from: eventData) else { return }
-
-        var changed = false
-        if kind.event == LiveSegmentEvent.eventName,
-           let envelope = try? JSONDecoder().decode(LiveSegmentEvent.self, from: eventData) {
-            changed = store.append(envelope.segment, for: canonicalFolderPath)
-        } else if kind.event == LiveSpeakerUpdateEvent.eventName,
-                  let envelope = try? JSONDecoder().decode(LiveSpeakerUpdateEvent.self, from: eventData) {
-            changed = store.updateSpeaker(envelope.speaker, for: canonicalFolderPath)
-        } else if kind.event == LiveSegmentSpeakerReassignmentEvent.eventName,
-                  let envelope = try? JSONDecoder().decode(LiveSegmentSpeakerReassignmentEvent.self, from: eventData) {
-            changed = store.reassignSegmentSpeakers(envelope.assignments, for: canonicalFolderPath)
-        }
-
-        guard changed else { return }
-        if pending.markDirty(canonicalFolderPath) {
-            Task { @MainActor [weak self] in
-                self?.flushPendingPublishes()
-            }
-        }
+        publisher.ingest(eventData: eventData, for: canonicalFolderPath)
     }
 
-    private func flushPendingPublishes() {
-        let dirty = pending.drain()
-        guard !dirty.isEmpty else { return }
-        for path in dirty {
-            let next = store.allSegments(for: path)
-            let nextSpeakers = store.speakers(for: path)
-            if next.isEmpty {
-                snapshots.removeValue(forKey: path)
+    private func apply(_ publications: [LiveTranscriptPublisher.Publication]) {
+        var didChange = false
+        for publication in publications {
+            guard publisher.isCurrent(publication) else { continue }
+            let path = publication.folderPath
+            if publication.snapshot.isEmpty {
+                snapshotsByKey.removeValue(forKey: path)
             } else {
-                snapshots[path] = next
+                snapshotsByKey[path] = publication.snapshot
             }
-            if nextSpeakers.isEmpty {
-                speakersByFolder.removeValue(forKey: path)
-            } else {
-                speakersByFolder[path] = nextSpeakers
-            }
+            revisionsByKey[path] = publication.folderGeneration
+            didChange = true
         }
-        revision &+= 1
+        if didChange {
+            revision &+= 1
+        }
     }
 
     func clear(folder: URL) {
-        let path = Self.canonicalPath(folder)
-        store.clear(folderPath: path)
-        pending.remove(path)
-        snapshots.removeValue(forKey: path)
-        speakersByFolder.removeValue(forKey: path)
-        revision &+= 1
+        let standardized = folder.standardizedFileURL.path
+        if let cached = canonicalKeyCache[standardized] {
+            clear(canonicalPath: cached)
+            return
+        }
+        // Clear any standardized-key entry immediately without blocking on `realpath`,
+        // then also resolve off-main in case the folder was ingested under a symlinked realpath.
+        clear(canonicalPath: standardized)
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let resolved = Self.canonicalPath(folder)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.canonicalKeyCache[standardized] = resolved
+                if resolved != standardized {
+                    self.clear(canonicalPath: resolved)
+                }
+            }
+        }
+    }
+
+    func clear(canonicalPath path: String) {
+        publisher.clear(folderPath: path)
+        let hadSnapshot = snapshotsByKey.removeValue(forKey: path) != nil
+        let hadRevision = revisionsByKey[path] != nil
+        if hadSnapshot || hadRevision {
+            revisionsByKey[path, default: 0] &+= 1
+            revision &+= 1
+        }
     }
 
     func clearAll() {
-        store.clearAll()
-        pending.removeAll()
-        snapshots.removeAll()
-        speakersByFolder.removeAll()
+        publisher.clearAll()
+        snapshotsByKey.removeAll()
+        revisionsByKey.removeAll()
         revision &+= 1
     }
 
     #if DEBUG
     func seedForScreenshot(folder: URL, segments: [LiveTranscriptSegment], speakers: [LiveSpeakerInfo] = []) {
-        let path = Self.canonicalPath(folder)
-        store.clear(folderPath: path)
-        for speaker in speakers {
-            store.updateSpeaker(speaker, for: path)
-        }
-        for segment in segments {
-            store.append(segment, for: path)
-        }
-        snapshots[path] = store.allSegments(for: path)
-        speakersByFolder[path] = store.speakers(for: path)
+        let standardized = folder.standardizedFileURL.path
+        let path = canonicalKeyCache[standardized] ?? Self.canonicalPath(folder)
+        canonicalKeyCache[standardized] = path
+        let snapshot = publisher.seed(folderPath: path, segments: segments, speakers: speakers)
+        snapshotsByKey[path] = snapshot
+        revisionsByKey[path, default: 0] &+= 1
         revision &+= 1
     }
     #endif

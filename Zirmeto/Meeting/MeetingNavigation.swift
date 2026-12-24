@@ -111,6 +111,7 @@ import Observation
     var compactHeaderProgress: CGFloat = 0
     private(set) var turnsRevision = 0
     private(set) var turnsDisplayRevision = 0
+    private(set) var preparingTurns = false
     var revealPositionMs: Int64?
     var revealTurnID: Int?
     private(set) var turns: [MeetingPresentation.Turn] = []
@@ -254,9 +255,11 @@ import Observation
             #endif
             if preparation == nil { preparation = TurnPreparation { [weak self] in self?.acceptTurns($0) } }
         }
+        preparingTurns = !meeting.transcriptItems.isEmpty
         preparation?.request(meeting.transcriptItems,gaps:meeting.speakerGaps,endsBoundedByAudio:meeting.wordEndsBoundedByAudio,displayInputs:inputs)
     }
     private func acceptTurns(_ turns: [MeetingPresentation.Turn]) {
+        preparingTurns = false
         self.turns = turns
         let inputs = currentTurnDisplayInputs()
         activeDisplayInputs = inputs
@@ -505,8 +508,7 @@ import Observation
         !LibraryMoveCoordinator.shared.busy && !LibraryStore.shared.offline && LibraryLocationModel.shared.available
     }
     func refreshMomentPreviews(
-        liveSegments: [LiveTranscriptSegment] = [],
-        liveSpeakers: [String: LiveSpeakerInfo] = [:]
+        liveSnapshot: LiveTranscriptSnapshot = .empty
     ) async {
         let moments = meeting.moments
         guard !moments.isEmpty else {
@@ -535,9 +537,8 @@ import Observation
             for moment in moments {
                 if let label = MeetingMoments.normalizedLabel(moment.label) {
                     result[moment.id] = MomentPreview(speaker: nil, text: label)
-                } else if let idx = Self.liveSegmentIndex(covering: moment.atMs, in: liveSegments) {
-                    let seg = liveSegments[idx]
-                    let speaker = seg.speakerId.flatMap { liveSpeakers[$0]?.name } ?? seg.speaker?.name
+                } else if let seg = liveSnapshot.coveringSegment(at: moment.atMs) {
+                    let speaker = liveSnapshot.resolvedSpeaker(for: seg)?.name
                     result[moment.id] = MomentPreview(speaker: speaker, text: seg.text)
                 }
             }
@@ -546,22 +547,9 @@ import Observation
         guard !Task.isCancelled else { return }
         momentPreviews = built
     }
-    /// O(log N) lookup in start-sorted live segments for the segment covering `atMs` (D130, BUG-CLASSES #1, #4).
+    /// Interval-aware lookup in start-sorted live segments for the segment covering `atMs` (D130, BUG-CLASSES #1, #4).
     nonisolated static func liveSegmentIndex(covering atMs: Int64, in segments: [LiveTranscriptSegment]) -> Int? {
-        guard !segments.isEmpty else { return nil }
-        var low = 0
-        var high = segments.count
-        while low < high {
-            let mid = low + (high - low) / 2
-            if segments[mid].startMs <= atMs { low = mid + 1 } else { high = mid }
-        }
-        let candidate = low - 1
-        guard candidate >= 0 else { return nil }
-        let seg = segments[candidate]
-        if atMs <= seg.endMs || (candidate + 1 < segments.count && atMs < segments[candidate + 1].startMs) {
-            return candidate
-        }
-        return atMs - seg.endMs <= 5_000 ? candidate : nil
+        LiveTranscriptCoverageIndex.coveringIndex(at: atMs, in: segments)
     }
     func resetAudioForUpdatedFiles() {
         speakerSample.cancel()
@@ -623,6 +611,6 @@ import Observation
     }
     func reconcile(offline: Bool) { audio.reconcile(playbackMeeting,offline:offline) }
     /// A Library outage: playback stops and any preparation pauses, to resume on recovery.
-    func suspend() { speakerSample.cancel(); resetListeningAnnouncement(); preparation?.cancel(); displayRefreshTask?.cancel(); displayRefreshTask = nil; listen.pageChanged() }
-    func close() { speakerSample.cancel(); resetListeningAnnouncement(); preparation?.cancel(); preparation = nil; displayRefreshTask?.cancel(); displayRefreshTask = nil; listen.pageChanged() }
+    func suspend() { preparingTurns = false; speakerSample.cancel(); resetListeningAnnouncement(); preparation?.cancel(); displayRefreshTask?.cancel(); displayRefreshTask = nil; listen.pageChanged() }
+    func close() { preparingTurns = false; speakerSample.cancel(); resetListeningAnnouncement(); preparation?.cancel(); preparation = nil; displayRefreshTask?.cancel(); displayRefreshTask = nil; listen.pageChanged() }
 }

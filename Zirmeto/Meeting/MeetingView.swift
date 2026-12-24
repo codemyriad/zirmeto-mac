@@ -25,6 +25,9 @@ struct MeetingView: View {
     @State private var lastObservedFindVisible = false
     @State private var lastObservedFocusRequest = 0
     @State private var followingLive = true
+    @State private var canonicalFolderKey: String?
+    @State private var liveTransition = LiveTranscriptTransition()
+    @State private var visibleLiveTimestamps: [String: Int64] = [:]
     @State private var showingSourcesPopover = false
     @State private var changingCapture = false
     @State private var explainingFallback = false
@@ -38,10 +41,37 @@ struct MeetingView: View {
     private var isTranscribing: Bool {
         !isRecordingOrSaving && (TranscribingPresentation.isActive(meeting.state) || TranscriptionQueue.shared.isQueuedOrActive(meeting.folder))
     }
-    private var liveSegments: [LiveTranscriptSegment] { liveTranscript.segments(for: meeting.folder) }
-    private var liveSpeakers: [String: LiveSpeakerInfo] { liveTranscript.speakers(for: meeting.folder) }
-    private var showsLiveTranscript: Bool { model.displayEntries.isEmpty && (isRecordingOrSaving || isTranscribing) }
-    private var hasLiveTranscriptContent: Bool { showsLiveTranscript && !liveSegments.isEmpty }
+    private var activeCanonicalFolderKey: String? {
+        canonicalFolderKey ?? liveTranscript.cachedCanonicalKey(for: meeting.folder)
+    }
+    private var currentLiveSnapshot: LiveTranscriptSnapshot {
+        liveTranscript.snapshot(forCanonicalKey: activeCanonicalFolderKey)
+    }
+    private var activeLiveSnapshot: LiveTranscriptSnapshot {
+        liveTransition.effectiveSnapshot(
+            current: currentLiveSnapshot,
+            hasPublishedEntries: !model.displayEntries.isEmpty
+        )
+    }
+    private var liveFeedRevisionForMeeting: UInt64 {
+        liveTranscript.revision(forCanonicalKey: activeCanonicalFolderKey)
+    }
+    private var isLiveOrAwaitingPublishedTurns: Bool {
+        isRecordingOrSaving || isTranscribing || model.preparingTurns ||
+        (meeting.state.transcript == .done && !meeting.transcriptItems.isEmpty && model.displayEntries.isEmpty)
+    }
+    private var showsLiveTranscript: Bool {
+        liveTransition.shouldShowLiveTranscript(
+            current: currentLiveSnapshot,
+            hasPublishedEntries: !model.displayEntries.isEmpty,
+            isRecordingOrSaving: isRecordingOrSaving,
+            isTranscribing: isTranscribing
+        )
+    }
+    private var hasLiveTranscriptContent: Bool { showsLiveTranscript && !activeLiveSnapshot.isEmpty }
+    private var observedLiveTailID: String? {
+        hasLiveTranscriptContent ? activeLiveSnapshot.rows.last?.id : nil
+    }
     /// M11: paragraphs only; an aside is shown inside its host.
     private var visibleTurns: [MeetingPresentation.Turn] { model.visibleTurns }
     private func name(_ speaker: String) -> String { model.speakerName(speaker) }
@@ -237,21 +267,9 @@ struct MeetingView: View {
             }
         }
     }
-    private func resolvedLiveSpeaker(for segment: LiveTranscriptSegment) -> LiveSpeakerInfo? {
-        if let speakerId = segment.speakerId, let updated = liveSpeakers[speakerId] {
-            return updated
-        }
-        return segment.speaker
-    }
-    private func showsLiveSpeakerHeader(at index: Int, in segments: [LiveTranscriptSegment]) -> Bool {
-        guard let current = resolvedLiveSpeaker(for: segments[index]) else { return false }
-        guard index > 0 else { return true }
-        let previous = resolvedLiveSpeaker(for: segments[index - 1])
-        return previous?.id != current.id
-    }
-    private func liveTurnRow(_ segment: LiveTranscriptSegment, index: Int, showSpeaker: Bool) -> some View {
-        let paragraphID = MeetingFindModel.liveParagraphID(for: index)
-        let speaker = resolvedLiveSpeaker(for: segment)
+    private func liveTurnRow(_ row: LiveTranscriptRow) -> some View {
+        let segment = row.segment
+        let speaker = row.resolvedSpeaker
         let item = LibraryTranscriptItem(
             speaker: speaker?.id ?? segment.trackId,
             startMs: segment.startMs,
@@ -265,7 +283,7 @@ struct MeetingView: View {
         )
         return HStack(alignment: .top, spacing: 20) {
             VStack(alignment: .leading, spacing: 2) {
-                if showSpeaker, let speaker {
+                if row.showSpeakerHeader, let speaker {
                     HStack(spacing: 5) {
                         Text(speaker.name)
                             .fontWeight(.semibold)
@@ -276,10 +294,10 @@ struct MeetingView: View {
                                 )
                             )
                             .lineLimit(1)
-                            .accessibilityIdentifier("live-transcript-speaker-\(index)")
+                            .accessibilityIdentifier("live-transcript-speaker-\(row.rowIndex)")
                         if speaker.isAutoRecognised {
                             autoTag
-                                .accessibilityIdentifier("live-transcript-auto-\(index)")
+                                .accessibilityIdentifier("live-transcript-auto-\(row.rowIndex)")
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -297,16 +315,22 @@ struct MeetingView: View {
                 positionMs: 0,
                 seek: { _ in },
                 canPlay: false,
-                findRanges: model.find.ranges[paragraphID, default: []],
-                selectedFindRange: model.find.selected?.paragraph == paragraphID ? model.find.selected?.range : nil,
+                findRanges: model.find.liveRanges[row.id, default: []],
+                selectedFindRange: model.find.selectedLiveMatch?.segmentID == row.id ? model.find.selectedLiveMatch?.range : nil,
                 dark: colorScheme == .dark,
                 muted: false
             )
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .id(paragraphID)
+        .id(row.id)
+        .onAppear {
+            visibleLiveTimestamps[row.id] = segment.startMs
+        }
+        .onDisappear {
+            visibleLiveTimestamps.removeValue(forKey: row.id)
+        }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("live-transcript-row-\(index)")
+        .accessibilityIdentifier("live-transcript-row-\(row.rowIndex)")
     }
     @ViewBuilder
     private func transcriptContent(proxy: ScrollViewProxy) -> some View {
@@ -334,8 +358,8 @@ struct MeetingView: View {
         if !isRecordingOrSaving && !isTranscribing, showsCompanionSuggestion { companionCard }
         if !meeting.moments.isEmpty { markedMomentsCard(proxy: proxy) }
         if showsLiveTranscript {
-            let segments = liveSegments
-            if segments.isEmpty {
+            let snapshot = activeLiveSnapshot
+            if snapshot.isEmpty {
                 if isRecordingOrSaving {
                     Text(UXText.text("live.listening"))
                         .font(.system(size: 13))
@@ -344,12 +368,8 @@ struct MeetingView: View {
                         .accessibilityIdentifier("live-transcript-listening")
                 }
             } else {
-                ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
-                    liveTurnRow(
-                        segment,
-                        index: index,
-                        showSpeaker: showsLiveSpeakerHeader(at: index, in: segments)
-                    )
+                ForEach(snapshot.rows) { row in
+                    liveTurnRow(row)
                 }
                 Color.clear
                     .frame(height: 1)
@@ -416,7 +436,7 @@ struct MeetingView: View {
 
     private var canPreserveFindScroll: Bool {
         !handScrolling &&
-        model.find.selected == nil &&
+        !model.find.hasAnySelection &&
         model.revealTurnID == nil &&
         model.revealPositionMs == nil
     }
@@ -511,6 +531,7 @@ struct MeetingView: View {
                     }
                     #endif
                 }
+                syncLiveTransition()
             }
             .onScrollPhaseChange { _,phase in
                 handScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
@@ -552,10 +573,35 @@ struct MeetingView: View {
                     }
                 }
             }
-            .onChange(of: liveSegments.last?.id) { _, lastID in
+            .onChange(of: observedLiveTailID) { _, lastID in
                 guard lastID != nil, hasLiveTranscriptContent, followingLive, !model.find.visible else { return }
                 if reduceMotion { proxy.scrollTo("live-transcript-tail", anchor: .bottom) }
                 else { withAnimation { proxy.scrollTo("live-transcript-tail", anchor: .bottom) } }
+            }
+            .onChange(of: liveFeedRevisionForMeeting) { _, _ in
+                syncLiveTransition()
+            }
+            .onChange(of: isLiveOrAwaitingPublishedTurns) { _, _ in
+                syncLiveTransition()
+            }
+            .onChange(of: followingLive) { _, _ in
+                syncLiveTransition()
+            }
+            .onChange(of: visibleLiveTimestamps) { _, _ in
+                if !followingLive { syncLiveTransition() }
+            }
+            .onChange(of: model.displayEntries.isEmpty) { wasEmpty, isEmpty in
+                guard wasEmpty, !isEmpty else { return }
+                if let targetTurnID = liveTransition.consumeAnchorForPublishedTurns(
+                    turns: model.turns,
+                    visibleTurns: visibleTurns,
+                    background: meeting.backgroundSpeakerIDs
+                ) {
+                    Task { @MainActor in
+                        await Task.yield()
+                        proxy.scrollTo(targetTurnID, anchor: .top)
+                    }
+                }
             }
             .onChange(of: model.find.visible) { _, visible in
                 lastObservedFindVisible = visible
@@ -565,12 +611,16 @@ struct MeetingView: View {
                 lastObservedFocusRequest = request
                 activateFindScrollLock(target: lastStableOffset)
             }
-            .onChange(of: model.find.selected) { _, match in
-                if let match {
-                    clearFindScrollLock()
-                    model.handScrolledTranscript()
+            .onChange(of: model.find.navigationRequestID) { _, _ in
+                guard let target = model.find.navigationTarget else { return }
+                clearFindScrollLock()
+                model.handScrolledTranscript()
+                switch target {
+                case .turn(let paragraphID):
+                    proxy.scrollTo(paragraphID, anchor: .center)
+                case .liveSegment(let segmentID):
                     if hasLiveTranscriptContent { followingLive = false }
-                    proxy.scrollTo(match.paragraph, anchor: .center)
+                    proxy.scrollTo(segmentID, anchor: .center)
                 }
             }
             .task(id: RevealRequest(tab: model.tab, revision: model.turnsRevision,
@@ -665,6 +715,12 @@ struct MeetingView: View {
                 HStack { Spacer(); Button(UXText.text("common.close")) { explainingFallback = false }.inkProminentButton().keyboardShortcut(.defaultAction) }
             }.font(.system(size: 13)).padding(26).frame(width: 480).onExitCommand { explainingFallback = false }
         }
+        .task(id: meeting.folder) {
+            let resolved = await liveTranscript.resolveCanonicalKey(for: meeting.folder)
+            guard !Task.isCancelled else { return }
+            canonicalFolderKey = resolved
+            syncLiveTransition()
+        }
         // D52: the live source line comes from session.json only (GNOME live_problem).
         .task(id: "\(meeting.libraryKey)#\(LibraryStore.shared.revision)#\(meeting.state.lifecycle)") {
             guard isRecordingOrSaving else { sourceProblem = false; return }
@@ -675,23 +731,23 @@ struct MeetingView: View {
             if !Task.isCancelled { sourceProblem = problem }
         }
         .task(id: FindRequest(query: model.find.query, revision: model.turnsRevision,
-                              liveRevision: liveTranscript.revision,
+                              liveRevision: liveFeedRevisionForMeeting,
                               language: UXText.language.rawValue, locale: UXText.locale.identifier,
                               names: meeting.speakerDisplayNames, mergedInto: meeting.mergedInto,
                               background: meeting.backgroundSpeakerIDs)) {
             await model.find.search(
                 turns: model.turns,
-                liveSegments: liveSegments,
+                liveSegments: activeLiveSnapshot.segments,
                 meeting: meeting,
                 language: UXText.language,
                 locale: UXText.locale
             )
         }
         .task(id: MomentPreviewRequest(moments: meeting.moments, revision: model.turnsRevision,
-                                       liveRevision: liveTranscript.revision,
+                                       liveRevision: liveFeedRevisionForMeeting,
                                        language: UXText.language.rawValue, locale: UXText.locale.identifier,
                                        names: meeting.speakerDisplayNames, background: meeting.backgroundSpeakerIDs)) {
-            await model.refreshMomentPreviews(liveSegments: liveSegments, liveSpeakers: liveSpeakers)
+            await model.refreshMomentPreviews(liveSnapshot: activeLiveSnapshot)
         }
         .onChange(of: meeting.title) { _, _ in recordingModel?.update(meeting) }
         .onChange(of: meeting.state.lifecycle) { _, _ in
@@ -706,11 +762,14 @@ struct MeetingView: View {
         .onChange(of: meeting.audioTracks) { _, _ in recordingModel?.update(meeting) }
         .onChange(of: meeting.moments) { _, _ in recordingModel?.update(meeting) }
         .onDisappear { recordingModel?.flush() }
-        .onChange(of: meeting.libraryKey) { _, _ in
+        .onChange(of: meeting.libraryKey) { _, newKey in
             clearFindScrollLock()
             currentScrollOffset = 0
             lastStableOffset = 0
             followingLive = true
+            canonicalFolderKey = liveTranscript.cachedCanonicalKey(for: meeting.folder)
+            liveTransition.reset(for: newKey)
+            visibleLiveTimestamps = [:]
             showingSourcesPopover = false
             changingCapture = false
             explainingFallback = false
@@ -719,6 +778,16 @@ struct MeetingView: View {
             model.compactHeader = false
             model.compactHeaderProgress = 0
         }
+    }
+    private func syncLiveTransition() {
+        liveTransition.update(
+            meetingKey: meeting.libraryKey,
+            liveSnapshot: currentLiveSnapshot,
+            hasPublishedEntries: !model.displayEntries.isEmpty,
+            isLiveOrPreparing: isLiveOrAwaitingPublishedTurns,
+            followingLive: followingLive,
+            topVisibleTimestampMs: visibleLiveTimestamps.values.min()
+        )
     }
     private func revealSearchHit(in proxy: ScrollViewProxy) {
         guard model.tab == .transcript else { return }
@@ -738,7 +807,7 @@ struct MeetingView: View {
     private struct FindRequest: Hashable {
         let query: String
         let revision: Int
-        let liveRevision: Int
+        let liveRevision: UInt64
         let language: String
         let locale: String
         let names: [String:String]
@@ -748,7 +817,7 @@ struct MeetingView: View {
     private struct MomentPreviewRequest: Hashable {
         let moments: [MeetingMoment]
         let revision: Int
-        let liveRevision: Int
+        let liveRevision: UInt64
         let language: String
         let locale: String
         let names: [String: String]
@@ -856,7 +925,7 @@ struct MeetingView: View {
         // D130: expose playback seek (`moments.seek.a11y`) only when playback is available.
         // During Recording/Saving (no playback), scroll to the matching live segment if one
         // covers `atMs`, otherwise render a non-interactive row (keeping only Remove interactive).
-        let liveTargetIndex = !model.canPlay ? MeetingDetailModel.liveSegmentIndex(covering: moment.atMs, in: liveSegments) : nil
+        let liveTargetSegment = !model.canPlay ? activeLiveSnapshot.coveringSegment(at: moment.atMs) : nil
         return HStack(spacing: 10) {
             if model.canPlay {
                 Button {
@@ -867,12 +936,11 @@ struct MeetingView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(UXText.text("moments.seek.a11y", ["position": position]))
                 .accessibilityIdentifier("meeting-moment-" + moment.id)
-            } else if let liveTargetIndex {
+            } else if let liveTargetSegment {
                 Button {
                     followingLive = false
-                    let targetID = MeetingFindModel.liveParagraphID(for: liveTargetIndex)
-                    if reduceMotion { proxy.scrollTo(targetID, anchor: .center) }
-                    else { withAnimation { proxy.scrollTo(targetID, anchor: .center) } }
+                    if reduceMotion { proxy.scrollTo(liveTargetSegment.id, anchor: .center) }
+                    else { withAnimation { proxy.scrollTo(liveTargetSegment.id, anchor: .center) } }
                 } label: {
                     markedMomentRowContent(position: position, preview: preview)
                 }

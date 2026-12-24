@@ -986,4 +986,238 @@ struct LiveTranscriptionTests {
         #expect(Set(emitted.map(\.key)).count == 2)
         #expect(emitted[0].startMs < emitted[1].startMs)
     }
+
+    // MARK: - D-1694 Review Fixes (Transition, Off-Main Publisher, Stable Find, Interval Coverage)
+
+    @Test @MainActor func transitionRetainsLiveSnapshotDuringDelayedTurnPreparationAndRestoresAnchor() async {
+        let liveSegs = [
+            LiveTranscriptSegment(key: "s1", trackId: "mic", startMs: 5_000, endMs: 12_000, text: "Opening notes"),
+            LiveTranscriptSegment(key: "s2", trackId: "mic", startMs: 25_000, endMs: 32_000, text: "Mid-meeting decision"),
+            LiveTranscriptSegment(key: "s3", trackId: "mic", startMs: 60_000, endMs: 68_000, text: "Closing items"),
+        ]
+        let liveSnapshot = LiveTranscriptSnapshot(revision: 1, segments: liveSegs, speakers: [:])
+
+        var transition = LiveTranscriptTransition()
+        // Reader is scrolled up to the 25s segment while transcribing.
+        transition.update(
+            meetingKey: "meeting-1",
+            liveSnapshot: liveSnapshot,
+            hasPublishedEntries: false,
+            isLiveOrPreparing: true,
+            followingLive: false,
+            topVisibleTimestampMs: 25_000
+        )
+
+        // Start a delayed TurnPreparation (simulating completed transcript arriving while
+        // LiveTranscriptFeed was already cleared and isTranscribing became false).
+        let gate = DispatchSemaphore(value: 0)
+        var deliveredTurns: [MeetingPresentation.Turn] = []
+        let prep = TurnPreparation(prepare: { items, gaps in
+            gate.wait()
+            return MeetingPresentation.turns(items, gaps: gaps, endsBoundedByAudio: false)
+        }) { turns in
+            deliveredTurns = turns
+        }
+        let items: [LibraryTranscriptItem] = [
+            .init(speaker: "sp1", startMs: 4_800, endMs: 12_200, text: "Opening notes."),
+            .init(speaker: "sp2", startMs: 24_500, endMs: 32_500, text: "Mid-meeting decision."),
+            .init(speaker: "sp1", startMs: 59_800, endMs: 68_100, text: "Closing items."),
+        ]
+        prep.request(items)
+
+        // Live feed is cleared and transcription finished, but TurnPreparation has not delivered yet.
+        transition.update(
+            meetingKey: "meeting-1",
+            liveSnapshot: .empty,
+            hasPublishedEntries: false,
+            isLiveOrPreparing: prep.preparing,
+            followingLive: false,
+            topVisibleTimestampMs: nil
+        )
+        #expect(prep.preparing)
+        #expect(transition.shouldShowLiveTranscript(current: .empty, hasPublishedEntries: false, isRecordingOrSaving: false, isTranscribing: false))
+        #expect(transition.effectiveSnapshot(current: .empty, hasPublishedEntries: false).segments.count == 3)
+
+        // Release TurnPreparation and wait deterministically for delivery.
+        gate.signal()
+        while deliveredTurns.isEmpty {
+            await Task.yield()
+        }
+        let visible = MeetingPresentation.foregroundTurns(in: deliveredTurns, background: [])
+        let anchorTurnID = transition.consumeAnchorForPublishedTurns(turns: deliveredTurns, visibleTurns: visible, background: [])
+        #expect(anchorTurnID == deliveredTurns[1].id)
+        #expect(transition.retainedSnapshot == nil)
+        #expect(!transition.shouldShowLiveTranscript(current: .empty, hasPublishedEntries: true, isRecordingOrSaving: false, isTranscribing: false))
+    }
+
+    @Test func publisherBuildsTenThousandSegmentSnapshotOffMainWithRetroactiveSpeakerReassignments() async {
+        final class DeliveryBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var latest: LiveTranscriptPublisher.Publication?
+            var deliveredOffMain = false
+            var continuation: CheckedContinuation<LiveTranscriptPublisher.Publication, Never>?
+
+            func record(_ pubs: [LiveTranscriptPublisher.Publication]) {
+                guard let last = pubs.last else { return }
+                let offMain = !Thread.isMainThread
+                lock.lock()
+                latest = last
+                deliveredOffMain = offMain
+                let cont = continuation
+                continuation = nil
+                lock.unlock()
+                cont?.resume(returning: last)
+            }
+
+            func waitForNext() async -> LiveTranscriptPublisher.Publication {
+                await withCheckedContinuation { cont in
+                    lock.lock()
+                    if let existing = latest {
+                        latest = nil
+                        lock.unlock()
+                        cont.resume(returning: existing)
+                        return
+                    }
+                    continuation = cont
+                    lock.unlock()
+                }
+            }
+        }
+
+        let box = DeliveryBox()
+        let store = LiveTranscriptStore()
+        let publisher = LiveTranscriptPublisher(store: store) { pubs in
+            box.record(pubs)
+        }
+        let rec = "/tmp/rec-10k"
+        let provisional = LiveSpeakerInfo(id: "live-mic-spk-1", name: "Speaker 1", provenance: .provisional, colourIndex: 0)
+        let reassigned = LiveSpeakerInfo(id: "live-mic-spk-2", name: "Alex", provenance: .auto, colourIndex: 2, voiceId: "v-alex")
+
+        for i in 0..<10_000 {
+            let start = Int64(i * 1_000)
+            _ = store.append(
+                LiveTranscriptSegment(key: "seg-\(i)", trackId: "mic", startMs: start, endMs: start + 900, text: "Segment \(i)", speaker: provisional),
+                for: rec
+            )
+        }
+        // Trigger off-main publication via retroactive speaker reassignment on a subset of segments.
+        let assignments = stride(from: 0, to: 10_000, by: 2).map { i in
+            LiveSegmentSpeakerAssignment(segmentId: "mic:seg-\(i)", speaker: reassigned)
+        }
+        #expect(publisher.reassignSegmentSpeakers(assignments, for: rec))
+
+        let pub = await box.waitForNext()
+        #expect(box.deliveredOffMain)
+        #expect(publisher.isCurrent(pub))
+        #expect(pub.snapshot.segments.count == 10_000)
+        #expect(pub.snapshot.rows.count == 10_000)
+        #expect(pub.snapshot.rows[0].resolvedSpeaker?.name == "Alex")
+        #expect(pub.snapshot.rows[0].showSpeakerHeader)
+        #expect(pub.snapshot.rows[1].resolvedSpeaker?.name == "Speaker 1")
+        #expect(pub.snapshot.rows[1].showSpeakerHeader)
+        #expect(pub.snapshot.rows[9_998].resolvedSpeaker?.name == "Alex")
+
+        // Clearing invalidates previous publication generation.
+        publisher.clear(folderPath: rec)
+        #expect(!publisher.isCurrent(pub))
+    }
+
+    @Test func liveTranscriptFindPreservesSelectionOnAppendedAndOutOfOrderSegments() throws {
+        let locale = Locale(identifier: "en_US")
+        let seg2 = LiveTranscriptSegment(key: "seg-2", trackId: "mic", startMs: 10_000, endMs: 15_000, text: "We should finalize the budget today.")
+        let seg4 = LiveTranscriptSegment(key: "seg-4", trackId: "mic", startMs: 30_000, endMs: 35_000, text: "The budget looks solid.")
+
+        // Initial query selects first match and requests navigation.
+        let initial = try LiveTranscriptFind.search(
+            segments: [seg2, seg4],
+            query: "budget",
+            locale: locale,
+            previousSelection: nil,
+            isSameQueryRefresh: false
+        )
+        #expect(initial.matches.count == 2)
+        #expect(initial.selected?.segmentID == seg2.id)
+        #expect(initial.selectedIndex == 0)
+        #expect(initial.shouldNavigate)
+
+        // Appending a new matching segment preserves selection without triggering navigation.
+        let seg5 = LiveTranscriptSegment(key: "seg-5", trackId: "mic", startMs: 40_000, endMs: 45_000, text: "Budget approved.")
+        let afterAppend = try LiveTranscriptFind.search(
+            segments: [seg2, seg4, seg5],
+            query: "budget",
+            locale: locale,
+            previousSelection: initial.selected,
+            isSameQueryRefresh: true
+        )
+        #expect(afterAppend.matches.count == 3)
+        #expect(afterAppend.selected == initial.selected)
+        #expect(afterAppend.selectedIndex == 0)
+        #expect(!afterAppend.shouldNavigate)
+
+        // Inserting an out-of-order earlier segment from another track shifts indices,
+        // yet preserves the exact selected segment identity and does NOT trigger navigation.
+        let seg1 = LiveTranscriptSegment(key: "seg-1", trackId: "remote", startMs: 2_000, endMs: 6_000, text: "Earlier budget comment.")
+        let afterOutOfOrder = try LiveTranscriptFind.search(
+            segments: [seg1, seg2, seg4, seg5],
+            query: "budget",
+            locale: locale,
+            previousSelection: afterAppend.selected,
+            isSameQueryRefresh: true
+        )
+        #expect(afterOutOfOrder.matches.count == 4)
+        #expect(afterOutOfOrder.selected?.segmentID == seg2.id)
+        #expect(afterOutOfOrder.selected == initial.selected)
+        #expect(afterOutOfOrder.selectedIndex == 1)
+        #expect(!afterOutOfOrder.shouldNavigate)
+
+        // Explicit stepping advances cleanly.
+        let stepped = LiveTranscriptFind.adjacent(to: afterOutOfOrder.selected, direction: .next, in: afterOutOfOrder.matches)
+        #expect(stepped?.match.segmentID == seg4.id)
+        #expect(stepped?.index == 2)
+
+        // If the selected segment disappears, refresh moves to the first match and navigates.
+        let afterRemoval = try LiveTranscriptFind.search(
+            segments: [seg1, seg4, seg5],
+            query: "budget",
+            locale: locale,
+            previousSelection: afterOutOfOrder.selected,
+            isSameQueryRefresh: true
+        )
+        #expect(afterRemoval.selected?.segmentID == seg1.id)
+        #expect(afterRemoval.shouldNavigate)
+    }
+
+    @Test func coverageIndexRejectsLongGapsTrailingSilenceAndSupportsOverlappingTracks() {
+        let gapped = [
+            LiveTranscriptSegment(key: "a1", trackId: "mic", startMs: 5_000, endMs: 10_000, text: "First"),
+            LiveTranscriptSegment(key: "a2", trackId: "mic", startMs: 90_000, endMs: 100_000, text: "Second"),
+        ]
+        let gappedIndex = LiveTranscriptCoverageIndex(segments: gapped)
+
+        // Before first segment, inside long gap (80s), and in trailing silence (100.001s / 103s) all return nil.
+        for uncovered in [Int64(2_000), 10_001, 50_000, 80_000, 89_999, 100_001, 103_000, 120_000] {
+            #expect(gappedIndex.coveringIndex(at: uncovered, in: gapped) == nil)
+            #expect(LiveTranscriptCoverageIndex.coveringIndex(at: uncovered, in: gapped) == nil)
+        }
+        // Covered endpoints and interiors resolve accurately.
+        #expect(gappedIndex.coveringIndex(at: 5_000, in: gapped) == 0)
+        #expect(gappedIndex.coveringIndex(at: 10_000, in: gapped) == 0)
+        #expect(gappedIndex.coveringIndex(at: 90_000, in: gapped) == 1)
+        #expect(gappedIndex.coveringIndex(at: 100_000, in: gapped) == 1)
+
+        // Overlapping tracks: long track A [0, 60s] with short interjections B [10s, 12s] and C [15s, 18s].
+        let overlapping = [
+            LiveTranscriptSegment(key: "long", trackId: "mic", startMs: 0, endMs: 60_000, text: "Long explanation"),
+            LiveTranscriptSegment(key: "short1", trackId: "remote", startMs: 10_000, endMs: 12_000, text: "Right"),
+            LiveTranscriptSegment(key: "short2", trackId: "remote", startMs: 15_000, endMs: 18_000, text: "Agreed"),
+        ]
+        let overlapIndex = LiveTranscriptCoverageIndex(segments: overlapping)
+        // Mark at 30s falls after short interjections end, but is still covered by long track A!
+        #expect(overlapIndex.coveringIndex(at: 30_000, in: overlapping) == 0)
+        #expect(LiveTranscriptCoverageIndex.coveringIndex(at: 30_000, in: overlapping) == 0)
+        // Mark at 11s hits the overlapping interjection B; at 16s hits C; at 65s is trailing silence (nil).
+        #expect(overlapIndex.coveringIndex(at: 11_000, in: overlapping) == 1)
+        #expect(overlapIndex.coveringIndex(at: 16_000, in: overlapping) == 2)
+        #expect(overlapIndex.coveringIndex(at: 65_000, in: overlapping) == nil)
+    }
 }

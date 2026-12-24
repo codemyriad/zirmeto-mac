@@ -129,11 +129,11 @@ struct AppCommands: Commands {
             Button(UXText.text("mac.legacy.nextMatch")) {
                 activeDetail?.find.step(.next)
             }.keyboardShortcut("g",modifiers:.command)
-                .disabled(speakerDialog || activeDetail?.find.visible != true || activeDetail?.find.matches.isEmpty != false)
+                .disabled(speakerDialog || activeDetail?.find.visible != true || activeDetail?.find.hasMatches != true)
             Button(UXText.text("mac.legacy.previousMatch")) {
                 activeDetail?.find.step(.previous)
             }.keyboardShortcut("g",modifiers:[.command,.shift])
-                .disabled(speakerDialog || activeDetail?.find.visible != true || activeDetail?.find.matches.isEmpty != false)
+                .disabled(speakerDialog || activeDetail?.find.visible != true || activeDetail?.find.hasMatches != true)
             Divider()
             Button(UXText.text("search.field.placeholder")) {
                 LibrarySearchModel.shared.requestSidebarFocus()

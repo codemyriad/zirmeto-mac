@@ -5,19 +5,37 @@ import Foundation
 import Observation
 
 @MainActor @Observable final class MeetingFindModel {
+    enum NavigationTarget: Equatable {
+        case turn(Int)
+        case liveSegment(String)
+    }
+
     var visible = false
     var query = ""
     var focused = false
     private(set) var matches: [TranscriptFind.Match] = []
     private(set) var selected: TranscriptFind.Match?
-    private(set) var ranges: [Int:[NSRange]] = [:]
+    private(set) var ranges: [Int: [NSRange]] = [:]
+    private(set) var liveMatches: [LiveTranscriptFind.Match] = []
+    private(set) var selectedLiveMatch: LiveTranscriptFind.Match?
+    private(set) var liveRanges: [String: [NSRange]] = [:]
     private(set) var selectedIndex: Int?
+    private(set) var navigationTarget: NavigationTarget?
+    private(set) var navigationRequestID = 0
     private(set) var focusRequest = 0
     private(set) var handledFocusRequest = 0
     private(set) var searching = false
     private(set) var completedQuery: String?
     private(set) var completedRevision = 0
     @ObservationIgnored private var revision = 0
+
+    var hasMatches: Bool {
+        !matches.isEmpty || !liveMatches.isEmpty
+    }
+
+    var hasAnySelection: Bool {
+        selected != nil || selectedLiveMatch != nil
+    }
 
     func requestFocus() { visible = true; focusRequest &+= 1 }
     func close() {
@@ -28,7 +46,11 @@ import Observation
         matches = []
         selected = nil
         ranges = [:]
+        liveMatches = []
+        selectedLiveMatch = nil
+        liveRanges = [:]
         selectedIndex = nil
+        navigationTarget = nil
         searching = false
         completedQuery = nil
     }
@@ -38,23 +60,34 @@ import Observation
         return true
     }
     func step(_ direction: TranscriptFind.Direction) {
+        if !liveMatches.isEmpty {
+            if let next = LiveTranscriptFind.adjacent(to: selectedLiveMatch, direction: direction, in: liveMatches) {
+                selectedLiveMatch = next.match
+                selectedIndex = next.index
+                navigationTarget = .liveSegment(next.match.segmentID)
+                navigationRequestID &+= 1
+            }
+            return
+        }
         selected = TranscriptFind.adjacent(to: selected, direction: direction, in: matches)
         selectedIndex = selected.flatMap { matches.firstIndex(of: $0) }
+        if let selected {
+            navigationTarget = .turn(selected.paragraph)
+            navigationRequestID &+= 1
+        }
     }
     var status: String {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        if matches.isEmpty {
+        let total = !liveMatches.isEmpty ? liveMatches.count : matches.count
+        if total == 0 {
             return UXText.text("mac.legacy.match.none", ["query": trimmed])
         }
         return UXText.text("meeting.find.position", [
             "index": ((selectedIndex ?? 0) + 1).formatted(.number.locale(UXText.locale)),
-            "count": matches.count.formatted(.number.locale(UXText.locale)),
+            "count": total.formatted(.number.locale(UXText.locale)),
         ])
     }
-    /// Stable negative paragraph ID for live transcript segment at `index` so find matches
-    /// never collide with published turn IDs (`0, 1, ...`).
-    nonisolated static func liveParagraphID(for index: Int) -> Int { -(index + 1) }
 
     func search(
         turns: [MeetingPresentation.Turn],
@@ -66,28 +99,79 @@ import Observation
         revision &+= 1
         let requestedRevision = revision
         let requestedQuery = query
-        let previous = selected
-        matches = []; selected = nil; ranges = [:]; selectedIndex = nil; searching = true
+        let trimmed = requestedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isSameQueryRefresh = (completedQuery == requestedQuery) && !trimmed.isEmpty
+        let previousTurnSelection = selected
+        let previousLiveSelection = selectedLiveMatch
+
+        // Keep existing results visible during a same-query refresh so publication is atomic
+        // and never drops highlights or triggers a spurious scroll-back (D130 review).
+        if !isSameQueryRefresh {
+            matches = []
+            selected = nil
+            ranges = [:]
+            liveMatches = []
+            selectedLiveMatch = nil
+            liveRanges = [:]
+            selectedIndex = nil
+            navigationTarget = nil
+        }
+        searching = true
         defer { if requestedRevision == revision { searching = false } }
-        guard !requestedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+
+        guard !trimmed.isEmpty else {
+            matches = []
+            selected = nil
+            ranges = [:]
+            liveMatches = []
+            selectedLiveMatch = nil
+            liveRanges = [:]
+            selectedIndex = nil
+            navigationTarget = nil
             completedQuery = requestedQuery
             completedRevision &+= 1
             return
         }
-        let task = Task.detached {
-            let paragraphs: [TranscriptFind.Paragraph]
-            if turns.isEmpty && !liveSegments.isEmpty {
-                paragraphs = liveSegments.enumerated().map { index, segment in
-                    TranscriptFind.Paragraph(id: Self.liveParagraphID(for: index), text: segment.text)
-                }
-            } else {
-                let fallback = LibraryLocalization.shared.text("common.speaker.unnamed", ["n":"1"], language:language, locale:locale)
-                let names = Dictionary(uniqueKeysWithValues: Set(turns.map(\.speaker)).map { id in
-                    (id, meeting.speaker(for:id)?.displayName(language:language,locale:locale) ?? fallback)
-                })
-                let backgroundIDs = meeting.backgroundSpeakerIDs
-                paragraphs = try TranscriptFind.paragraphs(in: turns, names: names, background: backgroundIDs, locale: locale, language: language)
+
+        if turns.isEmpty && !liveSegments.isEmpty {
+            let task = Task.detached {
+                try LiveTranscriptFind.search(
+                    segments: liveSegments,
+                    query: requestedQuery,
+                    locale: locale,
+                    previousSelection: previousLiveSelection,
+                    isSameQueryRefresh: isSameQueryRefresh
+                )
             }
+            do {
+                let result = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
+                guard !Task.isCancelled, requestedRevision == revision, requestedQuery == query else { return }
+                // Atomic publication of live search results.
+                matches = []
+                selected = nil
+                ranges = [:]
+                liveMatches = result.matches
+                liveRanges = result.rangesBySegmentID
+                selectedLiveMatch = result.selected
+                selectedIndex = result.selectedIndex
+                if result.shouldNavigate, let target = result.selected {
+                    navigationTarget = .liveSegment(target.segmentID)
+                    navigationRequestID &+= 1
+                }
+                completedQuery = requestedQuery
+                completedRevision &+= 1
+            } catch is CancellationError { }
+            catch { assertionFailure("Unexpected live transcript find failure: \(error)") }
+            return
+        }
+
+        let task = Task.detached {
+            let fallback = LibraryLocalization.shared.text("common.speaker.unnamed", ["n": "1"], language: language, locale: locale)
+            let names = Dictionary(uniqueKeysWithValues: Set(turns.map(\.speaker)).map { id in
+                (id, meeting.speaker(for: id)?.displayName(language: language, locale: locale) ?? fallback)
+            })
+            let backgroundIDs = meeting.backgroundSpeakerIDs
+            let paragraphs = try TranscriptFind.paragraphs(in: turns, names: names, background: backgroundIDs, locale: locale, language: language)
             let found = try TranscriptFind.matches(in: paragraphs, query: requestedQuery, locale: locale)
             try Task.checkCancellation()
             return (matches: found, ranges: Dictionary(grouping: found, by: \.paragraph).mapValues { $0.map(\.range) })
@@ -95,9 +179,21 @@ import Observation
         do {
             let found = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
             guard !Task.isCancelled, requestedRevision == revision, requestedQuery == query else { return }
-            matches = found.matches; ranges = found.ranges
-            selected = previous.flatMap { found.matches.contains($0) ? $0 : nil } ?? found.matches.first
-            selectedIndex = selected.flatMap { found.matches.firstIndex(of: $0) }
+            let preserved = previousTurnSelection.flatMap { found.matches.contains($0) ? $0 : nil }
+            let nextSelected = preserved ?? found.matches.first
+            let shouldNavigate = nextSelected != nil && (!isSameQueryRefresh || preserved == nil)
+            // Atomic publication of published-turn search results.
+            liveMatches = []
+            selectedLiveMatch = nil
+            liveRanges = [:]
+            matches = found.matches
+            ranges = found.ranges
+            selected = nextSelected
+            selectedIndex = nextSelected.flatMap { found.matches.firstIndex(of: $0) }
+            if shouldNavigate, let nextSelected {
+                navigationTarget = .turn(nextSelected.paragraph)
+                navigationRequestID &+= 1
+            }
             completedQuery = requestedQuery
             completedRevision &+= 1
         } catch is CancellationError { }
