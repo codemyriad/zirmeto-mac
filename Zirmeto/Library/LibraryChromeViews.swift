@@ -1503,6 +1503,7 @@ fileprivate final class MeetingTitlebarOverlayModel {
     private var cutoutEffectsActive = false
     nonisolated(unsafe) private var displayLink: CADisplayLink?
     private var transitionDeadline: CFTimeInterval = 0
+    private var sidebarSettlement: (show: Bool, deadline: CFTimeInterval, finish: () -> Void)?
     private var isUpdatingLayout = false
     private var titleMaskAnimationToken = 0
     private var titleMaskAnimating = false
@@ -1668,6 +1669,14 @@ fileprivate final class MeetingTitlebarOverlayModel {
         layoutNow()
     }
 
+    /// The split can outlive SwiftUI's animation. Sample on the window's
+    /// existing display link, including when there is no meeting title.
+    func whenSidebarSettled(show: Bool, finish: @escaping () -> Void) {
+        noteTransition()
+        guard displayLink != nil else { finish(); return }
+        sidebarSettlement = (show, transitionDeadline, finish)
+    }
+
     func register(anchor: ToolbarOverlayEdgeAnchor.AnchorView) {
         anchors.removeAll { $0.window == nil && $0.targetWindow == nil }
         if !anchors.contains(where: { $0 === anchor }) {
@@ -1716,11 +1725,21 @@ fileprivate final class MeetingTitlebarOverlayModel {
     private func stopDisplayLink() {
         displayLink?.invalidate()
         displayLink = nil
+        sidebarSettlement = nil
     }
 
     @objc private func handleDisplayLink(_ sender: CADisplayLink) {
         layoutNow()
-        if CACurrentMediaTime() >= transitionDeadline {
+        // Use the same instant for both deadlines. Reading the clock again
+        // after inspecting the split can drop the last tick without finishing.
+        let now = CACurrentMediaTime()
+        if let pending = sidebarSettlement,
+           now >= pending.deadline || settledSidebarVisibility() == pending.show {
+            sidebarSettlement = nil
+            pending.finish()
+        }
+        // The completion may itself have started the reverse transition.
+        if now >= transitionDeadline {
             stopDisplayLink()
         }
     }
@@ -2037,6 +2056,26 @@ fileprivate final class MeetingTitlebarOverlayModel {
            containerView.superview !== toolbarView || toolbarView.subviews.last !== containerView {
             toolbarView.addSubview(containerView, positioned: .above, relativeTo: nil)
         }
+    }
+
+    /// Require AppKit's collapse state and the presented sidebar to agree.
+    /// During the slide the model frame can already be at the destination.
+    private func settledSidebarVisibility() -> Bool? {
+        guard let window, let content = window.contentView,
+              let split = Self.findSplitView(in: content),
+              let controller = split.delegate as? NSSplitViewController,
+              let item = controller.splitViewItems.first(where: { $0.behavior == .sidebar })
+                  ?? controller.splitViewItems.first else { return nil }
+        var view = item.viewController.view
+        while let parent = view.superview, parent !== split { view = parent }
+        if view.superview !== split || view.isHiddenOrHasHiddenAncestor {
+            return item.isCollapsed ? false : nil
+        }
+        let frame = Self.effectiveWindowRect(of: view, in: window, themeFrame: content.superview)
+        if item.isCollapsed { return frame.maxX <= 1 || frame.width <= 1 ? false : nil }
+        let destination = view.convert(view.bounds, to: nil)
+        guard frame.width > 1, frame.maxX > 1, abs(frame.maxX - destination.maxX) <= 1 else { return nil }
+        return true
     }
 
     private func measureSidebarEdgeX(in window: NSWindow, themeFrame: NSView) -> CGFloat {

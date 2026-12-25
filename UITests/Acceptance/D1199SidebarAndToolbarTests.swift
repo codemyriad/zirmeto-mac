@@ -428,6 +428,44 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 }
             }
 
+            // D-1647: Import and the live pill intentionally stay visible with the
+            // sidebar closed. Require the actual list before moving to another scenario.
+            let commands = window.staticTexts["sidebar-command-count"].firstMatch
+            var expectedCommands = 0
+            func verifySidebar(open: Bool, phase: String, iteration: Int) -> Bool {
+                let outline = window.outlines.firstMatch
+                let pill = window.descendants(matching: .any)["toolbar-live-pill"].firstMatch
+                let ready = waitFor({
+                    guard window.exists, importBtn.exists, importBtn.isHittable,
+                          pill.exists, pill.isHittable, commands.exists,
+                          self.visibleText(commands) == String(expectedCommands) else { return false }
+                    if isMacOS26OrLater {
+                        guard sidebarToggle.exists, sidebarToggle.isHittable,
+                              sidebarToggle.label == (open ? "Hide Sidebar" : "Show Sidebar") else { return false }
+                    }
+                    if !open { return !outline.exists }
+                    guard outline.exists, cards.count >= 2,
+                          cards.element(boundBy: 0).isHittable,
+                          cards.element(boundBy: 1).isHittable else { return false }
+                    // AX existence can precede the end of the animation. Keep the
+                    // one-point idle anchor contract before measuring the live pill.
+                    let frame = importBtn.frame
+                    return abs(frame.minX - idleImportFrame.minX) <= 1.0
+                        && abs(frame.minY - idleImportFrame.minY) <= 1.0
+                }, timeout: 10)
+                guard ready else {
+                    let label = sidebarToggle.exists ? sidebarToggle.label : "missing"
+                    let rows = outline.exists ? "\(cards.count) cards" : "no outline"
+                    if window.exists {
+                        _ = attachWindowScreenshot(window, name: "d1647-\(phase)-\(size)-\(iteration)")
+                    }
+                    let received = commands.exists ? visibleText(commands) : "missing"
+                    XCTFail("[D-1647] \(phase) failed at \(size) iteration \(iteration), toggle \(label), \(rows), commands \(received)/\(expectedCommands)")
+                    return false
+                }
+                return true
+            }
+
             for iteration in 1...5 {
                 // Scenario 1: start and stop twice from toolbar-record.
                 for sub in 1...2 {
@@ -495,55 +533,22 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 recordBtn.click()
                 dismissRecordFirstSheetIfNeeded()
                 checkLivePill(scenario: "sidebar-before-close", iteration: iteration)
-                let outline = window.outlines.firstMatch
-                let pageStopBtn = window.buttons["recording-page-stop"].firstMatch
-                let openDetailX: CGFloat? = waitForElement(pageStopBtn, timeout: 5) ? pageStopBtn.frame.minX : nil
+                // Keep the commands adjacent to exercise a reopen during collapse.
                 app.typeKey("s", modifierFlags: [.command, .control])
-                // Wait for the sidebar close transition to complete and settle before
-                // reopening. Sending a second ⌃⌘S mid-animation can leave the sidebar
-                // closed on macOS 27 while toolbar-import stays visible at its idle anchor.
-                var lastClosedDetailX: CGFloat?
-                var stableClosedPolls = 0
-                XCTAssertTrue(waitFor({
-                    guard !outline.exists else { return false }
-                    let pill = window.descendants(matching: .any)["toolbar-live-pill"].firstMatch
-                    guard pill.exists, pill.isHittable, importBtn.exists, importBtn.isHittable else { return false }
-                    if let openX = openDetailX, pageStopBtn.exists {
-                        let currentX = pageStopBtn.frame.minX
-                        guard currentX < openX - 40.0 else {
-                            lastClosedDetailX = currentX
-                            stableClosedPolls = 0
-                            return false
-                        }
-                        if let previousX = lastClosedDetailX, abs(currentX - previousX) <= 0.5 {
-                            stableClosedPolls += 1
-                        } else {
-                            stableClosedPolls = 0
-                        }
-                        lastClosedDetailX = currentX
-                        return stableClosedPolls >= 2
-                    }
-                    return true
-                }, timeout: 10), "Sidebar must close and settle while recording (iter \(iteration) \(size))")
                 app.typeKey("s", modifierFlags: [.command, .control])
-                // Wait for the sidebar outline/cards to reappear on-screen and for
-                // toolbar-import to settle at its idle anchor (Option E keeps toolbar-import
-                // visible even while closed, so checking importBtn alone is not sufficient).
-                XCTAssertTrue(waitFor({
-                    guard outline.exists, cards.count >= 2 else { return false }
-                    let secondCard = cards.element(boundBy: 1)
-                    guard secondCard.exists, secondCard.isHittable, secondCard.frame.minX >= window.frame.minX else {
-                        return false
-                    }
-                    if let openX = openDetailX, pageStopBtn.exists {
-                        guard abs(pageStopBtn.frame.minX - openX) <= 2.0 else { return false }
-                    }
-                    guard importBtn.exists, importBtn.isHittable else { return false }
-                    let frame = importBtn.frame
-                    return abs(frame.minX - idleImportFrame.minX) <= 1.0
-                        && abs(frame.minY - idleImportFrame.minY) <= 1.0
-                }, timeout: 10), "Sidebar and toolbar-import must reopen and settle at their idle anchors (iter \(iteration) \(size))")
+                expectedCommands += 2
+                guard verifySidebar(open: true, phase: "rapid-reopen", iteration: iteration) else { return }
                 checkLivePill(scenario: "sidebar-reopened", iteration: iteration)
+                if iteration == 1 {
+                    // Separately prove each shortcut takes effect, once per window size.
+                    app.typeKey("s", modifierFlags: [.command, .control])
+                    expectedCommands += 1
+                    guard verifySidebar(open: false, phase: "close", iteration: iteration) else { return }
+                    app.typeKey("s", modifierFlags: [.command, .control])
+                    expectedCommands += 1
+                    guard verifySidebar(open: true, phase: "reopen", iteration: iteration) else { return }
+                    checkLivePill(scenario: "sidebar-normal-reopened", iteration: iteration)
+                }
                 stopRecording()
 
                 // Scenario 5: ⌘R with Finder active.
