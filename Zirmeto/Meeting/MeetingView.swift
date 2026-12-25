@@ -22,6 +22,7 @@ struct MeetingView: View {
     @State private var currentRawOffset: CGFloat = 0
     @State private var currentTopInset: CGFloat = 0
     @State private var topFindHeaderPadding: CGFloat = 0
+    @State private var paneHeaderHeight: CGFloat = 0
     @State private var pinnedHeaderHeight: CGFloat = 44
     @State private var maxScrollOffset: CGFloat = 0
     @State private var followingLive = true
@@ -382,26 +383,37 @@ struct MeetingView: View {
     private var hasPinnedStatusStrip: Bool {
         recordingModel != nil || isTranscribing
     }
+    private var isStatusStripPinned: Bool {
+        hasPinnedStatusStrip && paneHeaderHeight > 1 && currentScrollOffset >= paneHeaderHeight + 26
+    }
     private var extraFindTopInset: CGFloat {
         (model.find.visible && !hasPinnedStatusStrip) ? findBarHeight : 0
     }
     private var transcriptScrollBase: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 MeetingPaneHeader(model: model, format: format)
-                Section {
-                    if hasMeetingNotices {
-                        meetingNotices
-                    }
-                    transcriptContent
-                } header: {
-                    pinnedStatusStrip
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                            if height > 1, abs(pinnedHeaderHeight - height) > 0.5 {
-                                pinnedHeaderHeight = height
-                            }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        if height > 1, abs(paneHeaderHeight - height) > 0.5 {
+                            paneHeaderHeight = height
                         }
+                    }
+                if hasPinnedStatusStrip {
+                    if isStatusStripPinned {
+                        Color.clear.frame(height: pinnedHeaderHeight)
+                    } else {
+                        pinnedStatusStrip
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                                if height > 1, abs(pinnedHeaderHeight - height) > 0.5 {
+                                    pinnedHeaderHeight = height
+                                }
+                            }
+                    }
                 }
+                if hasMeetingNotices {
+                    meetingNotices
+                }
+                transcriptContent
             }
             .padding(.horizontal, 44)
             .padding(.top, 12 + (hasPinnedStatusStrip ? 0 : topFindHeaderPadding))
@@ -418,9 +430,9 @@ struct MeetingView: View {
         .scrollPosition($scrollPosition)
         .contentMargins(.top, extraFindTopInset, for: .scrollIndicators)
         .zirmetoTopScrollEdge(
-            pinnedHeaderActive: hasPinnedStatusStrip && model.compactHeader,
+            pinnedHeaderActive: isStatusStripPinned,
             pinnedHeaderHeight: pinnedHeaderHeight,
-            headerApproaching: hasPinnedStatusStrip && !model.compactHeader && currentScrollOffset > 1,
+            headerApproaching: hasPinnedStatusStrip && !isStatusStripPinned && currentScrollOffset > 1,
             fadeRampDistance: model.find.visible ? 18 : 30,
             extraTopInset: extraFindTopInset
         )
@@ -650,16 +662,36 @@ struct MeetingView: View {
             #endif
         }
         .overlay(alignment: .top) {
-            if model.find.visible {
-                MeetingFindBar(model: model.find) { model.tab = .transcript }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        if height > 1, abs(findBarHeight - height) > 0.5 {
-                            findBarHeight = height
-                            if model.find.visible, topFindHeaderPadding > 0, currentScrollOffset <= 1 {
-                                topFindHeaderPadding = height
+            topOverlayChrome
+        }
+    }
+
+    @ViewBuilder
+    private var topOverlayChrome: some View {
+        if model.find.visible || isStatusStripPinned {
+            VStack(spacing: 0) {
+                if model.find.visible {
+                    MeetingFindBar(model: model.find) { model.tab = .transcript }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            if height > 1, abs(findBarHeight - height) > 0.5 {
+                                findBarHeight = height
+                                if model.find.visible, topFindHeaderPadding > 0, currentScrollOffset <= 1 {
+                                    topFindHeaderPadding = height
+                                }
                             }
                         }
-                    }
+                }
+                if isStatusStripPinned {
+                    pinnedStatusStrip
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            if height > 1, abs(pinnedHeaderHeight - height) > 0.5 {
+                                pinnedHeaderHeight = height
+                            }
+                        }
+                        .padding(.horizontal, 44)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(ZirmetoTheme.meetingPageBackground)
+                }
             }
         }
     }
