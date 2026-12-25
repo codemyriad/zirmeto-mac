@@ -14,6 +14,7 @@ import ZirmetoWhistle
 public enum SegmentRecognitionCache {
     public static let format = RecognitionCacheFormat.version2
     public static let filename = ".recognition-cache.json"
+    static let journalFilename = ".recognition-cache.journal"
     public static let maxCacheFileBytes = 16 * 1024 * 1024
     public static let maxCacheSegments = 100_000
     public static let maxCachedWords = 10_000
@@ -120,6 +121,11 @@ public enum SegmentRecognitionCache {
 
     /// Converts raw recognizer output into a validated pure cache entry using IEEE round-to-nearest-even.
     public static func entry(from transcript: WhistleTranscript, sampleCount: Int) -> Entry? {
+        guard transcript.skipRecognitionCache != true else { return nil }
+        return validated(transcript, sampleCount: sampleCount)
+    }
+
+    static func validated(_ transcript: WhistleTranscript, sampleCount: Int) -> Entry? {
         guard sampleCount >= 1, sampleCount <= maxSampleCount else { return nil }
         let normalizedLanguage = TranscriptLanguage.written(transcript.language)
         guard !normalizedLanguage.isEmpty, normalizedLanguage.utf8.count <= maxLanguageBytes else { return nil }
@@ -217,24 +223,36 @@ public enum SegmentRecognitionCache {
         }
     }
 
-    /// Mutable in-memory cache store backed by `.recognition-cache.json`.
+    /// The first result is a conventional v2 snapshot, also used by LibraryScanner.
+    /// Further unique results append to a bounded log tied to the exact snapshot bytes.
     public struct Store: Sendable {
         public let modelIdentity: String
-        private var segments: [String: Entry]
+        private var segments: [String: Entry] = [:]
+        private var journal: Journal?
+        private var retainedBytes = 0
+        private var full = false
+        private var writeFailed = false
+        private(set) var bytesWritten = 0
+        private(set) var snapshotEncodes = 0
 
         public init(modelIdentity: String, segments: [String: Entry] = [:]) {
             self.modelIdentity = modelIdentity
-            self.segments = segments
+            for (key, entry) in segments {
+                insert(key: key, entry: entry)
+                if full { break }
+            }
         }
 
         public var count: Int { segments.count }
 
-        /// Loads `.recognition-cache.json` safely (`O_RDONLY | O_NOFOLLOW`, regular file, <= 16 MiB).
+        /// Both regular files together must fit the v2 byte and entry budgets.
         /// Any legacy version (`v1`), model mismatch, symlink, or corrupt JSON is ignored as an empty cache.
         public static func load(directory: URL, modelIdentity: String) -> Store {
             guard isValidModelIdentity(modelIdentity) else { return Store(modelIdentity: modelIdentity) }
             let url = directory.appendingPathComponent(filename)
-            guard let data = try? WhistleIO.readRegular(url, maximum: maxCacheFileBytes),
+            var info = stat()
+            guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+                  let data = try? WhistleIO.readRegular(url, maximum: maxCacheFileBytes),
                   let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   (root["format"] as? String) == format,
                   (root["model"] as? String) == modelIdentity,
@@ -242,14 +260,21 @@ public enum SegmentRecognitionCache {
                   rawSegments.count <= maxCacheSegments else {
                 return Store(modelIdentity: modelIdentity)
             }
-            var valid: [String: Entry] = [:]
-            valid.reserveCapacity(rawSegments.count)
+            var store = Store(modelIdentity: modelIdentity)
+            store.segments.reserveCapacity(rawSegments.count)
             for (key, rawEntry) in rawSegments where isHex64(key) {
                 if case .success(let entry) = validateEntry(rawEntry, expectedSampleCount: nil) {
-                    valid[key] = entry
+                    store.segments[key] = entry
                 }
             }
-            return Store(modelIdentity: modelIdentity, segments: valid)
+            var log = Journal(snapshot: data)
+            if log.replay(in: directory, limit: maxCacheFileBytes - data.count, into: &store.segments) {
+                store.journal = log
+            }
+            // A torn or stale suffix leaves journal nil. The next miss checkpoints only the
+            // validated prefix and the new entry. Loading a cache never modifies its files.
+            store.retainedBytes = data.count + log.size
+            return store
         }
 
         public func lookup(samples: [Float]) -> (key: String, entry: Entry)? {
@@ -264,9 +289,72 @@ public enum SegmentRecognitionCache {
             return (key, entry)
         }
 
+        /// Encode one new or replacement entry only. Bound large raw inputs before making an encoded copy.
+        private mutating func prepare(key: String, entry: Entry, replacing existing: Entry?) -> (payload: Data, existingBytes: Int)? {
+            guard isValidModelIdentity(modelIdentity), isHex64(key),
+                  existing != entry,
+                  (1...maxSampleCount).contains(entry.sampleCount),
+                  (1...maxLanguageBytes).contains(entry.language.utf8.count),
+                  entry.relativeWords.count <= maxCachedWords else { return nil }
+            let replacingEntry = existing != nil
+            guard !full || replacingEntry else { return nil }
+            let existingBytes = existing.flatMap { try? JSONEncoder().encode([key: $0]) }?.count ?? 0
+            let room = maxCacheFileBytes - max(0, retainedBytes - existingBytes) - (replacingEntry ? 0 : Journal.overhead)
+            guard (replacingEntry ? segments.count <= maxCacheSegments : segments.count < maxCacheSegments), room > 0 else {
+                full = true
+                return nil
+            }
+            var rawBytes = entry.text.utf8.count
+            for word in entry.relativeWords {
+                guard !word.text.isEmpty, word.startMs >= 0, word.endMs >= word.startMs,
+                      word.endMs <= maxRelativeWordMs else { return nil }
+                guard word.text.utf8.count <= room - rawBytes else { full = true; return nil }
+                rawBytes += word.text.utf8.count
+            }
+            guard rawBytes <= room,
+                  let payload = try? JSONEncoder().encode([key: entry]), payload.count <= room else {
+                full = true
+                return nil
+            }
+            return (payload, existingBytes)
+        }
+
         public mutating func insert(key: String, entry: Entry) {
-            guard isHex64(key), segments.count < maxCacheSegments || segments[key] != nil else { return }
+            let previous = segments[key]
+            guard let prepared = prepare(key: key, entry: entry, replacing: previous) else { return }
+            if previous == nil {
+                retainedBytes += prepared.payload.count + Journal.overhead
+            } else {
+                retainedBytes = max(0, retainedBytes - prepared.existingBytes) + prepared.payload.count
+            }
             segments[key] = entry
+            journal = nil
+        }
+
+        /// Best effort. An I/O error cannot interfere with recognition or trigger repeated
+        /// full encodes on each following segment. Stop can always decode a cache miss.
+        mutating func record(key: String, entry: Entry, in directory: URL) {
+            let previous = segments[key]
+            guard !writeFailed, let prepared = prepare(key: key, entry: entry, replacing: previous) else { return }
+            do {
+                if previous == nil, var log = journal {
+                    try log.append(prepared.payload, in: directory)
+                    journal = log
+                    segments[key] = entry
+                    retainedBytes += prepared.payload.count + Journal.overhead
+                    bytesWritten += prepared.payload.count + Journal.overhead
+                } else {
+                    segments[key] = entry
+                    try saveAtomically(to: directory)
+                }
+            } catch {
+                if let previous {
+                    segments[key] = previous
+                } else {
+                    segments.removeValue(forKey: key)
+                }
+                writeFailed = true
+            }
         }
 
         public func encodedData() throws -> Data {
@@ -283,14 +371,25 @@ public enum SegmentRecognitionCache {
         }
 
         /// Atomically writes `.recognition-cache.json` without acquiring `.transcription.lock`.
-        public func saveAtomically(to directory: URL) throws {
+        public mutating func saveAtomically(to directory: URL) throws {
             guard isValidModelIdentity(modelIdentity) else { return }
+            snapshotEncodes += 1
             let data = try encodedData()
+            try Self.installSnapshot(data, in: directory)
+            journal = Journal(snapshot: data)
+            retainedBytes = data.count
+            bytesWritten += data.count
+        }
+
+        private static func installSnapshot(_ data: Data, in directory: URL) throws {
             let target = directory.appendingPathComponent(filename)
             var existing = stat()
-            if lstat(target.path, &existing) == 0, existing.st_mode & S_IFMT != S_IFREG {
-                // Never replace a non-regular entry (e.g. symlink).
-                return
+            if lstat(target.path, &existing) == 0 {
+                guard existing.st_mode & S_IFMT == S_IFREG, existing.st_nlink == 1 else {
+                    throw POSIXError(.EINVAL)
+                }
+            } else if errno != ENOENT {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
             let temp = directory.appendingPathComponent(".recognition-cache-" + UUID().uuidString + ".tmp")
             let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -303,14 +402,88 @@ public enum SegmentRecognitionCache {
             guard rename(temp.path, target.path) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
+            // A crash between rename and unlink leaves an old log whose checksums no longer match.
+            removeRegular(directory.appendingPathComponent(journalFilename))
         }
 
         public static func remove(in directory: URL) {
-            let target = directory.appendingPathComponent(filename)
+            removeRegular(directory.appendingPathComponent(journalFilename))
+            removeRegular(directory.appendingPathComponent(filename))
+        }
+
+        private static func removeRegular(_ target: URL) {
             var info = stat()
-            if lstat(target.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG {
+            if lstat(target.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 {
                 _ = unlink(target.path)
             }
+        }
+    }
+
+    /// A frame is a little-endian UInt32 length, a one-entry JSON object, then
+    /// SHA-256(snapshot digest || JSON). Only complete, validated frames can be hits.
+    private struct Journal: Sendable {
+        static let overhead = 4 + 32
+        let snapshotDigest: Data
+        private(set) var size = 0
+        private var inode: ino_t?
+
+        init(snapshot: Data) {
+            snapshotDigest = Data(SHA256.hash(data: snapshot))
+        }
+
+        private func checksum(_ payload: Data) -> Data {
+            var hash = SHA256()
+            hash.update(data: snapshotDigest)
+            hash.update(data: payload)
+            return Data(hash.finalize())
+        }
+
+        private static func privateFile(_ info: stat) -> Bool {
+            info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 1 &&
+                info.st_uid == geteuid() && info.st_mode & 0o077 == 0
+        }
+
+        mutating func replay(in directory: URL, limit: Int, into segments: inout [String: Entry]) -> Bool {
+            let url = directory.appendingPathComponent(journalFilename)
+            var info = stat()
+            guard lstat(url.path, &info) == 0 else { return errno == ENOENT }
+            guard Self.privateFile(info), let data = try? WhistleIO.readRegular(url, maximum: limit) else { return false }
+            inode = info.st_ino
+            while size < data.count {
+                guard data.count - size >= Self.overhead, segments.count < maxCacheSegments else { return false }
+                let length = Int(UInt32(littleEndian: data.withUnsafeBytes {
+                    $0.loadUnaligned(fromByteOffset: size, as: UInt32.self)
+                }))
+                guard length > 0, length <= data.count - size - Self.overhead else { return false }
+                let end = size + 4 + length
+                let payload = data.subdata(in: size + 4..<end)
+                guard data[end..<end + 32] == checksum(payload),
+                      let row = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any],
+                      row.count == 1, let (key, raw) = row.first, isHex64(key), segments[key] == nil,
+                      case .success(let entry) = validateEntry(raw, expectedSampleCount: nil) else { return false }
+                segments[key] = entry
+                size = end + 32
+            }
+            return true
+        }
+
+        mutating func append(_ payload: Data, in directory: URL) throws {
+            let path = directory.appendingPathComponent(journalFilename).path
+            let create = inode == nil ? O_CREAT | O_EXCL : 0
+            let fd = open(path, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | create, 0o600)
+            guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            defer { try? handle.close() }
+            var info = stat()
+            guard fstat(fd, &info) == 0, Self.privateFile(info), info.st_size == size,
+                  inode == nil || inode == info.st_ino else { throw POSIXError(.EINVAL) }
+            var length = UInt32(payload.count).littleEndian
+            var frame = withUnsafeBytes(of: &length) { Data($0) }
+            frame.append(payload)
+            frame.append(checksum(payload))
+            try handle.write(contentsOf: frame)
+            inode = info.st_ino
+            size += frame.count
         }
     }
 }

@@ -7,7 +7,332 @@ import ZirmetoKit
 import ZirmetoRecording
 import ZirmetoWhistle
 
+/// Persists per-model EMA whole-job transcription speed (`processing.speed.<model>`) in wall-seconds
+/// per audio-second (including planning, ASR, and diarization) so ETA is available immediately at
+/// queue/start time rather than showing `"—"` until planning finishes.
+public enum TranscriptionSpeedStore {
+    public static let emaAlpha: Double = 0.3
+    public static let minSampleAudioSeconds: Double = 5.0
+    public static let minSpeed: Double = 0.01
+    public static let maxSpeed: Double = 10.0
+    public static let diarizationOverhead: Double = 0.05
+
+    public static func key(for model: String) -> String {
+        "processing.speed.\(model)"
+    }
+
+    public static func defaultInitialETA(for model: String, hasDiarization: Bool = false) -> Double {
+        let base: Double
+        switch model {
+        case "whistle": base = 0.15
+        case "cohere-nano": base = 0.25
+        case "parakeet": base = 0.3
+        default: base = 0.25
+        }
+        return base + (hasDiarization ? diarizationOverhead : 0.0)
+    }
+
+    public static func persistedSpeed(for model: String, defaults: UserDefaults) -> Double? {
+        guard !model.isEmpty,
+              let number = defaults.object(forKey: key(for: model)) as? NSNumber else { return nil }
+        let value = number.doubleValue
+        guard value.isFinite, value >= minSpeed, value <= maxSpeed else { return nil }
+        return value
+    }
+
+    public static func initialETA(for model: String, hasDiarization: Bool = false, defaults: UserDefaults) -> Double {
+        if let persisted = persistedSpeed(for: model, defaults: defaults) {
+            return persisted
+        }
+        return defaultInitialETA(for: model, hasDiarization: hasDiarization)
+    }
+
+    @discardableResult
+    public static func recordJob(
+        model: String,
+        audioDurationSeconds: Double,
+        wallElapsedSeconds: Double,
+        defaults: UserDefaults
+    ) -> Double? {
+        guard !model.isEmpty,
+              audioDurationSeconds.isFinite,
+              wallElapsedSeconds.isFinite,
+              audioDurationSeconds >= minSampleAudioSeconds,
+              wallElapsedSeconds > 0 else { return nil }
+        let observed = min(maxSpeed, max(minSpeed, wallElapsedSeconds / audioDurationSeconds))
+        let updated: Double
+        if let previous = persistedSpeed(for: model, defaults: defaults) {
+            updated = (1.0 - emaAlpha) * previous + emaAlpha * observed
+        } else {
+            updated = observed
+        }
+        defaults.set(updated, forKey: key(for: model))
+        return updated
+    }
+
+    public static func estimatedMinutes(durationMs: Int64?, secondsPerAudioSecond: Double) -> Int64? {
+        guard let durationMs, durationMs > Int64(0),
+              secondsPerAudioSecond.isFinite, secondsPerAudioSecond > 0 else { return nil }
+        let estimatedSeconds = (Double(durationMs) / 1000.0) * secondsPerAudioSecond
+        if estimatedSeconds < 60.0 {
+            return Int64(0)
+        }
+        return Int64(ceil(estimatedSeconds / 60.0))
+    }
+}
+
 public enum MeetingTranscriber {
+    /// Cadence for coalescing running `transcript.json` + `meeting.json` publishes so long meetings
+    /// do not re-sort and fsync on every VAD segment. The first segment publishes immediately and
+    /// completion (`status == "done"`) always flushes unconditionally.
+    public struct RunningPublishThrottle: Sendable, Equatable {
+        public var minIntervalSeconds: Double
+        public var maxSegments: Int
+
+        public init(minIntervalSeconds: Double = 2.0, maxSegments: Int = 16) {
+            self.minIntervalSeconds = max(0, minIntervalSeconds)
+            self.maxSegments = max(1, maxSegments)
+        }
+    }
+
+    struct RunningPublishCoalescer: Sendable {
+        let throttle: RunningPublishThrottle
+        private var publishedFirstSegment = false
+        private var pendingSegments = 0
+        private var lastPublishTime: Double?
+
+        init(throttle: RunningPublishThrottle = .init()) {
+            self.throttle = throttle
+        }
+
+        mutating func recordBaselinePublish(at now: Double) {
+            lastPublishTime = now
+            pendingSegments = 0
+        }
+
+        mutating func shouldPublishSegment(at now: Double) -> Bool {
+            pendingSegments += 1
+            if !publishedFirstSegment {
+                publishedFirstSegment = true
+                pendingSegments = 0
+                lastPublishTime = now
+                return true
+            }
+            let elapsed = lastPublishTime.map { now - $0 } ?? throttle.minIntervalSeconds
+            if pendingSegments >= throttle.maxSegments || elapsed >= throttle.minIntervalSeconds {
+                pendingSegments = 0
+                lastPublishTime = now
+                return true
+            }
+            return false
+        }
+
+        mutating func shouldPublishTrackBoundary(at now: Double) -> Bool {
+            guard pendingSegments > 0 else { return false }
+            let elapsed = lastPublishTime.map { now - $0 } ?? throttle.minIntervalSeconds
+            if pendingSegments >= throttle.maxSegments || elapsed >= throttle.minIntervalSeconds {
+                pendingSegments = 0
+                lastPublishTime = now
+                return true
+            }
+            return false
+        }
+    }
+    /// Controls whether offline speaker diarization overlaps with ASR on a background queue.
+    public enum DiarizationConcurrency: Sendable, Equatable {
+        /// Overlap offline diarization with ASR when ASR runs on Metal GPU (`cohere-nano`),
+        /// avoiding CPU contention with CPU-heavy ASR backends (`parakeet`, `whistle`).
+        case automatic
+        /// Always overlap eligible offline diarization with ASR on a background queue.
+        case concurrent
+        /// Always run offline diarization sequentially after ASR.
+        case sequential
+
+        func shouldOverlap(model: String, cohereProfile: CohereFinalProfile?) -> Bool {
+            switch self {
+            case .concurrent:
+                return true
+            case .sequential:
+                return false
+            case .automatic:
+                return model == "cohere-nano" || cohereProfile != nil
+            }
+        }
+    }
+
+    /// Maximum total bytes of decoded 16 kHz float32 track scratch retained across planning -> ASR -> Step 3b.
+    /// Holds ~4.6 hours of mono float32 audio so normal multi-track meetings decode each track once,
+    /// while bounding temporary disk usage on extreme multi-hour many-track sessions.
+    public static let defaultMaxRetainedScratchBytes = 1 << 30
+
+    private enum GroupDiarizationOutcome: Sendable {
+        case success(turns: [D24Diarization.Turn], reusedLive: Bool, inputSHA256: String?)
+        case failure
+    }
+
+    private static func resolveGroupDiarization(
+        groupId: String,
+        groupBuffer: D24Diarization.GroupPCMBuffer,
+        snapshot: LiveDiarizationSnapshot?,
+        diarizer: any LiveDiarizerBackend,
+        config: LiveDiarizationConfig,
+        modelParams: D24Diarization.SpeakerTurnsDocument.Params,
+        existingTurnsDoc: D24Diarization.SpeakerTurnsDocument?,
+        onPartialProgress: @escaping @Sendable (_ doneChunks: Int32, _ totalChunks: Int32) -> Void
+    ) -> GroupDiarizationOutcome {
+        do {
+            var cachedSHA256: String?
+            func resolveInputSHA256() throws -> String {
+                if let cachedSHA256 { return cachedSHA256 }
+                let digest = try groupBuffer.pcmSha256()
+                cachedSHA256 = digest
+                return digest
+            }
+
+            let turns: [D24Diarization.Turn]
+            let reusedLive: Bool
+
+            var matchedCachedTurns: [D24Diarization.Turn]?
+            if let cachedDoc = existingTurnsDoc,
+               cachedDoc.model == diarizer.modelIdentity,
+               cachedDoc.params == modelParams {
+                let candidates = cachedDoc.groups.filter {
+                    $0.id == groupId && $0.durationMs == groupBuffer.durationMs && $0.inputSHA256 != nil
+                }
+                if !candidates.isEmpty {
+                    let sha = try resolveInputSHA256()
+                    if let cachedGroup = candidates.first(where: { $0.inputSHA256 == sha }) {
+                        matchedCachedTurns = D24Diarization.sortTurns(cachedGroup.turns)
+                    }
+                }
+            }
+
+            if let matchedCachedTurns {
+                turns = matchedCachedTurns
+                reusedLive = false
+            } else {
+                let resolved = try LiveDiarizationBatchEquivalenceGate.resolveFinalSpans(
+                    snapshot: snapshot,
+                    expectedModelIdentity: diarizer.modelIdentity,
+                    expectedConfig: config,
+                    groupedPCMSampleCount: groupBuffer.sampleCount,
+                    computePCMSha256: { try resolveInputSHA256() },
+                    runOffline: {
+                        try groupBuffer.withMappedSamples { buffer in
+                            try diarizer.diarize(samples: buffer, onProgress: onPartialProgress)
+                        }
+                    }
+                )
+                turns = D24Diarization.normalizeSpans(resolved.spans, durationMs: groupBuffer.durationMs)
+                reusedLive = resolved.reusedLive
+            }
+
+            // Skip `pcmSha256()` when no turns were produced and no cache/live-snapshot check needed it.
+            let inputSHA256: String? = turns.isEmpty ? nil : try resolveInputSHA256()
+            return .success(turns: turns, reusedLive: reusedLive, inputSHA256: inputSHA256)
+        } catch {
+            return .failure
+        }
+    }
+
+    private final class ConcurrentDiarizationRunner: @unchecked Sendable {
+        struct Job: @unchecked Sendable {
+            let groupId: String
+            let groupBuffer: D24Diarization.GroupPCMBuffer
+            let snapshot: LiveDiarizationSnapshot?
+            let groupSpanMs: Int64
+        }
+
+        private let lock = NSLock()
+        private var cancelled = false
+        private var inSpeakerStage = false
+        private var completedBaseMs: Int64 = 0
+        private var latestReportedMs: Int64 = 0
+        private var results: [String: GroupDiarizationOutcome] = [:]
+        private let group = DispatchGroup()
+        private let onSpeakerProgress: @Sendable (Int64) -> Void
+
+        init(
+            jobs: [Job],
+            diarizer: any LiveDiarizerBackend,
+            config: LiveDiarizationConfig,
+            existingTurnsDoc: D24Diarization.SpeakerTurnsDocument?,
+            onSpeakerProgress: @escaping @Sendable (Int64) -> Void
+        ) {
+            self.onSpeakerProgress = onSpeakerProgress
+            let modelParams = D24Diarization.SpeakerTurnsDocument.Params(
+                minDurationOn: Double(config.minDurationOnSeconds),
+                minDurationOff: Double(config.minDurationOffSeconds)
+            )
+            let queue = DispatchQueue(label: "dev.zirmeto.transcription.diarization", qos: .userInitiated)
+            group.enter()
+            queue.async { [self] in
+                defer { self.group.leave() }
+                for job in jobs {
+                    if self.isCancelled() { return }
+                    let baseMs = self.lock.withLock { self.completedBaseMs }
+                    let outcome = MeetingTranscriber.resolveGroupDiarization(
+                        groupId: job.groupId,
+                        groupBuffer: job.groupBuffer,
+                        snapshot: job.snapshot,
+                        diarizer: diarizer,
+                        config: config,
+                        modelParams: modelParams,
+                        existingTurnsDoc: existingTurnsDoc,
+                        onPartialProgress: { doneChunks, totalChunks in
+                            guard totalChunks > 0, job.groupSpanMs > Int64(0) else { return }
+                            let ratio = min(1.0, max(0.0, Double(doneChunks) / Double(totalChunks)))
+                            let partialMs = Int64((ratio * Double(job.groupSpanMs)).rounded())
+                            self.recordProgress(baseMs + partialMs)
+                        }
+                    )
+                    self.lock.withLock {
+                        self.results[job.groupId] = outcome
+                        self.completedBaseMs = baseMs + job.groupSpanMs
+                        if self.completedBaseMs > self.latestReportedMs {
+                            self.latestReportedMs = self.completedBaseMs
+                        }
+                        if self.inSpeakerStage {
+                            self.onSpeakerProgress(self.latestReportedMs)
+                        }
+                    }
+                }
+            }
+        }
+
+        private func isCancelled() -> Bool {
+            lock.withLock { cancelled }
+        }
+
+        private func recordProgress(_ ms: Int64) {
+            lock.withLock {
+                if ms > latestReportedMs {
+                    latestReportedMs = ms
+                }
+                if inSpeakerStage {
+                    onSpeakerProgress(latestReportedMs)
+                }
+            }
+        }
+
+        func enterSpeakerStage() {
+            lock.withLock {
+                inSpeakerStage = true
+                onSpeakerProgress(latestReportedMs)
+            }
+        }
+
+        func waitAndCollect() -> [String: GroupDiarizationOutcome] {
+            group.wait()
+            return lock.withLock { results }
+        }
+
+        func cancelAndWait() {
+            lock.withLock { cancelled = true }
+            group.wait()
+        }
+    }
+
     /// Configuration and runtime backends for Stop-time speaker separation (D118 / D-1369).
     /// When provided, `MeetingTranscriber.run` validates any live diarization snapshot via
     /// `LiveDiarizationBatchEquivalenceGate` (reusing it only on exact batch equivalence) and
@@ -71,7 +396,7 @@ public enum MeetingTranscriber {
         case contended
         case missing
     }
-    public static func setStatus(directory: URL, id: UUID, status: String) throws {
+    public static func setStatus(directory: URL, id: UUID, status: String, etaMinutes: Int64? = nil) throws {
         var clearCache = false
         try MeetingMetadataWriter(directory: directory, id: id).transaction { metadata in
             var transcript = metadata["transcript"] as! [String:Any]
@@ -85,13 +410,17 @@ public enum MeetingTranscriber {
             if status == "failed" { transcript["reference"] = NSNull() }
             if status != "none" { transcript.removeValue(forKey: "paused") }
             transcript["status"] = status; metadata["transcript"] = transcript
-            metadata["etaMinutes"] = NSNull()
+            if (status == "queued" || status == "running"), let etaMinutes, etaMinutes >= Int64(0) {
+                metadata["etaMinutes"] = etaMinutes
+            } else {
+                metadata["etaMinutes"] = NSNull()
+            }
             metadata["error"] = status == "failed" ? ["id":"transcribe-failed", "action":"Try again"] : NSNull()
         }
         if clearCache { SegmentRecognitionCache.Store.remove(in: directory) }
     }
     /// Prepares a pending queue entry without clobbering a transcript completed or paused elsewhere.
-    public static func queueIfEligible(directory: URL, id: UUID, automatic: Bool, explicitRetry: Bool) throws -> Bool {
+    public static func queueIfEligible(directory: URL, id: UUID, automatic: Bool, explicitRetry: Bool, initialETAMinutes: Int64? = nil) throws -> Bool {
         var eligible = false
         var clearCache = false
         try MeetingMetadataWriter(directory: directory, id: id).transaction(skippingUnchanged: true) { metadata in
@@ -117,7 +446,11 @@ public enum MeetingTranscriber {
             transcript.removeValue(forKey: "paused")
             transcript["status"] = "queued"
             metadata["transcript"] = transcript
-            metadata["etaMinutes"] = NSNull()
+            if let initialETAMinutes, initialETAMinutes >= Int64(0) {
+                metadata["etaMinutes"] = initialETAMinutes
+            } else {
+                metadata["etaMinutes"] = NSNull()
+            }
             metadata["error"] = NSNull()
             eligible = true
         }
@@ -436,16 +769,19 @@ public enum MeetingTranscriber {
         }
     }
     /// Called synchronously after each committed transcript sidecar, before the next publication.
-    public static func run(directory inputDirectory: URL, engine: WhistleEngine, detector: SpeechDetector, me: String = "Me", others: String = "The others", uiLanguage: ZirmetoLanguage = .system, precomputedPrefixes: [String: PrecomputedTrackPrefix] = [:], diarization: FinalDiarizationContext? = nil, onProgress: @escaping @Sendable (TranscriptionStageProgress) -> Void = { _ in }, sidecarWritten: () -> Void = {}) throws {
-        try run(directory:inputDirectory,detector:detector,model:"whistle",modelIdentity:WhistleAssets.modelIdentity,initialETA:0.15,me:me,others:others,uiLanguage:uiLanguage,precomputedPrefixes:precomputedPrefixes,diarization:diarization,onProgress:onProgress,sidecarWritten:sidecarWritten,recognize:engine.transcribe)
+    public static func run(directory inputDirectory: URL, engine: WhistleEngine, detector: SpeechDetector, initialETA: Double = 0.15, me: String = "Me", others: String = "The others", uiLanguage: ZirmetoLanguage = .system, precomputedPrefixes: [String: PrecomputedTrackPrefix] = [:], diarization: FinalDiarizationContext? = nil, runningPublishThrottle: RunningPublishThrottle = .init(), onProgress: @escaping @Sendable (TranscriptionStageProgress) -> Void = { _ in }, sidecarWritten: () -> Void = {}) throws {
+        try run(directory:inputDirectory,detector:detector,model:"whistle",modelIdentity:WhistleAssets.modelIdentity,initialETA:initialETA,me:me,others:others,uiLanguage:uiLanguage,precomputedPrefixes:precomputedPrefixes,diarization:diarization,runningPublishThrottle:runningPublishThrottle,onProgress:onProgress,sidecarWritten:sidecarWritten,recognize:engine.transcribe)
     }
     public static func run(directory inputDirectory: URL, detector: any SpeechProbabilityProvider, model: String,
                            modelIdentity: String? = nil,
                            initialETA: Double, initialLanguage: String = "auto", me: String = "Me", others: String = "The others", uiLanguage: ZirmetoLanguage = .system,
                            precomputedPrefixes: [String: PrecomputedTrackPrefix] = [:],
                            diarization: FinalDiarizationContext? = nil,
+                           diarizationConcurrency: DiarizationConcurrency = .automatic,
+                           maxRetainedScratchBytes: Int = defaultMaxRetainedScratchBytes,
                            cohereProfile: CohereFinalProfile? = nil,
                            cohereLanguageModelURL: URL? = nil,
+                           runningPublishThrottle: RunningPublishThrottle = .init(),
                            onProgress: @escaping @Sendable (TranscriptionStageProgress) -> Void = { _ in },
                            sidecarWritten: () -> Void = {},
                            recognize: ([Float]) throws -> WhistleTranscript) throws {
@@ -465,7 +801,11 @@ public enum MeetingTranscriber {
         let writer = try MeetingMetadataWriter(directory: directory, id: meeting.id)
         do {
             let attemptStarted = ProcessInfo.processInfo.systemUptime
-            try setStatus(directory: directory, id: meeting.id, status: "running")
+            let initialEstimatedMinutes = TranscriptionSpeedStore.estimatedMinutes(
+                durationMs: meeting.durationMs,
+                secondsPerAudioSecond: initialETA
+            )
+            try setStatus(directory: directory, id: meeting.id, status: "running", etaMinutes: initialEstimatedMinutes)
             let received = meeting.state.origin == .received
             let cacheModelIdentity = modelIdentity ?? (model == "whistle" ? WhistleAssets.modelIdentity : model)
             var recognitionCache = SegmentRecognitionCache.Store.load(directory: directory, modelIdentity: cacheModelIdentity)
@@ -473,8 +813,7 @@ public enum MeetingTranscriber {
             // another/unknown recognizer's words to the selected model.
             let resumes = ([.queued,.running].contains(meeting.state.transcript) || meeting.transcriptPaused) && meeting.transcriptModel == model
             let previous = resumes ? meeting.writtenTranscriptItems : [] // D24: never merged ids
-            let currentSavedVoices = diarization?.currentSavedVoices() ?? []
-            let canMatchVoices = diarization?.voiceBackend != nil && !currentSavedVoices.isEmpty
+            let canMatchVoices = diarization?.voiceBackend != nil && diarization?.currentSavedVoices().isEmpty == false
 
             let initialLayoutInputs: [D24Diarization.GroupTrackInput]
             if received {
@@ -516,57 +855,51 @@ public enum MeetingTranscriber {
                 }
 
                 func emitCurrent() {
-                    lock.lock()
-                    let snap = tracker.snapshot()
-                    lock.unlock()
-                    emit(snap)
+                    lock.withLock {
+                        emit(tracker.snapshot())
+                    }
                 }
 
                 func markResuming() {
-                    lock.lock()
-                    tracker.markResuming()
-                    lock.unlock()
+                    lock.withLock {
+                        tracker.markResuming()
+                    }
                 }
 
                 func updatePreparing(completedTracks: Int, totalTracks: Int) {
-                    lock.lock()
-                    let snap = tracker.updatePreparing(completedTracks: completedTracks, totalTracks: totalTracks)
-                    lock.unlock()
-                    emit(snap)
+                    lock.withLock {
+                        emit(tracker.updatePreparing(completedTracks: completedTracks, totalTracks: totalTracks))
+                    }
                 }
 
                 func configureAfterPlanning(meetingDurationMs: Int64, hasSpeakerStage: Bool, speakersTotalMs: Int64) {
-                    lock.lock()
-                    tracker.configureAfterPlanning(meetingDurationMs: meetingDurationMs, hasSpeakerStage: hasSpeakerStage, speakersTotalMs: speakersTotalMs)
-                    lock.unlock()
+                    lock.withLock {
+                        tracker.configureAfterPlanning(meetingDurationMs: meetingDurationMs, hasSpeakerStage: hasSpeakerStage, speakersTotalMs: speakersTotalMs)
+                    }
                 }
 
                 func updateWords(processedSeconds: Double, totalSpeechSeconds: Double) {
-                    lock.lock()
-                    let snap = tracker.updateWords(processedSeconds: processedSeconds, totalSpeechSeconds: totalSpeechSeconds)
-                    lock.unlock()
-                    emit(snap)
+                    lock.withLock {
+                        emit(tracker.updateWords(processedSeconds: processedSeconds, totalSpeechSeconds: totalSpeechSeconds))
+                    }
                 }
 
                 func updateSpeakers(doneMs: Int64) {
-                    lock.lock()
-                    let snap = tracker.updateSpeakers(doneMs: doneMs)
-                    lock.unlock()
-                    emit(snap)
+                    lock.withLock {
+                        emit(tracker.updateSpeakers(doneMs: doneMs))
+                    }
                 }
 
                 func enterSaving() {
-                    lock.lock()
-                    let snap = tracker.enterSaving()
-                    lock.unlock()
-                    emit(snap)
+                    lock.withLock {
+                        emit(tracker.enterSaving())
+                    }
                 }
 
                 func finish() {
-                    lock.lock()
-                    let snap = tracker.finish()
-                    lock.unlock()
-                    emit(snap)
+                    lock.withLock {
+                        emit(tracker.finish())
+                    }
                 }
             }
 
@@ -635,6 +968,18 @@ public enum MeetingTranscriber {
             // D55 (M9): an unknown offset is placed at 0 and flagged on this attempt. D57: a silent
             // track is never placed, so it never sets the flag.
             var assumedZero = false
+            // Retain decoded 16 kHz mono.f32 scratch per track across planning, ASR, fallback,
+            // and GroupPCMBuffer mixing (bounded by `defaultMaxRetainedScratchBytes`), releasing
+            // each track's scratch as soon as it is no longer needed.
+            var retainedAudio: [Int: SegmentedAudio] = [:]
+            var retainedScratchBytes = 0
+            var prebuiltGroupBuffers: [String: D24Diarization.GroupPCMBuffer] = [:]
+            var backgroundDiarization: ConcurrentDiarizationRunner?
+            defer {
+                backgroundDiarization?.cancelAndWait()
+                prebuiltGroupBuffers.removeAll()
+                retainedAudio.removeAll()
+            }
             progressEmitter.updatePreparing(completedTracks: 0, totalTracks: sources.count)
             for (sourceIndex, (url, id, kind, recorded, sourceTrackID, _, gaps, participantName)) in sources.enumerated() {
                 defer {
@@ -661,6 +1006,7 @@ public enum MeetingTranscriber {
                 }
                 let prefix = canonicalTrackPath.flatMap { precomputedPrefixes[$0] } ?? precomputedPrefixes[url.path]
                 let audio = try SegmentedAudio(url: url, detector: detector, precomputedPrefix: prefix)
+                let trackIndex = tracks.count
                 var segments = audio.segments
                 var kept = audio.sampleCount > 0 ? [0..<audio.sampleCount] : []
                 // D49/D33 seams and D52.2 presence: audio outside this source's ownership,
@@ -681,7 +1027,11 @@ public enum MeetingTranscriber {
                 let active = meter.active()
                 let plannedTrack = Track(url: url, sampleCount: audio.sampleCount, speaker: speaker, startSample: startSample, segments: segments, id: id, kept: kept, active: active)
                 tracks.append(plannedTrack)
-                // The planning scratch is released here (end of scope), before the next track.
+                let audioBytes = audio.sampleCount * MemoryLayout<Float>.stride
+                if (sources.count == 1 && startSample == 0) || retainedScratchBytes + audioBytes <= maxRetainedScratchBytes {
+                    retainedAudio[trackIndex] = audio
+                    retainedScratchBytes += audioBytes
+                }
             }
             let silent = Set(silentTracks)
             var listed = Set<String>()
@@ -705,6 +1055,7 @@ public enum MeetingTranscriber {
             var remaining = tracks.reduce(0.0) { sum, track in sum + track.segments.reduce(0.0) { $0 + Double($1.endSample - $1.startSample) / 16000 } }
             let reference: [String:Any] = ["kind":"sidecar", "file":"transcript.json", "format":ZirmetoReader.wordsFormat]
             var fallbackDecisions: [[String:Any]] = []
+            var untimedPassages: [[String:Any]] = []
             var completedRevision: Int64?
             func publish(status: String) throws {
                 let ordered = TranscriptQuoteNormalizer.normalize(progress.published(items,complete:status == "done"))
@@ -791,6 +1142,9 @@ public enum MeetingTranscriber {
                             writing["recognitionFallback"] = ["method":"vadFreeWindows","windowMs":RecognitionFallback.window*1000/RecognitionFallback.rate,
                                 "overlapMs":RecognitionFallback.overlap*1000/RecognitionFallback.rate,"tracks":fallbackDecisions]
                         }
+                        // Passages with recognized text but no word times: their words can be missing from the
+                        // transcript. Additive, not displayed; replaced each attempt, omitted when empty.
+                        if untimedPassages.isEmpty { writing.removeValue(forKey:"untimedPassages") } else { writing["untimedPassages"] = untimedPassages }
                         // D56: the tracks this attempt left out as silent; replaced each attempt, omitted when empty.
                         if silentTracks.isEmpty { writing.removeValue(forKey:"silentTracks") } else { writing["silentTracks"] = silentTracks }
                         // D55 (M9): replaced with each attempt; absent unless an offset was assumed.
@@ -804,40 +1158,121 @@ public enum MeetingTranscriber {
                 }
             }
             var groupOrder: [String] = []
-            var tracksByGroup: [String: [Track]] = [:]
-            for track in tracks where !track.silent && track.sampleCount > 0 {
+            var trackIndicesByGroup: [String: [Int]] = [:]
+            for (index, track) in tracks.enumerated() where !track.silent && track.sampleCount > 0 {
                 let gid = track.speaker.id
-                if tracksByGroup[gid] == nil { groupOrder.append(gid) }
-                tracksByGroup[gid, default: []].append(track)
+                if trackIndicesByGroup[gid] == nil { groupOrder.append(gid) }
+                trackIndicesByGroup[gid, default: []].append(index)
             }
             var speakerStageDurationByGroup: [String: Int64] = [:]
             var speakersTotalMs: Int64 = 0
             for groupId in groupOrder {
-                guard let members = tracksByGroup[groupId], !members.isEmpty else { continue }
+                guard let memberIndices = trackIndicesByGroup[groupId], !memberIndices.isEmpty else { continue }
                 let baseGroupId = groupId.components(separatedBy: ":overlap:").first ?? groupId
                 let isDiarizationEligible = eligibleBaseGroupIDs.contains(baseGroupId)
-                let maxSample = members.map { $0.startSample + $0.sampleCount }.max() ?? 0
-                let groupDurationMs = Int64(maxSample) * 1000 / Int64(D24Diarization.sampleRate)
+                let maxSample = memberIndices.map { tracks[$0].startSample + tracks[$0].sampleCount }.max() ?? 0
+                let groupDurationMs = Int64(maxSample) * Int64(1000) / Int64(D24Diarization.sampleRate)
                 let willRunDiarization = diarization != nil && isDiarizationEligible && maxSample >= D24Diarization.minSamplesForModel
                 let willRunVoiceMatch = canMatchVoices && groupId != "me"
                 if willRunDiarization || willRunVoiceMatch {
-                    let countedMs = max(1, groupDurationMs)
+                    let countedMs = max(Int64(1), groupDurationMs)
                     speakerStageDurationByGroup[groupId] = countedMs
                     speakersTotalMs += countedMs
                 }
             }
             let hasSpeakerStage = !speakerStageDurationByGroup.isEmpty
             let plannedMeetingDurationMs = max(
-                meeting.durationMs ?? 0,
-                tracks.map { $0.ms($0.sampleCount) }.max() ?? 0
+                meeting.durationMs ?? Int64(0),
+                tracks.map { $0.ms($0.sampleCount) }.max() ?? Int64(0)
             )
             progressEmitter.configureAfterPlanning(
                 meetingDurationMs: plannedMeetingDurationMs,
                 hasSpeakerStage: hasSpeakerStage,
                 speakersTotalMs: speakersTotalMs
             )
+
+            func makeGroupBuffer(for memberIndices: [Int]) throws -> D24Diarization.GroupPCMBuffer {
+                if memberIndices.count == 1, tracks[memberIndices[0]].startSample == 0 {
+                    let idx = memberIndices[0]
+                    let singleAudio = try retainedAudio[idx] ?? SegmentedAudio(url: tracks[idx].url)
+                    return D24Diarization.GroupPCMBuffer(singleAudio: singleAudio)
+                } else {
+                    return try D24Diarization.GroupPCMBuffer(
+                        memberSources: memberIndices.map { idx in
+                            let t = tracks[idx]
+                            return D24Diarization.GroupPCMBuffer.MemberSource(
+                                url: t.url,
+                                startSample: t.startSample,
+                                sampleCount: t.sampleCount,
+                                predecoded: retainedAudio[idx]
+                            )
+                        }
+                    )
+                }
+            }
+
+            let existingTurnsDoc = D24Diarization.SpeakerTurnsDocument.load(from: directory)
+            var prebuiltGroupBufferFailed = Set<String>()
+            var tracksNeededForStep3b = Set<Int>()
+            let overlapDiarization = diarization != nil
+                && diarizationConcurrency.shouldOverlap(model: model, cohereProfile: cohereProfile)
+
+            if let diarization {
+                var concurrentJobs: [ConcurrentDiarizationRunner.Job] = []
+                for groupId in groupOrder {
+                    guard let memberIndices = trackIndicesByGroup[groupId], !memberIndices.isEmpty else { continue }
+                    let baseGroupId = groupId.components(separatedBy: ":overlap:").first ?? groupId
+                    let isDiarizationEligible = eligibleBaseGroupIDs.contains(baseGroupId)
+                    let shouldBuildBuffer = isDiarizationEligible || (canMatchVoices && groupId != "me")
+                    guard shouldBuildBuffer else { continue }
+                    let maxSample = memberIndices.map { tracks[$0].startSample + tracks[$0].sampleCount }.max() ?? 0
+                    let canRunOfflineDiarization = isDiarizationEligible && maxSample >= D24Diarization.minSamplesForModel
+                    let reusesSingleRetained = memberIndices.count == 1
+                        && tracks[memberIndices[0]].startSample == 0
+                        && retainedAudio[memberIndices[0]] != nil
+                    let additionalGroupBytes = reusesSingleRetained ? 0 : (maxSample * MemoryLayout<Float>.stride)
+                    let fitsScratchBudget = reusesSingleRetained || (retainedScratchBytes + additionalGroupBytes <= maxRetainedScratchBytes)
+                    if overlapDiarization && canRunOfflineDiarization && fitsScratchBudget {
+                        do {
+                            let buffer = try makeGroupBuffer(for: memberIndices)
+                            prebuiltGroupBuffers[groupId] = buffer
+                            retainedScratchBytes += additionalGroupBytes
+                            let snapshot: LiveDiarizationSnapshot? = diarization.liveSnapshots[groupId]
+                                ?? (memberIndices.count == 1 ? diarization.liveSnapshots[tracks[memberIndices[0]].id] : nil)
+                            concurrentJobs.append(.init(
+                                groupId: groupId,
+                                groupBuffer: buffer,
+                                snapshot: snapshot,
+                                groupSpanMs: speakerStageDurationByGroup[groupId] ?? Int64(0)
+                            ))
+                        } catch {
+                            prebuiltGroupBufferFailed.insert(groupId)
+                        }
+                    } else {
+                        for idx in memberIndices { tracksNeededForStep3b.insert(idx) }
+                    }
+                }
+                if !concurrentJobs.isEmpty {
+                    backgroundDiarization = ConcurrentDiarizationRunner(
+                        jobs: concurrentJobs,
+                        diarizer: diarization.diarizer,
+                        config: diarization.config,
+                        existingTurnsDoc: existingTurnsDoc,
+                        onSpeakerProgress: { doneMs in
+                            progressEmitter.updateSpeakers(doneMs: doneMs)
+                        }
+                    )
+                }
+            }
+
+            func releaseTrackAudioIfDone(_ index: Int) {
+                guard !tracksNeededForStep3b.contains(index) else { return }
+                retainedAudio.removeValue(forKey: index)
+            }
             var totalSpeechSeconds = remaining
+            var publishCoalescer = RunningPublishCoalescer(throttle: runningPublishThrottle)
             try publish(status: "running")
+            publishCoalescer.recordBaselinePublish(at: ProcessInfo.processInfo.systemUptime)
             progressEmitter.updateWords(processedSeconds: processed, totalSpeechSeconds: totalSpeechSeconds)
             /// Recognise one range of a track; word times are clamped to its own audio (G11).
             func words(_ track: Track, _ audio: SegmentedAudio, _ segment: SpeechSegment) throws -> [RecognitionFallback.Word] {
@@ -852,10 +1287,12 @@ public enum MeetingTranscriber {
                     let result = try recognize(samples)
                     if cohereProfile == nil, ["auto","und",""].contains(language) { language = result.language }
                     out = try Self.clamped(result.words ?? [], startMs: start, lengthMs: length)
+                    if result.lostEveryWord, untimedPassages.count < 1000 {
+                        untimedPassages.append(["trackId": track.id, "startMs": start, "durationMs": length])
+                    }
                     if let key = cached?.key,
                        let entry = SegmentRecognitionCache.entry(from: result, sampleCount: samples.count) {
-                        recognitionCache.insert(key: key, entry: entry)
-                        try? recognitionCache.saveAtomically(to: directory)
+                        recognitionCache.record(key: key, entry: entry, in: directory)
                     }
                 }
                 let speech = Double(samples.count) / 16000
@@ -893,13 +1330,16 @@ public enum MeetingTranscriber {
                 for index in personTracks[person] ?? [] {
                     if let words = held.removeValue(forKey:index) { append(words,track:index) }
                     if let end = heldEnd[index] { progress.advance(track:index,to:end) }
-                    if waiting.remove(index) != nil { progress.finish(track:index) }
+                    if waiting.remove(index) != nil {
+                        progress.finish(track:index)
+                        releaseTrackAudioIfDone(index)
+                    }
                 }
             }
-            /// One track's VAD pass. The track's scratch is released when this returns (M15).
+            /// One track's VAD pass, reusing the planned scratch audio when retained.
             func vadPass(_ index: Int) throws {
                 let track = tracks[index], person = track.speaker.id
-                let audio = try SegmentedAudio(url: track.url)
+                let audio = try retainedAudio[index] ?? SegmentedAudio(url: track.url)
                 guard audio.sampleCount == track.sampleCount else { throw TranscriptionFailure.audioFormat }
                 if candidate[person] == true && !released.contains(person) { held[index] = [] }
                 for segment in track.segments {
@@ -908,15 +1348,27 @@ public enum MeetingTranscriber {
                     let count = found.reduce(0) { $0 + (Self.writes(startMs: $1.startMs, endMs: $1.endMs, kept: track.kept, startSample: track.startSample) ? 1 : 0) }
                     trackVad[index] += count; personVad[person,default:0] += count
                     let end = track.ms(segment.endSample)
-                    if held[index] == nil { append(found,track:index); progress.advance(track:index,to:end); try publish(status: "running"); continue }
+                    if held[index] == nil {
+                        append(found,track:index)
+                        progress.advance(track:index,to:end)
+                        if publishCoalescer.shouldPublishSegment(at: ProcessInfo.processInfo.systemUptime) {
+                            try publish(status: "running")
+                        }
+                        continue
+                    }
                     held[index]! += found; heldEnd[index] = end
-                    if personVad[person]! >= RecognitionFallback.fewWords { release(person); try publish(status: "running") }
+                    if personVad[person]! >= RecognitionFallback.fewWords {
+                        release(person)
+                        if publishCoalescer.shouldPublishSegment(at: ProcessInfo.processInfo.systemUptime) {
+                            try publish(status: "running")
+                        }
+                    }
                 }
             }
             /// R71 windows of one track of a firing person, decoded and merged across seams.
             func fallbackWords(_ index: Int) throws -> [RecognitionFallback.Word] {
                 let track = tracks[index]
-                let audio = try SegmentedAudio(url: track.url)
+                let audio = try retainedAudio[index] ?? SegmentedAudio(url: track.url)
                 guard audio.sampleCount == track.sampleCount else { throw TranscriptionFailure.audioFormat }
                 let windows = RecognitionFallback.fallbackWindows(kept:track.kept,active:track.active)
                 remaining += Double(windows.reduce(0) { $0 + $1.count }) / 16000
@@ -937,11 +1389,18 @@ public enum MeetingTranscriber {
                 if track.silent { progress.finish(track:index); continue }
                 try vadPass(index)
                 let person = track.speaker.id
-                guard held[index] != nil else { progress.finish(track:index); try publish(status:"running"); continue }
+                guard held[index] != nil else {
+                    progress.finish(track:index)
+                    releaseTrackAudioIfDone(index)
+                    if publishCoalescer.shouldPublishTrackBoundary(at: ProcessInfo.processInfo.systemUptime) {
+                        try publish(status:"running")
+                    }
+                    continue
+                }
                 waiting.insert(index)
                 guard index == personTracks[person]?.last else { continue }
                 // The person's last track, still under FEW_WORDS pooled: it fires. Each of its tracks
-                // is decoded in windows (one scratch at a time) and keeps its own margin.
+                // is decoded in windows (reusing planned scratch when retained) and keeps its own margin.
                 for member in personTracks[person] ?? [] { fallbackOf[member] = try fallbackWords(member) }
                 let verdict = RecognitionFallback.decide((personTracks[person] ?? []).map { member in
                     .init(trackId:tracks[member].id,speaker:person,activeFrames:tracks[member].activeFrames,vadWords:trackVad[member],fallbackWords:fallbackOf[member]!.count)
@@ -951,22 +1410,24 @@ public enum MeetingTranscriber {
                     held[member] = nil
                     if let end = heldEnd[member] { progress.advance(track:member,to:end) }
                     waiting.remove(member); progress.finish(track:member)
+                    releaseTrackAudioIfDone(member)
                 }
                 decisions += (personTracks[person] ?? []).map { member in
                     (member,.init(trackId:tracks[member].id,speaker:person,activeFrames:tracks[member].activeFrames,vadWords:trackVad[member],fallbackWords:fallbackOf[member]!.count))
                 }
                 fallbackOf = [:]
-                try publish(status:"running")
+                if publishCoalescer.shouldPublishSegment(at: ProcessInfo.processInfo.systemUptime) {
+                    try publish(status:"running")
+                }
             }
             // D52.4 R71 provenance (additive, not displayed): every firing person's tracks, in track order.
             fallbackDecisions = RecognitionFallback.decide(decisions.sorted { $0.index < $1.index }.map(\.track)).entries.map(\.json)
             if var evidence = cohereEvidence {
                 language = evidence.finish()
             }
-            // Step 3b (D24 + D121): group timeline-aligned audio by speaker identity, run diarization
-            // per eligible group, apply chronological word assignment + inconclusive rule, match
-            // current saved voices, and persist canonical `speaker-turns.json`.
-            let existingTurnsDoc = D24Diarization.SpeakerTurnsDocument.load(from: directory)
+            // Step 3b (D24 + D121): group timeline-aligned audio by speaker identity, run (or join)
+            // diarization per eligible group, apply chronological word assignment + inconclusive rule,
+            // match current saved voices, and persist canonical `speaker-turns.json`.
             var persistedGroupEntries: [D24Diarization.SpeakerTurnsDocument.GroupEntry] = []
             var voiceMatchPrints: [VoiceMatcher.Print] = []
             var voiceMatchVoiceSourceBySpeaker: [String: D24Diarization.VoiceSource] = [:]
@@ -976,20 +1437,15 @@ public enum MeetingTranscriber {
                 itemIndicesByGroup[items[idx].word.speaker, default: []].append(idx)
             }
             if hasSpeakerStage {
-                progressEmitter.updateSpeakers(doneMs: 0)
-            }
-            var completedSpeakersMs: Int64 = 0
-
-            func makeGroupBuffer(for members: [Track]) throws -> D24Diarization.GroupPCMBuffer {
-                if members.count == 1, members[0].startSample == 0 {
-                    let singleAudio = try SegmentedAudio(url: members[0].url)
-                    return D24Diarization.GroupPCMBuffer(singleAudio: singleAudio)
+                if let backgroundDiarization {
+                    backgroundDiarization.enterSpeakerStage()
                 } else {
-                    return try D24Diarization.GroupPCMBuffer(
-                        members: members.map { ($0.url, $0.startSample, $0.sampleCount) }
-                    )
+                    progressEmitter.updateSpeakers(doneMs: Int64(0))
                 }
             }
+            let backgroundDiarizationResults = backgroundDiarization?.waitAndCollect() ?? [:]
+            backgroundDiarization = nil
+            var completedSpeakersMs: Int64 = 0
 
             func extractVoicePrint(
                 speakerId: String,
@@ -1045,7 +1501,7 @@ public enum MeetingTranscriber {
             }
 
             for groupId in groupOrder {
-                guard let members = tracksByGroup[groupId], !members.isEmpty else { continue }
+                guard let memberIndices = trackIndicesByGroup[groupId], !memberIndices.isEmpty else { continue }
                 let baseGroupId = groupId.components(separatedBy: ":overlap:").first ?? groupId
                 let isDiarizationEligible = eligibleBaseGroupIDs.contains(baseGroupId)
                 if isDiarizationEligible {
@@ -1055,75 +1511,81 @@ public enum MeetingTranscriber {
 
                 let shouldBuildBuffer = isDiarizationEligible || (canMatchVoices && groupId != "me")
                 guard shouldBuildBuffer else { continue }
-                let groupSpeakerDurationMs = speakerStageDurationByGroup[groupId] ?? 0
+                let groupSpeakerDurationMs = speakerStageDurationByGroup[groupId] ?? Int64(0)
                 defer {
-                    if groupSpeakerDurationMs > 0 {
+                    prebuiltGroupBuffers.removeValue(forKey: groupId)
+                    if groupSpeakerDurationMs > Int64(0) {
                         completedSpeakersMs += groupSpeakerDurationMs
                         progressEmitter.updateSpeakers(doneMs: completedSpeakersMs)
                     }
                 }
 
                 let groupBuffer: D24Diarization.GroupPCMBuffer
-                do {
-                    groupBuffer = try makeGroupBuffer(for: members)
-                } catch {
+                if let prebuilt = prebuiltGroupBuffers[groupId] {
+                    groupBuffer = prebuilt
+                } else if prebuiltGroupBufferFailed.contains(groupId) {
                     if isDiarizationEligible {
                         separationFailed = true
                     }
                     continue
+                } else {
+                    do {
+                        groupBuffer = try makeGroupBuffer(for: memberIndices)
+                    } catch {
+                        for idx in memberIndices {
+                            tracksNeededForStep3b.remove(idx)
+                            retainedAudio.removeValue(forKey: idx)
+                        }
+                        if isDiarizationEligible {
+                            separationFailed = true
+                        }
+                        continue
+                    }
+                    for idx in memberIndices {
+                        tracksNeededForStep3b.remove(idx)
+                        retainedAudio.removeValue(forKey: idx)
+                    }
                 }
 
                 let groupItemIndices = itemIndicesByGroup[groupId] ?? []
                 var groupSplitConclusively = false
 
                 if isDiarizationEligible, groupBuffer.sampleCount >= D24Diarization.minSamplesForModel {
-                    do {
+                    let outcome: GroupDiarizationOutcome
+                    if let precomputed = backgroundDiarizationResults[groupId] {
+                        outcome = precomputed
+                    } else {
                         let modelParams = D24Diarization.SpeakerTurnsDocument.Params(
                             minDurationOn: Double(diarization.config.minDurationOnSeconds),
                             minDurationOff: Double(diarization.config.minDurationOffSeconds)
                         )
-                        let groupInputSHA256 = try groupBuffer.pcmSha256()
-                        let turns: [D24Diarization.Turn]
-                        let reusedLive: Bool
                         let snapshot: LiveDiarizationSnapshot? = diarization.liveSnapshots[groupId]
-                            ?? (members.count == 1 ? diarization.liveSnapshots[members[0].id] : nil)
+                            ?? (memberIndices.count == 1 ? diarization.liveSnapshots[tracks[memberIndices[0]].id] : nil)
+                        let baseDoneMs = completedSpeakersMs
+                        let groupSpanMs = groupSpeakerDurationMs
+                        outcome = Self.resolveGroupDiarization(
+                            groupId: groupId,
+                            groupBuffer: groupBuffer,
+                            snapshot: snapshot,
+                            diarizer: diarization.diarizer,
+                            config: diarization.config,
+                            modelParams: modelParams,
+                            existingTurnsDoc: existingTurnsDoc,
+                            onPartialProgress: { doneChunks, totalChunks in
+                                guard totalChunks > 0, groupSpanMs > Int64(0) else { return }
+                                let ratio = min(1.0, max(0.0, Double(doneChunks) / Double(totalChunks)))
+                                let partialMs = Int64((ratio * Double(groupSpanMs)).rounded())
+                                progressEmitter.updateSpeakers(doneMs: baseDoneMs + partialMs)
+                            }
+                        )
+                    }
 
-                        if let cachedDoc = existingTurnsDoc,
-                           cachedDoc.model == diarization.diarizer.modelIdentity,
-                           cachedDoc.params == modelParams,
-                           let cachedGroup = cachedDoc.groups.first(where: {
-                               $0.id == groupId
-                                   && $0.durationMs == groupBuffer.durationMs
-                                   && $0.inputSHA256 == groupInputSHA256
-                           }) {
-                            turns = D24Diarization.sortTurns(cachedGroup.turns)
-                            reusedLive = false
-                        } else {
-                            let resolved = try LiveDiarizationBatchEquivalenceGate.resolveFinalSpans(
-                                snapshot: snapshot,
-                                expectedModelIdentity: diarization.diarizer.modelIdentity,
-                                expectedConfig: diarization.config,
-                                groupedPCMSampleCount: groupBuffer.sampleCount,
-                                computePCMSha256: { groupInputSHA256 },
-                                runOffline: {
-                                    let baseDoneMs = completedSpeakersMs
-                                    let groupSpanMs = groupSpeakerDurationMs
-                                    return try groupBuffer.withMappedSamples { buffer in
-                                        try diarization.diarizer.diarize(samples: buffer) { doneChunks, totalChunks in
-                                            guard totalChunks > 0, groupSpanMs > 0 else { return }
-                                            let ratio = min(1.0, max(0.0, Double(doneChunks) / Double(totalChunks)))
-                                            let partialMs = Int64((ratio * Double(groupSpanMs)).rounded())
-                                            progressEmitter.updateSpeakers(doneMs: baseDoneMs + partialMs)
-                                        }
-                                    }
-                                }
-                            )
-                            turns = D24Diarization.normalizeSpans(resolved.spans, durationMs: groupBuffer.durationMs)
-                            reusedLive = resolved.reusedLive
-                        }
-
+                    switch outcome {
+                    case .failure:
+                        separationFailed = true
+                    case .success(let turns, let reusedLive, let groupInputSHA256):
                         diarizedGroups.insert(groupId)
-                        if !turns.isEmpty {
+                        if !turns.isEmpty, let groupInputSHA256 {
                             separationRan = true
                             allReusedLiveDiarization = allReusedLiveDiarization && reusedLive
                             persistedGroupEntries.append(.init(
@@ -1185,8 +1647,6 @@ public enum MeetingTranscriber {
                                 separatedSpeakerIDs.insert(groupId)
                             }
                         }
-                    } catch {
-                        separationFailed = true
                     }
                 }
 
@@ -1212,7 +1672,10 @@ public enum MeetingTranscriber {
 
             // D25: Run saved-voice matching once across all collected prints in the meeting so
             // rivalry protection spans across groups.
-            if !voiceMatchPrints.isEmpty, !currentSavedVoices.isEmpty {
+            // The person using the app may have renamed or forgotten someone while
+            // this worker was transcribing. Only match against voices still saved.
+            if !voiceMatchPrints.isEmpty, let currentSavedVoices = diarization?.currentSavedVoices(),
+               !currentSavedVoices.isEmpty {
                 let voicesById = Dictionary(uniqueKeysWithValues: currentSavedVoices.map { ($0.id, $0) })
                 for match in VoiceMatcher.assign(voiceMatchPrints, voices: currentSavedVoices) where match.automatic {
                     guard let voice = voicesById[match.voiceID] else { continue }

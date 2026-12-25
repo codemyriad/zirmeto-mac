@@ -5502,7 +5502,9 @@
    "en": "Included",
    "platforms": [
     "gnome",
-    "mac"
+    "mac",
+    "ios",
+    "android"
    ],
    "role": "label",
    "boards": [
@@ -5775,7 +5777,9 @@
    "en": "Downloaded",
    "platforms": [
     "gnome",
-    "mac"
+    "mac",
+    "ios",
+    "android"
    ],
    "role": "status",
    "boards": [
@@ -5808,7 +5812,9 @@
    "en": "Downloading, {percent}%",
    "platforms": [
     "gnome",
-    "mac"
+    "mac",
+    "ios",
+    "android"
    ],
    "role": "status",
    "boards": [
@@ -5844,7 +5850,9 @@
    "en": "In use for new meetings",
    "platforms": [
     "gnome",
-    "mac"
+    "mac",
+    "ios",
+    "android"
    ],
    "role": "status",
    "boards": [
@@ -5877,7 +5885,9 @@
    "en": "Needs “Tell speakers apart” first",
    "platforms": [
     "gnome",
-    "mac"
+    "mac",
+    "ios",
+    "android"
    ],
    "role": "status",
    "boards": [
@@ -5910,7 +5920,9 @@
    "en": "Not downloaded",
    "platforms": [
     "gnome",
-    "mac"
+    "mac",
+    "ios",
+    "android"
    ],
    "role": "status",
    "boards": [
@@ -5943,7 +5955,9 @@
    "en": "Off until “Tell speakers apart” is downloaded",
    "platforms": [
     "gnome",
-    "mac"
+    "mac",
+    "ios",
+    "android"
    ],
    "role": "status",
    "boards": [
@@ -6011,7 +6025,9 @@
    "en": "Labels each voice in a meeting: Speaker 1, Speaker 2 and so on.",
    "platforms": [
     "gnome",
-    "mac"
+    "mac",
+    "ios",
+    "android"
    ],
    "role": "description",
    "boards": [
@@ -12674,6 +12690,130 @@
     },
     "pt-PT": {
      "text": "O Zirmeto ainda não preparou as vozes desta reunião. Mesmo assim, pode guardar o nome."
+    }
+   }
+  },
+  {
+   "id": "speakers.rememberVoice.notThisRun",
+   "en": "You can still save the name. To remember this voice, resume transcription or transcribe the meeting again.",
+   "platforms": [
+    "android"
+   ],
+   "role": "description",
+   "boards": [
+    "Speakers-Android"
+   ],
+   "milestone": "WP6 (L-46)",
+   "status": "harmony",
+   "note": "D-1614. Caption under “Remember this voice” when voice recognition is now available but was skipped for this draft. Saving the name stays available. A paused transcription can resume. Reserve speakers.rememberVoice.tooShort for confirmed speech under 4 seconds.",
+   "l10n": {
+    "it": {
+     "text": "Puoi comunque salvare il nome. Per ricordare questa voce, riprendi la trascrizione o trascrivi di nuovo la riunione."
+    },
+    "fr": {
+     "text": "Vous pouvez quand même sauvegarder le nom. Pour mémoriser cette voix, reprenez la transcription ou transcrivez à nouveau la réunion."
+    },
+    "es": {
+     "text": "Puedes guardar el nombre igualmente. Para recordar esta voz, reanuda la transcripción o vuelve a transcribir la reunión."
+    },
+    "pt-BR": {
+     "text": "Você ainda pode salvar o nome. Para lembrar esta voz, retome a transcrição ou transcreva a reunião de novo."
+    },
+    "pt-PT": {
+     "text": "Pode guardar o nome na mesma. Para memorizar esta voz, retome a transcrição ou transcreva novamente a reunião."
+    }
+   }
+  },
+  {
+   "id": "speakers.rememberVoice.noPrint",
+   "en": "This transcript has no voiceprint for this speaker. You can still save the name.",
+   "platforms": [
+    "android"
+   ],
+   "role": "description",
+   "boards": [
+    "Speakers-Android"
+   ],
+   "milestone": "WP6 (L-46)",
+   "status": "harmony",
+   "note": "D-1614. Caption under “Remember this voice” for a completed transcript with no voiceprint for this speaker. The reason is unknown. Avoid diagnosing insufficient speech or promising that transcribing again will create a voiceprint.",
+   "l10n": {
+    "it": {
+     "text": "Per questa voce non c’è un’impronta vocale nella trascrizione. Puoi comunque salvare il nome."
+    },
+    "fr": {
+     "text": "Cette transcription ne contient pas d’empreinte vocale pour cet intervenant. Vous pouvez quand même sauvegarder le nom."
+    },
+    "es": {
+     "text": "En esta transcripción no hay huella de voz para este hablante. Puedes guardar el nombre igualmente."
+    },
+    "pt-BR": {
+     "text": "Esta transcrição não tem uma impressão de voz para este locutor. Você ainda pode salvar o nome."
+    },
+    "pt-PT": {
+     "text": "Esta transcrição não tem uma impressão vocal para este orador. Pode guardar o nome na mesma."
+    }
+   }
+  },
+  {
+   "id": "speakers.draftChanged.title",
+   "en": "Check the speaker names",
+   "platforms": [
+    "android"
+   ],
+   "role": "dialog-title",
+   "boards": [
+    "Speakers-Android"
+   ],
+   "milestone": "WP6 (L-46)",
+   "status": "harmony",
+   "note": "D-1644. Keep the name editor open when the draft changed or the job could no longer accept a save. A new transcript can reuse the same speaker numbers. The user must verify the speakers before trying again.",
+   "l10n": {
+    "it": {
+     "text": "Controlla i nomi delle voci"
+    },
+    "fr": {
+     "text": "Vérifiez les noms des intervenants"
+    },
+    "es": {
+     "text": "Comprueba los nombres de los hablantes"
+    },
+    "pt-BR": {
+     "text": "Confira os nomes dos locutores"
+    },
+    "pt-PT": {
+     "text": "Verifique os nomes dos oradores"
+    }
+   }
+  },
+  {
+   "id": "speakers.draftChanged.body",
+   "en": "Your edits may not have been saved. Copy the names from the editor, then select the speakers again in the updated transcript.",
+   "platforms": [
+    "android"
+   ],
+   "role": "dialog-body",
+   "boards": [
+    "Speakers-Android"
+   ],
+   "milestone": "WP6 (L-46)",
+   "status": "harmony",
+   "note": "D-1644. Keep the name editor open when the draft changed or the job could no longer accept a save. A new transcript can reuse the same speaker numbers. The user must verify the speakers before trying again.",
+   "l10n": {
+    "it": {
+     "text": "Le modifiche potrebbero non essere state salvate. Copia i nomi dal modulo, poi seleziona di nuovo le voci nella trascrizione aggiornata."
+    },
+    "fr": {
+     "text": "Vos modifications n’ont peut-être pas été enregistrées. Copiez les noms depuis le formulaire, puis sélectionnez à nouveau les intervenants dans la transcription à jour."
+    },
+    "es": {
+     "text": "Es posible que no se hayan guardado los cambios. Copia los nombres del formulario y vuelve a seleccionar a los hablantes en la transcripción actualizada."
+    },
+    "pt-BR": {
+     "text": "Talvez as alterações não tenham sido salvas. Copie os nomes do formulário e selecione os locutores de novo na transcrição atualizada."
+    },
+    "pt-PT": {
+     "text": "As alterações podem não ter sido guardadas. Copie os nomes do formulário e volte a selecionar os oradores na transcrição atualizada."
     }
    }
   },
@@ -31188,7 +31328,7 @@
     "P2Download-Phones"
    ],
    "milestone": "Phase 2 second pass (D103)",
-   "note": "D103 §1, 4 (L-58, L-61): link row / text button one layer down: the model source, sizes, checksums and licences (third layer). D106 §2: on the model download screen it becomes models.offer.whereFrom.link; Settings › Transcription keeps this row.",
+   "note": "D103 §1, 4 (L-58, L-61): link row / text button one layer down: the model source, sizes, checksums and licences (third layer). D106 §2: on the model download screen it becomes models.offer.whereFrom.link; Settings › Transcription keeps this row. Superseded on mobile by D-1616. Kept for apps without the guide.",
    "status": "drawn",
    "l10n": {
     "it": {
@@ -31205,6 +31345,973 @@
     },
     "pt-PT": {
      "text": "De onde vêm os modelos"
+    }
+   }
+  },
+  {
+   "id": "models.guide.entry",
+   "en": "What can I download?",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "button",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "Settings › Transcription row opening the offline guide. Match models.guide.title in every locale.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Cosa posso scaricare?"
+    },
+    "fr": {
+     "text": "Que puis-je télécharger ?"
+    },
+    "es": {
+     "text": "¿Qué puedo descargar?"
+    },
+    "pt-BR": {
+     "text": "O que posso baixar?"
+    },
+    "pt-PT": {
+     "text": "O que posso transferir?"
+    }
+   }
+  },
+  {
+   "id": "models.offer.guide.link",
+   "en": "What can I download?",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "link",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "Download sheet link below the benefit and offline copy opening the offline guide. Match models.guide.title in every locale.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Cosa posso scaricare?"
+    },
+    "fr": {
+     "text": "Que puis-je télécharger ?"
+    },
+    "es": {
+     "text": "¿Qué puedo descargar?"
+    },
+    "pt-BR": {
+     "text": "O que posso baixar?"
+    },
+    "pt-PT": {
+     "text": "O que posso transferir?"
+    }
+   }
+  },
+  {
+   "id": "models.guide.title",
+   "en": "What can I download?",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "title",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Cosa posso scaricare?"
+    },
+    "fr": {
+     "text": "Que puis-je télécharger ?"
+    },
+    "es": {
+     "text": "¿Qué puedo descargar?"
+    },
+    "pt-BR": {
+     "text": "O que posso baixar?"
+    },
+    "pt-PT": {
+     "text": "O que posso transferir?"
+    }
+   }
+  },
+  {
+   "id": "models.guide.nano.question",
+   "en": "Can I transcribe a meeting in Chinese?",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "heading",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Posso trascrivere una riunione in cinese?"
+    },
+    "fr": {
+     "text": "Puis-je transcrire une réunion en chinois ?"
+    },
+    "es": {
+     "text": "¿Puedo transcribir una reunión en chino?"
+    },
+    "pt-BR": {
+     "text": "Posso transcrever uma reunião em chinês?"
+    },
+    "pt-PT": {
+     "text": "Posso transcrever uma reunião em chinês?"
+    }
+   }
+  },
+  {
+   "id": "models.guide.nano",
+   "en": "With Cohere Transcribe 2 Nano, you can transcribe in Chinese even offline.",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Con Cohere Transcribe 2 Nano puoi trascrivere in cinese anche offline."
+    },
+    "fr": {
+     "text": "Avec Cohere Transcribe 2 Nano, vous pouvez transcrire en chinois même hors ligne."
+    },
+    "es": {
+     "text": "Con Cohere Transcribe 2 Nano puedes transcribir en chino incluso sin conexión."
+    },
+    "pt-BR": {
+     "text": "Com o Cohere Transcribe 2 Nano, você pode transcrever em chinês mesmo sem internet."
+    },
+    "pt-PT": {
+     "text": "Com o Cohere Transcribe 2 Nano, pode transcrever em chinês mesmo sem ligação à Internet."
+    }
+   }
+  },
+  {
+   "id": "models.guide.ready.question",
+   "en": "What can I use right away?",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "heading",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Cosa posso usare subito?"
+    },
+    "fr": {
+     "text": "Que puis-je utiliser dès maintenant ?"
+    },
+    "es": {
+     "text": "¿Qué puedo usar ya?"
+    },
+    "pt-BR": {
+     "text": "O que posso usar agora?"
+    },
+    "pt-PT": {
+     "text": "O que posso usar já?"
+    }
+   }
+  },
+  {
+   "id": "models.guide.whistle",
+   "en": "Whistle comes with Zirmeto on this device. You can transcribe offline without a download.",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Su questo dispositivo Whistle è incluso in Zirmeto. Puoi trascrivere offline senza scaricare nulla."
+    },
+    "fr": {
+     "text": "Sur cet appareil, Whistle est inclus dans Zirmeto. Vous pouvez transcrire hors ligne sans rien télécharger."
+    },
+    "es": {
+     "text": "En este dispositivo, Zirmeto incluye Whistle. Puedes transcribir sin conexión y sin descargar nada."
+    },
+    "pt-BR": {
+     "text": "Neste dispositivo, o Whistle vem com o Zirmeto. Você pode transcrever sem internet e sem baixar nada."
+    },
+    "pt-PT": {
+     "text": "Neste dispositivo, o Whistle vem com o Zirmeto. Pode transcrever sem ligação à Internet e sem transferir nada."
+    }
+   }
+  },
+  {
+   "id": "models.guide.speech.question",
+   "en": "Which model speaks my language?",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "heading",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Quale modello parla la mia lingua?"
+    },
+    "fr": {
+     "text": "Quel modèle parle ma langue ?"
+    },
+    "es": {
+     "text": "¿Qué modelo habla mi idioma?"
+    },
+    "pt-BR": {
+     "text": "Qual modelo fala meu idioma?"
+    },
+    "pt-PT": {
+     "text": "Que modelo fala a minha língua?"
+    }
+   }
+  },
+  {
+   "id": "models.guide.parakeet",
+   "en": "Parakeet Ultra lets you transcribe offline in 25 European languages, including Greek and Ukrainian.",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Con Parakeet Ultra puoi trascrivere offline in 25 lingue europee, tra cui greco e ucraino."
+    },
+    "fr": {
+     "text": "Avec Parakeet Ultra, vous pouvez transcrire hors ligne dans 25 langues européennes, dont le grec et l’ukrainien."
+    },
+    "es": {
+     "text": "Con Parakeet Ultra puedes transcribir sin conexión en 25 idiomas europeos, entre ellos griego y ucraniano."
+    },
+    "pt-BR": {
+     "text": "Com o Parakeet Ultra, você pode transcrever sem internet em 25 idiomas europeus, incluindo grego e ucraniano."
+    },
+    "pt-PT": {
+     "text": "Com o Parakeet Ultra, pode transcrever sem ligação à Internet em 25 línguas europeias, incluindo grego e ucraniano."
+    }
+   }
+  },
+  {
+   "id": "models.guide.whistle.languages",
+   "en": "Dutch, English, French, German, Italian, Polish, Spanish",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "Localized language names for de en es fr it nl pl (contract/MODELS.md).",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Francese, inglese, italiano, olandese, polacco, spagnolo, tedesco"
+    },
+    "fr": {
+     "text": "Allemand, anglais, espagnol, français, italien, néerlandais, polonais"
+    },
+    "es": {
+     "text": "Alemán, español, francés, inglés, italiano, neerlandés, polaco"
+    },
+    "pt-BR": {
+     "text": "Alemão, espanhol, francês, holandês, inglês, italiano, polonês"
+    },
+    "pt-PT": {
+     "text": "Alemão, espanhol, francês, inglês, italiano, neerlandês, polaco"
+    }
+   }
+  },
+  {
+   "id": "models.guide.parakeet.languages",
+   "en": "Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hungarian, Italian, Latvian, Lithuanian, Maltese, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish, Ukrainian",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "Localized language names for bg cs da de el en es et fi fr hr hu it lt lv mt nl pl pt ro ru sk sl sv uk (contract/MODELS.md). Extended to desktop by D129 (D-1663).",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Bulgaro, ceco, croato, danese, estone, finlandese, francese, greco, inglese, italiano, lettone, lituano, maltese, olandese, polacco, portoghese, rumeno, russo, slovacco, sloveno, spagnolo, svedese, tedesco, ucraino, ungherese"
+    },
+    "fr": {
+     "text": "Allemand, anglais, bulgare, croate, danois, espagnol, estonien, finnois, français, grec, hongrois, italien, letton, lituanien, maltais, néerlandais, polonais, portugais, roumain, russe, slovaque, slovène, suédois, tchèque, ukrainien"
+    },
+    "es": {
+     "text": "Alemán, búlgaro, checo, croata, danés, eslovaco, esloveno, español, estonio, finés, francés, griego, húngaro, inglés, italiano, letón, lituano, maltés, neerlandés, polaco, portugués, rumano, ruso, sueco, ucraniano"
+    },
+    "pt-BR": {
+     "text": "Alemão, búlgaro, croata, dinamarquês, eslovaco, esloveno, espanhol, estoniano, finlandês, francês, grego, holandês, húngaro, inglês, italiano, letão, lituano, maltês, polonês, português, romeno, russo, sueco, tcheco, ucraniano"
+    },
+    "pt-PT": {
+     "text": "Alemão, búlgaro, checo, croata, dinamarquês, eslovaco, esloveno, espanhol, estónio, finlandês, francês, grego, húngaro, inglês, italiano, letão, lituano, maltês, neerlandês, polaco, português, romeno, russo, sueco, ucraniano"
+    }
+   }
+  },
+  {
+   "id": "models.guide.nano.languages",
+   "en": "Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish, Vietnamese",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "Localized language names for ar de el en es fr it ja ko nl pl pt vi zh (contract/MODELS.md). Extended to desktop by D129 (D-1663).",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Arabo, cinese, coreano, francese, giapponese, greco, inglese, italiano, olandese, polacco, portoghese, spagnolo, tedesco, vietnamita"
+    },
+    "fr": {
+     "text": "Allemand, anglais, arabe, chinois, coréen, espagnol, français, grec, italien, japonais, néerlandais, polonais, portugais, vietnamien"
+    },
+    "es": {
+     "text": "Alemán, árabe, chino, coreano, español, francés, griego, inglés, italiano, japonés, neerlandés, polaco, portugués, vietnamita"
+    },
+    "pt-BR": {
+     "text": "Alemão, árabe, chinês, coreano, espanhol, francês, grego, holandês, inglês, italiano, japonês, polonês, português, vietnamita"
+    },
+    "pt-PT": {
+     "text": "Alemão, árabe, chinês, coreano, espanhol, francês, grego, inglês, italiano, japonês, neerlandês, polaco, português, vietnamita"
+    }
+   }
+  },
+  {
+   "id": "models.guide.speakers.question",
+   "en": "Who said what?",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "heading",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Chi ha detto cosa?"
+    },
+    "fr": {
+     "text": "Qui a dit quoi ?"
+    },
+    "es": {
+     "text": "¿Quién dijo qué?"
+    },
+    "pt-BR": {
+     "text": "Quem disse o quê?"
+    },
+    "pt-PT": {
+     "text": "Quem disse o quê?"
+    }
+   }
+  },
+  {
+   "id": "models.guide.voices",
+   "en": "Once Zirmeto can tell speakers apart, it can also recognise a voice you’ve saved and suggest a name in later meetings.",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Quando riesce a distinguere le voci, Zirmeto può anche riconoscere una voce che hai salvato e suggerire un nome nelle riunioni successive."
+    },
+    "fr": {
+     "text": "Une fois les intervenants distingués, Zirmeto peut aussi reconnaître une voix que vous avez mémorisée et suggérer un nom lors des réunions suivantes."
+    },
+    "es": {
+     "text": "Una vez que distingue a los hablantes, Zirmeto también puede reconocer una voz que hayas guardado y sugerir un nombre en reuniones posteriores."
+    },
+    "pt-BR": {
+     "text": "Depois de distinguir os locutores, o Zirmeto também pode reconhecer uma voz que você salvou e sugerir um nome em reuniões futuras."
+    },
+    "pt-PT": {
+     "text": "Depois de distinguir os oradores, o Zirmeto também pode reconhecer uma voz que guardou e sugerir um nome em reuniões futuras."
+    }
+   }
+  },
+  {
+   "id": "models.guide.search.question",
+   "en": "What if I forget the exact words?",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "heading",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "E se non ricordo le parole esatte?"
+    },
+    "fr": {
+     "text": "Et si j’oublie les mots exacts ?"
+    },
+    "es": {
+     "text": "¿Y si olvido las palabras exactas?"
+    },
+    "pt-BR": {
+     "text": "E se eu esquecer as palavras exatas?"
+    },
+    "pt-PT": {
+     "text": "E se me esquecer das palavras exatas?"
+    }
+   }
+  },
+  {
+   "id": "models.guide.words",
+   "en": "You can already search for words in a transcript.",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Puoi già cercare parole in una trascrizione."
+    },
+    "fr": {
+     "text": "Vous pouvez déjà rechercher des mots dans une transcription."
+    },
+    "es": {
+     "text": "Ya puedes buscar palabras en una transcripción."
+    },
+    "pt-BR": {
+     "text": "Você já pode buscar palavras em uma transcrição."
+    },
+    "pt-PT": {
+     "text": "Já pode pesquisar palavras numa transcrição."
+    }
+   }
+  },
+  {
+   "id": "models.guide.search",
+   "en": "Search by meaning can find a passage even if you use different words.",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "La ricerca per significato può trovare un passaggio anche se usi parole diverse."
+    },
+    "fr": {
+     "text": "La recherche par sens peut retrouver un passage même si vous utilisez d’autres mots."
+    },
+    "es": {
+     "text": "La búsqueda por significado puede encontrar un fragmento aunque uses otras palabras."
+    },
+    "pt-BR": {
+     "text": "A busca por significado pode encontrar um trecho mesmo que você use outras palavras."
+    },
+    "pt-PT": {
+     "text": "A pesquisa por significado pode encontrar um excerto mesmo que use outras palavras."
+    }
+   }
+  },
+  {
+   "id": "models.guide.titles.question",
+   "en": "Do titles need a download?",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "heading",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Serve un download per i titoli?"
+    },
+    "fr": {
+     "text": "Faut-il un téléchargement pour les titres ?"
+    },
+    "es": {
+     "text": "¿Hay que descargar algo para los títulos?"
+    },
+    "pt-BR": {
+     "text": "Preciso baixar algo para os títulos?"
+    },
+    "pt-PT": {
+     "text": "Tenho de transferir algo para os títulos?"
+    }
+   }
+  },
+  {
+   "id": "models.guide.draft",
+   "en": "After transcription, Zirmeto can draft a title without another download.",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Dopo la trascrizione, Zirmeto può proporre un primo titolo senza altri download."
+    },
+    "fr": {
+     "text": "Après la transcription, Zirmeto peut proposer un premier titre sans téléchargement supplémentaire."
+    },
+    "es": {
+     "text": "Tras la transcripción, Zirmeto puede proponer un primer título sin descargar nada más."
+    },
+    "pt-BR": {
+     "text": "Após a transcrição, o Zirmeto pode sugerir um título inicial sem baixar mais nada."
+    },
+    "pt-PT": {
+     "text": "Após a transcrição, o Zirmeto pode sugerir um título inicial sem transferir mais nada."
+    }
+   }
+  },
+  {
+   "id": "models.guide.refine",
+   "en": "If you choose, a model on this device can refine the draft. Titles you write stay as you wrote them.",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Se vuoi, un modello su questo dispositivo può perfezionare la proposta. I titoli che scrivi restano invariati."
+    },
+    "fr": {
+     "text": "Si vous le souhaitez, un modèle sur cet appareil peut affiner la proposition. Les titres que vous écrivez restent inchangés."
+    },
+    "es": {
+     "text": "Si quieres, un modelo de este dispositivo puede mejorar la propuesta. Los títulos que escribas no cambian."
+    },
+    "pt-BR": {
+     "text": "Se quiser, um modelo neste dispositivo pode aprimorar a sugestão. Os títulos que você escrever ficam como estão."
+    },
+    "pt-PT": {
+     "text": "Se quiser, um modelo neste dispositivo pode aperfeiçoar a sugestão. Os títulos que escrever ficam como estão."
+    }
+   }
+  },
+  {
+   "id": "models.guide.wifi.question",
+   "en": "Can I wait for Wi-Fi?",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "heading",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Posso aspettare il Wi-Fi?"
+    },
+    "fr": {
+     "text": "Puis-je attendre d’avoir du Wi-Fi ?"
+    },
+    "es": {
+     "text": "¿Puedo esperar a tener wifi?"
+    },
+    "pt-BR": {
+     "text": "Posso esperar pelo Wi-Fi?"
+    },
+    "pt-PT": {
+     "text": "Posso esperar pelo Wi-Fi?"
+    }
+   }
+  },
+  {
+   "id": "models.guide.wait",
+   "en": "You can download later on Wi-Fi. Zirmeto keeps your recording.",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Puoi scaricare più tardi tramite Wi-Fi. Zirmeto conserva la registrazione."
+    },
+    "fr": {
+     "text": "Vous pouvez télécharger plus tard en Wi-Fi. Zirmeto conserve votre enregistrement."
+    },
+    "es": {
+     "text": "Puedes descargar más tarde con wifi. Zirmeto conserva tu grabación."
+    },
+    "pt-BR": {
+     "text": "Você pode baixar depois pelo Wi-Fi. O Zirmeto mantém sua gravação."
+    },
+    "pt-PT": {
+     "text": "Pode transferir mais tarde por Wi-Fi. O Zirmeto guarda a sua gravação."
+    }
+   }
+  },
+  {
+   "id": "models.guide.remaining",
+   "en": "{size} left to download",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1616",
+   "placeholders": {
+    "size": "Remaining transfer bytes for the group, format.size"
+   },
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Restano {size} da scaricare"
+    },
+    "fr": {
+     "text": "Il reste {size} à télécharger"
+    },
+    "es": {
+     "text": "Quedan {size} por descargar"
+    },
+    "pt-BR": {
+     "text": "Faltam {size} para baixar"
+    },
+    "pt-PT": {
+     "text": "Faltam {size} para transferir"
+    }
+   }
+  },
+  {
+   "id": "models.guide.offline",
+   "en": "Once installed, this works offline.",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Dopo l’installazione funziona offline."
+    },
+    "fr": {
+     "text": "Après l’installation, cette fonction est disponible hors ligne."
+    },
+    "es": {
+     "text": "Tras la instalación, funciona sin conexión."
+    },
+    "pt-BR": {
+     "text": "Após a instalação, funciona sem internet."
+    },
+    "pt-PT": {
+     "text": "Após a instalação, funciona sem ligação à Internet."
+    }
+   }
+  },
+  {
+   "id": "models.guide.details",
+   "en": "Model credits and file details",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "link",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "Open file details directly from the end of the guide or inline after models.offer.spaceNeeded on the download sheet.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Crediti dei modelli e dettagli dei file"
+    },
+    "fr": {
+     "text": "Crédits des modèles et détails des fichiers"
+    },
+    "es": {
+     "text": "Créditos de los modelos y detalles de los archivos"
+    },
+    "pt-BR": {
+     "text": "Créditos dos modelos e detalhes dos arquivos"
+    },
+    "pt-PT": {
+     "text": "Créditos dos modelos e detalhes dos ficheiros"
+    }
+   }
+  },
+  {
+   "id": "models.guide.nano.offer",
+   "en": "Cohere Transcribe 2 Nano lets you transcribe offline in 14 languages.",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Con Cohere Transcribe 2 Nano puoi trascrivere offline in 14 lingue."
+    },
+    "fr": {
+     "text": "Avec Cohere Transcribe 2 Nano, vous pouvez transcrire hors ligne dans 14 langues."
+    },
+    "es": {
+     "text": "Con Cohere Transcribe 2 Nano puedes transcribir sin conexión en 14 idiomas."
+    },
+    "pt-BR": {
+     "text": "Com o Cohere Transcribe 2 Nano, você pode transcrever sem internet em 14 idiomas."
+    },
+    "pt-PT": {
+     "text": "Com o Cohere Transcribe 2 Nano, pode transcrever sem ligação à Internet em 14 línguas."
+    }
+   }
+  },
+  {
+   "id": "models.guide.details.credits",
+   "en": "Credits",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "label",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Riconoscimenti"
+    },
+    "fr": {
+     "text": "Crédits"
+    },
+    "es": {
+     "text": "Créditos"
+    },
+    "pt-BR": {
+     "text": "Créditos"
+    },
+    "pt-PT": {
+     "text": "Créditos"
+    }
+   }
+  },
+  {
+   "id": "models.guide.details.source",
+   "en": "Source",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "label",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Fonte"
+    },
+    "fr": {
+     "text": "Source"
+    },
+    "es": {
+     "text": "Fuente"
+    },
+    "pt-BR": {
+     "text": "Fonte"
+    },
+    "pt-PT": {
+     "text": "Fonte"
+    }
+   }
+  },
+  {
+   "id": "models.guide.details.address",
+   "en": "File address",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "label",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Indirizzo del file"
+    },
+    "fr": {
+     "text": "Adresse du fichier"
+    },
+    "es": {
+     "text": "Dirección del archivo"
+    },
+    "pt-BR": {
+     "text": "Endereço do arquivo"
+    },
+    "pt-PT": {
+     "text": "Endereço do ficheiro"
+    }
+   }
+  },
+  {
+   "id": "models.guide.details.checksum",
+   "en": "Checksum",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "label",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Somma di controllo"
+    },
+    "fr": {
+     "text": "Somme de contrôle"
+    },
+    "es": {
+     "text": "Suma de comprobación"
+    },
+    "pt-BR": {
+     "text": "Soma de verificação"
+    },
+    "pt-PT": {
+     "text": "Soma de verificação"
+    }
+   }
+  },
+  {
+   "id": "models.guide.details.licence",
+   "en": "Licence",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "label",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Licenza"
+    },
+    "fr": {
+     "text": "Licence"
+    },
+    "es": {
+     "text": "Licencia"
+    },
+    "pt-BR": {
+     "text": "Licença"
+    },
+    "pt-PT": {
+     "text": "Licença"
+    }
+   }
+  },
+  {
+   "id": "models.guide.details.installed",
+   "en": "Installed size",
+   "platforms": [
+    "ios",
+    "android"
+   ],
+   "role": "label",
+   "boards": [],
+   "milestone": "D-1616",
+   "note": "D-1616 mobile model guide. See contract/MODELS.md for availability and prompt reuse.",
+   "status": "harmony",
+   "l10n": {
+    "it": {
+     "text": "Dimensioni dopo l’installazione"
+    },
+    "fr": {
+     "text": "Taille après installation"
+    },
+    "es": {
+     "text": "Tamaño tras la instalación"
+    },
+    "pt-BR": {
+     "text": "Tamanho após a instalação"
+    },
+    "pt-PT": {
+     "text": "Tamanho após a instalação"
     }
    }
   },
@@ -32687,7 +33794,7 @@
    "placeholders": {
     "size": "peak free space needed while installing, format.size (for example 1.2 GB)"
    },
-   "note": "D103 §4 (L-61): free space needed during install (from the manifest), then the checksum promise. D106 §2 (L-61), one copy on both phones; models.offer.whereFrom.link follows at the end of this line (D106): English was “Needs about {size} free while it installs. Each file is checked before it is used.”.",
+   "note": "D103 §4 (L-61): free space needed during install (from the manifest), then the checksum promise. D106 §2 (L-61), one copy on both phones; models.guide.details follows the checksum sentence under D-1616 (previously models.offer.whereFrom.link): English was “Needs about {size} free while it installs. Each file is checked before it is used.”.",
    "status": "drawn",
    "l10n": {
     "it": {
@@ -35978,7 +37085,7 @@
     "P2Download-Phones"
    ],
    "milestone": "Phase 2 18 Nov (D106)",
-   "note": "D106 §2 (L-61): inline link at the end of models.offer.spaceNeeded on both phones, not a separate button. Opens the same page as models.whereFrom, which it replaces on this screen.",
+   "note": "D106 §2 (L-61): inline link at the end of models.offer.spaceNeeded on both phones, not a separate button. Opens the same page as models.whereFrom, which it replaces on this screen. Superseded on mobile by D-1616. Kept for apps without the guide.",
    "status": "drawn",
    "l10n": {
     "it": {
@@ -39113,37 +40220,39 @@
   },
   {
    "id": "models.cohereNano.description",
-   "en": "Compact (~335 MB), uses less memory, tighter word timing. 14 languages (adds Arabic, Greek, Japanese, Korean, Vietnamese and Chinese; fewer European languages than Parakeet Ultra).",
+   "en": "Recommended offline model. 14 languages, including Arabic, Chinese, Japanese, Korean and Vietnamese.",
    "platforms": [
     "gnome",
-    "mac"
+    "mac",
+    "ios",
+    "android"
    ],
    "role": "description",
    "boards": [],
-   "milestone": "D-1287",
-   "note": "D-1287 POC. Desktop model row description explaining tradeoffs vs Parakeet Ultra (compact download/disk, lower RAM, tighter 10 ms word timing, 6 non-European languages, 9 European languages vs Parakeet Ultra's 25). Pending Chris copy review.",
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Recommended one-time consented download across all four apps (not bundled in installers). Five languages beyond Parakeet Ultra; both support Greek.",
    "status": "draft",
    "l10n": {
     "it": {
-     "text": "Compatto (~335 MB), usa meno memoria, sincronizzazione delle parole più precisa. 14 lingue (aggiunge arabo, greco, giapponese, coreano, vietnamita e cinese; meno lingue europee rispetto a Parakeet Ultra)."
+     "text": "Modello offline consigliato. 14 lingue, tra cui arabo, cinese, giapponese, coreano e vietnamita."
     },
     "fr": {
-     "text": "Compact (~335 Mo), utilise moins de mémoire, synchronisation des mots plus précise. 14 langues (ajoute l’arabe, le grec, le japonais, le coréen, le vietnamien et le chinois ; moins de langues européennes que Parakeet Ultra)."
+     "text": "Modèle hors ligne recommandé. 14 langues, dont l’arabe, le chinois, le japonais, le coréen et le vietnamien."
     },
     "es": {
-     "text": "Compacto (~335 MB), usa menos memoria y ajusta mejor el tiempo de cada palabra. 14 idiomas (añade árabe, griego, japonés, coreano, vietnamita y chino; menos idiomas europeos que Parakeet Ultra)."
+     "text": "Modelo sin conexión recomendado. 14 idiomas, entre ellos árabe, chino, japonés, coreano y vietnamita."
     },
     "pt-BR": {
-     "text": "Compacto (~335 MB), usa menos memória e tem marcação de palavras mais precisa. 14 idiomas (adiciona árabe, grego, japonês, coreano, vietnamita e chinês; menos idiomas europeus do que o Parakeet Ultra)."
+     "text": "Modelo offline recomendado. 14 idiomas, incluindo árabe, chinês, japonês, coreano e vietnamita."
     },
     "pt-PT": {
-     "text": "Compacto (~335 MB), usa menos memória e tem temporização de palavras mais precisa. 14 línguas (adiciona árabe, grego, japonês, coreano, vietnamita e chinês; menos línguas europeias do que o Parakeet Ultra)."
+     "text": "Modelo offline recomendado. 14 línguas, incluindo árabe, chinês, japonês, coreano e vietnamita."
     }
    }
   },
   {
    "id": "models.cohereNano.description.short",
-   "en": "Compact, lower memory, tighter word timing. 14 languages (adds Arabic, Greek, Japanese, Korean, Vietnamese and Chinese).",
+   "en": "14 languages, including Arabic, Chinese, Japanese, Korean and Vietnamese.",
    "platforms": [
     "gnome",
     "mac",
@@ -39153,29 +40262,29 @@
    "role": "description",
    "boards": [],
    "milestone": "D-1287",
-   "note": "D-1287 POC. Compact model description across desktop and mobile pickers, paired with models.cohereNano.tradeoffNote where space allows. Pending Chris copy review.",
+   "note": "D-1616. Five languages beyond Parakeet Ultra. Both support Greek. Pending Chris copy review.",
    "status": "draft",
    "l10n": {
     "it": {
-     "text": "Compatto, meno memoria, sincronizzazione delle parole più precisa. 14 lingue (aggiunge arabo, greco, giapponese, coreano, vietnamita e cinese)."
+     "text": "14 lingue, tra cui arabo, cinese, giapponese, coreano e vietnamita."
     },
     "fr": {
-     "text": "Compact, moins de mémoire, synchronisation des mots plus précise. 14 langues (ajoute l’arabe, le grec, le japonais, le coréen, le vietnamien et le chinois)."
+     "text": "14 langues, dont l’arabe, le chinois, le japonais, le coréen et le vietnamien."
     },
     "es": {
-     "text": "Compacto, menos memoria y mejor tiempo de palabra. 14 idiomas (añade árabe, griego, japonés, coreano, vietnamita y chino)."
+     "text": "14 idiomas, entre ellos árabe, chino, japonés, coreano y vietnamita."
     },
     "pt-BR": {
-     "text": "Compacto, menos memória e marcação de palavras mais precisa. 14 idiomas (adiciona árabe, grego, japonês, coreano, vietnamita e chinês)."
+     "text": "14 idiomas, incluindo árabe, chinês, japonês, coreano e vietnamita."
     },
     "pt-PT": {
-     "text": "Compacto, menos memória e temporização de palavras mais precisa. 14 línguas (adiciona árabe, grego, japonês, coreano, vietnamita e chinês)."
+     "text": "14 línguas, incluindo árabe, chinês, japonês, coreano e vietnamita."
     }
    }
   },
   {
    "id": "models.cohereNano.tradeoffNote",
-   "en": "Compared with Parakeet Ultra: smaller download, less RAM, tighter word timing and 6 non-European languages, but 9 European languages instead of 25.",
+   "en": "Compared with Parakeet Ultra, Nano adds five languages but covers only 9 of its 25 European languages.",
    "platforms": [
     "gnome",
     "mac",
@@ -39189,19 +40298,19 @@
    "status": "draft",
    "l10n": {
     "it": {
-     "text": "Rispetto a Parakeet Ultra: download più piccolo, meno RAM, sincronizzazione delle parole più precisa e 6 lingue extraeuropee, ma 9 lingue europee invece di 25."
+     "text": "Rispetto a Parakeet Ultra, Nano aggiunge cinque lingue ma copre solo 9 delle sue 25 lingue europee."
     },
     "fr": {
-     "text": "Par rapport à Parakeet Ultra : téléchargement plus léger, moins de RAM, synchronisation des mots plus précise et 6 langues non européennes, mais 9 langues européennes au lieu de 25."
+     "text": "Nano ajoute cinq langues, mais ne couvre que 9 des 25 langues européennes de Parakeet Ultra."
     },
     "es": {
-     "text": "Frente a Parakeet Ultra: descarga más pequeña, menos RAM, tiempo de palabra más preciso y 6 idiomas no europeos, pero 9 idiomas europeos en lugar de 25."
+     "text": "Nano añade cinco idiomas, pero solo admite 9 de los 25 idiomas europeos de Parakeet Ultra."
     },
     "pt-BR": {
-     "text": "Em comparação com o Parakeet Ultra: download menor, menos RAM, marcação de palavras mais precisa e 6 idiomas não europeus, mas 9 idiomas europeus em vez de 25."
+     "text": "O Nano adiciona cinco idiomas, mas só cobre 9 dos 25 idiomas europeus do Parakeet Ultra."
     },
     "pt-PT": {
-     "text": "Em comparação com o Parakeet Ultra: transferência mais pequena, menos RAM, temporização de palavras mais precisa e 6 línguas não europeias, mas 9 línguas europeias em vez de 25."
+     "text": "O Nano acrescenta cinco línguas, mas só abrange 9 das 25 línguas europeias do Parakeet Ultra."
     }
    }
   },
@@ -40150,6 +41259,1246 @@
     },
     "pt-PT": {
      "text": "Não há espaço de armazenamento suficiente para transferir o modelo de resumos."
+    }
+   }
+  },
+  {
+   "id": "settings.transcriptStyle",
+   "en": "Transcript style",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "label",
+   "boards": [],
+   "milestone": "Cohere transcript style (D-1588)",
+   "note": "D127. Cohere 2 only. Use the same style names in Settings and saved transcript details.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Stile di trascrizione"
+    },
+    "fr": {
+     "text": "Style de transcription"
+    },
+    "es": {
+     "text": "Estilo de transcripción"
+    },
+    "pt-BR": {
+     "text": "Estilo de transcrição"
+    },
+    "pt-PT": {
+     "text": "Estilo de transcrição"
+    }
+   }
+  },
+  {
+   "id": "settings.transcriptStyle.clean",
+   "en": "Clean",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "option",
+   "boards": [],
+   "milestone": "Cohere transcript style (D-1588)",
+   "note": "D127. Cohere 2 only. Use the same style names in Settings and saved transcript details.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Pulita"
+    },
+    "fr": {
+     "text": "Épurée"
+    },
+    "es": {
+     "text": "Limpia"
+    },
+    "pt-BR": {
+     "text": "Limpa"
+    },
+    "pt-PT": {
+     "text": "Limpa"
+    }
+   }
+  },
+  {
+   "id": "settings.transcriptStyle.verbatim",
+   "en": "Verbatim",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "option",
+   "boards": [],
+   "milestone": "Cohere transcript style (D-1588)",
+   "note": "D127. Cohere 2 only. Use the same style names in Settings and saved transcript details.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Letterale"
+    },
+    "fr": {
+     "text": "Mot à mot"
+    },
+    "es": {
+     "text": "Literal"
+    },
+    "pt-BR": {
+     "text": "Literal"
+    },
+    "pt-PT": {
+     "text": "Literal"
+    }
+   }
+  },
+  {
+   "id": "settings.transcriptStyle.help",
+   "en": "Clean tries to skip fillers like “um”, false starts and repetitions. Verbatim tries to keep them. Both include punctuation, capitalization and word timings.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "subtitle",
+   "boards": [],
+   "milestone": "Cohere transcript style (D-1588)",
+   "note": "D127. Cohere 2 only. Use the same style names in Settings and saved transcript details.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "La trascrizione pulita cerca di omettere esitazioni come “ehm”, false partenze e ripetizioni. Quella letterale cerca di mantenerle. Entrambe includono punteggiatura, maiuscole e tempi di ogni parola."
+    },
+    "fr": {
+     "text": "La transcription épurée essaie d’omettre les hésitations comme « euh », les faux départs et les répétitions. La transcription mot à mot essaie de les conserver. Les deux incluent la ponctuation, les majuscules et le minutage de chaque mot."
+    },
+    "es": {
+     "text": "La transcripción limpia intenta omitir muletillas como «eh», falsos comienzos y repeticiones. La literal intenta conservarlos. Ambas incluyen puntuación, mayúsculas y marcas de tiempo por palabra."
+    },
+    "pt-BR": {
+     "text": "A transcrição limpa tenta omitir hesitações como “hum”, falsos começos e repetições. A literal tenta mantê-los. Ambas incluem pontuação, maiúsculas e marcações de tempo por palavra."
+    },
+    "pt-PT": {
+     "text": "A transcrição limpa tenta omitir hesitações como «hum», falsos começos e repetições. A literal tenta mantê-los. Ambas incluem pontuação, maiúsculas e marcas de tempo por palavra."
+    }
+   }
+  },
+  {
+   "id": "settings.transcriptStyle.upgrade",
+   "en": "Clean is now the default for new transcriptions. Choose Verbatim to keep the previous style. Saved transcripts stay the same.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "message",
+   "boards": [],
+   "milestone": "Cohere transcript style (D-1588)",
+   "note": "D127. Cohere 2 only. Show once on upgrade without an explicit choice.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Ora lo stile predefinito per le nuove trascrizioni è Pulita. Scegli Letterale per mantenere lo stile precedente. Le trascrizioni salvate non cambiano."
+    },
+    "fr": {
+     "text": "Les nouvelles transcriptions utilisent désormais le style Épurée par défaut. Choisissez Mot à mot pour garder le style précédent. Les transcriptions enregistrées restent inchangées."
+    },
+    "es": {
+     "text": "Limpia es ahora la opción predeterminada para las nuevas transcripciones. Elige Literal para mantener el estilo anterior. Las transcripciones guardadas no cambian."
+    },
+    "pt-BR": {
+     "text": "Limpa agora é a opção padrão para novas transcrições. Escolha Literal para manter o estilo anterior. As transcrições salvas não mudam."
+    },
+    "pt-PT": {
+     "text": "Limpa é agora a opção predefinida para novas transcrições. Escolha Literal para manter o estilo anterior. As transcrições guardadas não mudam."
+    }
+   }
+  },
+  {
+   "id": "models.guide.ready.recordFirst",
+   "en": "You can record, save and play meetings offline right away. Transcription, speaker labels and saved voices work offline after a one-time setup download.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Replaces models.guide.whistle on builds without bundled speech weights: recording works offline immediately; speech/speaker models require one-time consented setup.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Puoi registrare, salvare e riprodurre riunioni offline subito. Trascrizione, etichette dei parlanti e voci salvate funzionano offline dopo un unico download di configurazione."
+    },
+    "fr": {
+     "text": "Vous pouvez enregistrer, sauvegarder et écouter des réunions hors ligne dès maintenant. La transcription, l’identification des intervenants et les voix enregistrées fonctionnent hors ligne après un seul téléchargement de configuration."
+    },
+    "es": {
+     "text": "Puedes grabar, guardar y reproducir reuniones sin conexión de inmediato. La transcripción, las etiquetas de hablantes y las voces guardadas funcionan sin conexión tras una única descarga de configuración."
+    },
+    "pt-BR": {
+     "text": "Você pode gravar, salvar e reproduzir reuniões offline agora mesmo. Transcrição, identificação de falantes e vozes salvas funcionam offline após um único download de configuração."
+    },
+    "pt-PT": {
+     "text": "Pode gravar, guardar e reproduzir reuniões offline de imediato. Transcrição, identificação de oradores e vozes guardadas funcionam offline após uma única transferência de configuração."
+    }
+   }
+  },
+  {
+   "id": "models.languages.heading",
+   "en": "Supported languages",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "label",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Heading above the supported languages list for each speech engine.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Lingue supportate"
+    },
+    "fr": {
+     "text": "Langues prises en charge"
+    },
+    "es": {
+     "text": "Idiomas compatibles"
+    },
+    "pt-BR": {
+     "text": "Idiomas compatíveis"
+    },
+    "pt-PT": {
+     "text": "Línguas suportadas"
+    }
+   }
+  },
+  {
+   "id": "models.parakeetUltra.additionalLanguages.heading",
+   "en": "16 additional European languages",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "label",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Heading above the 16 languages Parakeet Ultra adds beyond bundled Cohere Transcribe 2 Nano.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "16 lingue europee aggiuntive"
+    },
+    "fr": {
+     "text": "16 langues européennes supplémentaires"
+    },
+    "es": {
+     "text": "16 idiomas europeos adicionales"
+    },
+    "pt-BR": {
+     "text": "16 idiomas europeus adicionais"
+    },
+    "pt-PT": {
+     "text": "16 línguas europeias adicionais"
+    }
+   }
+  },
+  {
+   "id": "models.parakeetUltra.additionalLanguages",
+   "en": "Bulgarian, Croatian, Czech, Danish, Estonian, Finnish, Hungarian, Latvian, Lithuanian, Maltese, Romanian, Russian, Slovak, Slovenian, Swedish, Ukrainian",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Exact 16-language difference (Parakeet Ultra minus Cohere Transcribe 2 Nano): bg cs da et fi hr hu lt lv mt ro ru sk sl sv uk.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Bulgaro, ceco, croato, danese, estone, finlandese, lettone, lituano, maltese, rumeno, russo, slovacco, sloveno, svedese, ucraino, ungherese"
+    },
+    "fr": {
+     "text": "Bulgare, croate, danois, estonien, finnois, hongrois, letton, lituanien, maltais, roumain, russe, slovaque, slovène, suédois, tchèque, ukrainien"
+    },
+    "es": {
+     "text": "Búlgaro, checo, croata, danés, eslovaco, esloveno, estonio, finés, húngaro, letón, lituano, maltés, rumano, ruso, sueco, ucraniano"
+    },
+    "pt-BR": {
+     "text": "Búlgaro, croata, dinamarquês, eslovaco, esloveno, estoniano, finlandês, húngaro, letão, lituano, maltês, romeno, russo, sueco, tcheco, ucraniano"
+    },
+    "pt-PT": {
+     "text": "Búlgaro, checo, croata, dinamarquês, eslovaco, esloveno, estónio, finlandês, húngaro, letão, lituano, maltês, romeno, russo, sueco, ucraniano"
+    }
+   }
+  },
+  {
+   "id": "models.selection.noAutoRouting",
+   "en": "Zirmeto does not switch models automatically by language. Choose the model for new meetings here.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "note",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Explicit notice that language detection never routes between Cohere and Parakeet automatically.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Zirmeto non cambia modello automaticamente in base alla lingua. Scegli qui il modello per le nuove riunioni."
+    },
+    "fr": {
+     "text": "Zirmeto ne change pas de modèle automatiquement selon la langue. Choisissez ici le modèle pour les nouvelles réunions."
+    },
+    "es": {
+     "text": "Zirmeto no cambia de modelo automáticamente según el idioma. Elige aquí el modelo para las reuniones nuevas."
+    },
+    "pt-BR": {
+     "text": "O Zirmeto não troca de modelo automaticamente conforme o idioma. Escolha aqui o modelo para novas reuniões."
+    },
+    "pt-PT": {
+     "text": "O Zirmeto não muda de modelo automaticamente consoante a língua. Escolha aqui o modelo para novas reuniões."
+    }
+   }
+  },
+  {
+   "id": "models.parakeetUltra.requirements",
+   "en": "Optional download: {downloadSize} to download, {installedSize} installed. Requires a supported device with enough free storage and memory.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "caption",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Shown before explicit consent to download Parakeet Ultra, using actual formatted transfer and installed sizes.",
+   "status": "draft",
+   "placeholders": {
+    "downloadSize": "Actual formatted compressed download size (format.size)",
+    "installedSize": "Actual formatted installed size on disk (format.size)"
+   },
+   "l10n": {
+    "it": {
+     "text": "Download facoltativo: {downloadSize} da scaricare, {installedSize} installati. Richiede un dispositivo supportato con spazio libero e memoria sufficienti."
+    },
+    "fr": {
+     "text": "Téléchargement facultatif : {downloadSize} à télécharger, {installedSize} installés. Nécessite un appareil compatible avec suffisamment d’espace libre et de mémoire."
+    },
+    "es": {
+     "text": "Descarga opcional: {downloadSize} para descargar, {installedSize} instalados. Requiere un dispositivo compatible con suficiente espacio libre y memoria."
+    },
+    "pt-BR": {
+     "text": "Download opcional: {downloadSize} para baixar, {installedSize} instalados. Requer um dispositivo compatível com espaço livre e memória suficientes."
+    },
+    "pt-PT": {
+     "text": "Transferência opcional: {downloadSize} para transferir, {installedSize} instalados. Requer um dispositivo compatível com espaço livre e memória suficientes."
+    }
+   }
+  },
+  {
+   "id": "models.parakeetUltra.unsupportedDevice",
+   "en": "Parakeet Ultra is not available on this device. Use Cohere Transcribe 2 Nano for new meetings.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "status",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Shown when the device does not meet Parakeet Ultra requirements (memory, architecture or runtime).",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Parakeet Ultra non è disponibile su questo dispositivo. Usa Cohere Transcribe 2 Nano per le nuove riunioni."
+    },
+    "fr": {
+     "text": "Parakeet Ultra n’est pas disponible sur cet appareil. Utilisez Cohere Transcribe 2 Nano pour les nouvelles réunions."
+    },
+    "es": {
+     "text": "Parakeet Ultra no está disponible en este dispositivo. Usa Cohere Transcribe 2 Nano para las reuniones nuevas."
+    },
+    "pt-BR": {
+     "text": "O Parakeet Ultra não está disponível neste dispositivo. Use o Cohere Transcribe 2 Nano para novas reuniões."
+    },
+    "pt-PT": {
+     "text": "O Parakeet Ultra não está disponível neste dispositivo. Use o Cohere Transcribe 2 Nano para novas reuniões."
+    }
+   }
+  },
+  {
+   "id": "models.parakeetUltra.removedFallback.cohere",
+   "en": "Parakeet Ultra was removed. New meetings use Cohere Transcribe 2 Nano.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "status",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Replaces models.parakeetUltra.removedFallback on two-model builds where Cohere Transcribe 2 Nano is bundled.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Parakeet Ultra è stato rimosso. Le nuove riunioni usano Cohere Transcribe 2 Nano."
+    },
+    "fr": {
+     "text": "Parakeet Ultra a été supprimé. Les nouvelles réunions utilisent Cohere Transcribe 2 Nano."
+    },
+    "es": {
+     "text": "Se quitó Parakeet Ultra. Las reuniones nuevas usan Cohere Transcribe 2 Nano."
+    },
+    "pt-BR": {
+     "text": "O Parakeet Ultra foi removido. As novas reuniões usam o Cohere Transcribe 2 Nano."
+    },
+    "pt-PT": {
+     "text": "O Parakeet Ultra foi removido. As novas reuniões usam o Cohere Transcribe 2 Nano."
+    }
+   }
+  },
+  {
+   "id": "models.parakeetUltra.invalidFallback.cohere",
+   "en": "Parakeet Ultra needs to be downloaded again. New meetings use Cohere Transcribe 2 Nano until then.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "status",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Replaces models.parakeetUltra.invalidFallback on two-model builds when Parakeet Ultra is missing or corrupt.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Parakeet Ultra va scaricato di nuovo. Fino ad allora le nuove riunioni usano Cohere Transcribe 2 Nano."
+    },
+    "fr": {
+     "text": "Parakeet Ultra doit être téléchargé à nouveau. D’ici là, les nouvelles réunions utilisent Cohere Transcribe 2 Nano."
+    },
+    "es": {
+     "text": "Hay que volver a descargar Parakeet Ultra. Hasta entonces, las reuniones nuevas usan Cohere Transcribe 2 Nano."
+    },
+    "pt-BR": {
+     "text": "O Parakeet Ultra precisa ser baixado de novo. Até lá, as novas reuniões usam o Cohere Transcribe 2 Nano."
+    },
+    "pt-PT": {
+     "text": "O Parakeet Ultra tem de ser transferido novamente. Até lá, as novas reuniões usam o Cohere Transcribe 2 Nano."
+    }
+   }
+  },
+  {
+   "id": "models.parakeetUltra.downloadFailed",
+   "en": "Couldn’t download Parakeet Ultra. Your recording is kept. Try again.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "message",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Error message when optional Parakeet Ultra download fails; preserves recording and enables retry.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Impossibile scaricare Parakeet Ultra. La tua registrazione è al sicuro. Riprova."
+    },
+    "fr": {
+     "text": "Impossible de télécharger Parakeet Ultra. Votre enregistrement est conservé. Réessayez."
+    },
+    "es": {
+     "text": "No se pudo descargar Parakeet Ultra. Tu grabación se conserva. Inténtalo de nuevo."
+    },
+    "pt-BR": {
+     "text": "Não foi possível baixar o Parakeet Ultra. Sua gravação foi mantida. Tente novamente."
+    },
+    "pt-PT": {
+     "text": "Não foi possível transferir o Parakeet Ultra. A sua gravação é mantida. Tente novamente."
+    }
+   }
+  },
+  {
+   "id": "models.parakeetUltra.downloadCancelled",
+   "en": "Parakeet Ultra download cancelled. Your recording is kept.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "status",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Distinct from downloadFailed per review/BUG-CLASSES.md #15.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Download di Parakeet Ultra annullato. La tua registrazione è al sicuro."
+    },
+    "fr": {
+     "text": "Téléchargement de Parakeet Ultra annulé. Votre enregistrement est conservé."
+    },
+    "es": {
+     "text": "Descarga de Parakeet Ultra cancelada. Tu grabación se conserva."
+    },
+    "pt-BR": {
+     "text": "Download do Parakeet Ultra cancelado. Sua gravação foi mantida."
+    },
+    "pt-PT": {
+     "text": "Transferência do Parakeet Ultra cancelada. A sua gravação é mantida."
+    }
+   }
+  },
+  {
+   "id": "models.cohereNano.unavailable",
+   "en": "Cohere Transcribe 2 Nano isn’t available right now. Your recording is kept. Try again.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "message",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Cohere Transcribe 2 Nano temporarily unavailable; preserves recording and enables retry.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Cohere Transcribe 2 Nano non è disponibile al momento. La tua registrazione è al sicuro. Riprova."
+    },
+    "fr": {
+     "text": "Cohere Transcribe 2 Nano n’est pas disponible pour le moment. Votre enregistrement est conservé. Réessayez."
+    },
+    "es": {
+     "text": "Cohere Transcribe 2 Nano no está disponible en este momento. Tu grabación se conserva. Inténtalo de nuevo."
+    },
+    "pt-BR": {
+     "text": "O Cohere Transcribe 2 Nano não está disponível no momento. Sua gravação foi mantida. Tente novamente."
+    },
+    "pt-PT": {
+     "text": "O Cohere Transcribe 2 Nano não está disponível neste momento. A sua gravação é mantida. Tente novamente."
+    }
+   }
+  },
+  {
+   "id": "models.cohereNano.corrupt",
+   "en": "Cohere Transcribe 2 Nano is damaged and couldn’t be loaded. Your recording is kept. Download it again to repair it.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "message",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Cohere Transcribe 2 Nano failed integrity check or could not load; preserves recording and app data with non-destructive re-download (never advise app reinstall).",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Cohere Transcribe 2 Nano è danneggiato e non può essere caricato. La tua registrazione è al sicuro. Scaricalo di nuovo per ripararlo."
+    },
+    "fr": {
+     "text": "Cohere Transcribe 2 Nano est endommagé et n’a pas pu être chargé. Votre enregistrement est conservé. Téléchargez-le à nouveau pour le réparer."
+    },
+    "es": {
+     "text": "Cohere Transcribe 2 Nano está dañado y no se pudo cargar. Tu grabación se conserva. Vuelve a descargarlo para repararlo."
+    },
+    "pt-BR": {
+     "text": "O Cohere Transcribe 2 Nano está danificado e não pôde ser carregado. Sua gravação foi mantida. Baixe-o novamente para reparar."
+    },
+    "pt-PT": {
+     "text": "O Cohere Transcribe 2 Nano está danificado e não foi possível carregá-lo. A sua gravação é mantida. Transfira-o novamente para reparar."
+    }
+   }
+  },
+  {
+   "id": "models.cohereNano.notInstalled",
+   "en": "Download Cohere Transcribe 2 Nano to transcribe offline. Your recording is kept.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "status",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Shown when no speech model is installed yet or after removing the active speech model.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Scarica Cohere Transcribe 2 Nano per trascrivere offline. La tua registrazione è al sicuro."
+    },
+    "fr": {
+     "text": "Téléchargez Cohere Transcribe 2 Nano pour transcrire hors ligne. Votre enregistrement est conservé."
+    },
+    "es": {
+     "text": "Descarga Cohere Transcribe 2 Nano para transcribir sin conexión. Tu grabación se conserva."
+    },
+    "pt-BR": {
+     "text": "Baixe o Cohere Transcribe 2 Nano para transcrever offline. Sua gravação foi mantida."
+    },
+    "pt-PT": {
+     "text": "Transfira o Cohere Transcribe 2 Nano para transcrever offline. A sua gravação é mantida."
+    }
+   }
+  },
+  {
+   "id": "models.cohereNano.downloadFailed",
+   "en": "Couldn’t download Cohere Transcribe 2 Nano. Your recording is kept. Try again.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "message",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Error message when Cohere Transcribe 2 Nano download fails; preserves recording and enables retry.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Impossibile scaricare Cohere Transcribe 2 Nano. La tua registrazione è al sicuro. Riprova."
+    },
+    "fr": {
+     "text": "Impossible de télécharger Cohere Transcribe 2 Nano. Votre enregistrement est conservé. Réessayez."
+    },
+    "es": {
+     "text": "No se pudo descargar Cohere Transcribe 2 Nano. Tu grabación se conserva. Inténtalo de nuevo."
+    },
+    "pt-BR": {
+     "text": "Não foi possível baixar o Cohere Transcribe 2 Nano. Sua gravação foi mantida. Tente novamente."
+    },
+    "pt-PT": {
+     "text": "Não foi possível transferir o Cohere Transcribe 2 Nano. A sua gravação é mantida. Tente novamente."
+    }
+   }
+  },
+  {
+   "id": "models.cohereNano.downloadCancelled",
+   "en": "Cohere Transcribe 2 Nano download cancelled. Your recording is kept.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "status",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Distinct from downloadFailed per review/BUG-CLASSES.md #15.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Download di Cohere Transcribe 2 Nano annullato. La tua registrazione è al sicuro."
+    },
+    "fr": {
+     "text": "Téléchargement de Cohere Transcribe 2 Nano annulé. Votre enregistrement est conservé."
+    },
+    "es": {
+     "text": "Descarga de Cohere Transcribe 2 Nano cancelada. Tu grabación se conserva."
+    },
+    "pt-BR": {
+     "text": "Download do Cohere Transcribe 2 Nano cancelado. Sua gravação foi mantida."
+    },
+    "pt-PT": {
+     "text": "Transferência do Cohere Transcribe 2 Nano cancelada. A sua gravação é mantida."
+    }
+   }
+  },
+  {
+   "id": "models.cohereNano.row.a11y",
+   "en": "Cohere Transcribe 2 Nano, recommended, {status}. 14 languages.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "a11y",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Screen-reader summary for the recommended Cohere Transcribe 2 Nano row in Settings › Transcription.",
+   "status": "draft",
+   "placeholders": {
+    "status": "Localized model status (e.g. models.status.notDownloaded, models.status.downloaded, models.status.inUse)"
+   },
+   "l10n": {
+    "it": {
+     "text": "Cohere Transcribe 2 Nano, consigliato, {status}. 14 lingue."
+    },
+    "fr": {
+     "text": "Cohere Transcribe 2 Nano, recommandé, {status}. 14 langues."
+    },
+    "es": {
+     "text": "Cohere Transcribe 2 Nano, recomendado, {status}. 14 idiomas."
+    },
+    "pt-BR": {
+     "text": "Cohere Transcribe 2 Nano, recomendado, {status}. 14 idiomas."
+    },
+    "pt-PT": {
+     "text": "Cohere Transcribe 2 Nano, recomendado, {status}. 14 línguas."
+    }
+   }
+  },
+  {
+   "id": "models.parakeetUltra.row.a11y",
+   "en": "Parakeet Ultra, optional, {status}. 25 European languages.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "a11y",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1663). Screen-reader summary for the optional Parakeet Ultra row in Settings › Transcription.",
+   "status": "draft",
+   "placeholders": {
+    "status": "Localized model status (e.g. models.status.notDownloaded, models.status.downloaded, models.status.inUse)"
+   },
+   "l10n": {
+    "it": {
+     "text": "Parakeet Ultra, facoltativo, {status}. 25 lingue europee."
+    },
+    "fr": {
+     "text": "Parakeet Ultra, facultatif, {status}. 25 langues européennes."
+    },
+    "es": {
+     "text": "Parakeet Ultra, opcional, {status}. 25 idiomas europeos."
+    },
+    "pt-BR": {
+     "text": "Parakeet Ultra, opcional, {status}. 25 idiomas europeus."
+    },
+    "pt-PT": {
+     "text": "Parakeet Ultra, opcional, {status}. 25 línguas europeias."
+    }
+   }
+  },
+  {
+   "id": "models.setup.title",
+   "en": "Set up offline transcription",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "heading",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1662, D-1663). Heading for the single explicit default setup download covering transcription, speaker labels and saved-voice recognition.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Configura la trascrizione offline"
+    },
+    "fr": {
+     "text": "Configurer la transcription hors ligne"
+    },
+    "es": {
+     "text": "Configurar la transcripción sin conexión"
+    },
+    "pt-BR": {
+     "text": "Configurar transcrição offline"
+    },
+    "pt-PT": {
+     "text": "Configurar transcrição offline"
+    }
+   }
+  },
+  {
+   "id": "models.setup.body",
+   "en": "Download once to transcribe offline, tell speakers apart and recognise saved voices in future recordings. Everything runs on this device.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "body",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1662, D-1663). Explains the purpose of the combined default setup download (Cohere + Nemotron diarization + CAM++) before consent.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Scarica una sola volta per trascrivere offline, distinguere i parlanti e riconoscere le voci salvate nelle registrazioni future. Tutto avviene su questo dispositivo."
+    },
+    "fr": {
+     "text": "Téléchargez une seule fois pour transcrire hors ligne, distinguer les intervenants et reconnaître les voix enregistrées dans les futurs enregistrements. Tout se passe sur cet appareil."
+    },
+    "es": {
+     "text": "Descarga una sola vez para transcribir sin conexión, distinguir a los hablantes y reconocer voces guardadas en grabaciones futuras. Todo se ejecuta en este dispositivo."
+    },
+    "pt-BR": {
+     "text": "Baixe uma vez para transcrever offline, distinguir os falantes e reconhecer vozes salvas em gravações futuras. Tudo funciona neste dispositivo."
+    },
+    "pt-PT": {
+     "text": "Transfira uma vez para transcrever offline, distinguir os oradores e reconhecer vozes guardadas em gravações futuras. Tudo funciona neste dispositivo."
+    }
+   }
+  },
+  {
+   "id": "models.setup.downloadAction",
+   "en": "Download {size}",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "button",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1662, D-1663). Single explicit download button showing dynamically calculated remaining compressed bytes rounded up once (never hardcoded).",
+   "status": "draft",
+   "placeholders": {
+    "size": "Dynamically calculated remaining compressed transfer size rounded up once with localized units (e.g. 390 MB, 28 MB)"
+   },
+   "l10n": {
+    "it": {
+     "text": "Scarica {size}"
+    },
+    "fr": {
+     "text": "Télécharger {size}"
+    },
+    "es": {
+     "text": "Descargar {size}"
+    },
+    "pt-BR": {
+     "text": "Baixar {size}"
+    },
+    "pt-PT": {
+     "text": "Transferir {size}"
+    }
+   }
+  },
+  {
+   "id": "models.setup.notNow",
+   "en": "Not now",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "button",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1662, D-1663). Dismisses the setup prompt without transferring any model bytes; recording remains available offline.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Non ora"
+    },
+    "fr": {
+     "text": "Pas maintenant"
+    },
+    "es": {
+     "text": "Ahora no"
+    },
+    "pt-BR": {
+     "text": "Agora não"
+    },
+    "pt-PT": {
+     "text": "Agora não"
+    }
+   }
+  },
+  {
+   "id": "models.setup.breakdown.toggle",
+   "en": "What’s included",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "button",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1662, D-1663). Expandable breakdown disclosure showing per-component sizes and purposes in the default setup prompt.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Cosa è incluso"
+    },
+    "fr": {
+     "text": "Ce qui est inclus"
+    },
+    "es": {
+     "text": "Qué incluye"
+    },
+    "pt-BR": {
+     "text": "O que está incluído"
+    },
+    "pt-PT": {
+     "text": "O que está incluído"
+    }
+   }
+  },
+  {
+   "id": "models.setup.diskSpace",
+   "en": "Needs about {size} of free space to install.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "caption",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1662, D-1663). Displays peak disk/free-space requirement separately from the compressed transfer size.",
+   "status": "draft",
+   "placeholders": {
+    "size": "Localized peak free disk space needed including staging (format.size)"
+   },
+   "l10n": {
+    "it": {
+     "text": "Richiede circa {size} di spazio libero per l’installazione."
+    },
+    "fr": {
+     "text": "Nécessite environ {size} d’espace libre pour l’installation."
+    },
+    "es": {
+     "text": "Necesita unos {size} de espacio libre para instalarse."
+    },
+    "pt-BR": {
+     "text": "Precisa de cerca de {size} de espaço livre para instalar."
+    },
+    "pt-PT": {
+     "text": "Precisa de cerca de {size} de espaço livre para instalar."
+    }
+   }
+  },
+  {
+   "id": "models.setup.recordBeforeSetup",
+   "en": "You can record, save and play meetings now and set up transcription later.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "caption",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1662, D-1663). Reassurance on clean installs that recording, saving and playback work offline before setup.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Puoi registrare, salvare e riprodurre riunioni subito e configurare la trascrizione più tardi."
+    },
+    "fr": {
+     "text": "Vous pouvez enregistrer, sauvegarder et écouter des réunions maintenant et configurer la transcription plus tard."
+    },
+    "es": {
+     "text": "Puedes grabar, guardar y reproducir reuniones ahora y configurar la transcripción más tarde."
+    },
+    "pt-BR": {
+     "text": "Você pode gravar, salvar e reproduzir reuniões agora e configurar a transcrição depois."
+    },
+    "pt-PT": {
+     "text": "Pode gravar, guardar e reproduzir reuniões agora e configurar a transcrição mais tarde."
+    }
+   }
+  },
+  {
+   "id": "models.setup.partialRetry",
+   "en": "Some components couldn’t be downloaded. Ready features still work. Download the remaining {size} to finish setup.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "status",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1662, D-1663). Shown after a partial install failure; working components remain usable and retry downloads missing assets alone.",
+   "status": "draft",
+   "placeholders": {
+    "size": "Dynamically calculated remaining compressed bytes for missing components only"
+   },
+   "l10n": {
+    "it": {
+     "text": "Non è stato possibile scaricare alcuni componenti. Le funzioni pronte continuano a funzionare. Scarica i restanti {size} per completare la configurazione."
+    },
+    "fr": {
+     "text": "Certains composants n’ont pas pu être téléchargés. Les fonctions prêtes continuent de fonctionner. Téléchargez les {size} restants pour terminer la configuration."
+    },
+    "es": {
+     "text": "No se pudieron descargar algunos componentes. Las funciones listas siguen funcionando. Descarga los {size} restantes para terminar la configuración."
+    },
+    "pt-BR": {
+     "text": "Não foi possível baixar alguns componentes. Os recursos prontos continuam funcionando. Baixe os {size} restantes para concluir a configuração."
+    },
+    "pt-PT": {
+     "text": "Não foi possível transferir alguns componentes. As funcionalidades prontas continuam a funcionar. Transfira os {size} restantes para concluir a configuração."
+    }
+   }
+  },
+  {
+   "id": "models.setup.updateAvailable",
+   "en": "A newer version of {model} is available ({size}). Your current version stays ready until the update is verified.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "status",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1662, D-1663). Distinguishes an optional new model revision from an app update; retains working copy until verified.",
+   "status": "draft",
+   "placeholders": {
+    "model": "Localized model name",
+    "size": "Localized compressed download size of the new model revision"
+   },
+   "l10n": {
+    "it": {
+     "text": "È disponibile una versione più recente di {model} ({size}). La versione attuale resta pronta finché l’aggiornamento non viene verificato."
+    },
+    "fr": {
+     "text": "Une version plus récente de {model} est disponible ({size}). Votre version actuelle reste prête jusqu’à la vérification de la mise à jour."
+    },
+    "es": {
+     "text": "Hay una versión más reciente de {model} disponible ({size}). Tu versión actual sigue lista hasta que se verifique la actualización."
+    },
+    "pt-BR": {
+     "text": "Uma versão mais recente de {model} está disponível ({size}). Sua versão atual continua pronta até que a atualização seja verificada."
+    },
+    "pt-PT": {
+     "text": "Está disponível uma versão mais recente de {model} ({size}). A sua versão atual mantém-se pronta até a atualização ser verificada."
+    }
+   }
+  },
+  {
+   "id": "models.setup.a11y",
+   "en": "Set up offline transcription, speaker labels and saved voices. {size} to download. Nothing is downloaded until you choose Download.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "a11y",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1662, D-1663). Screen-reader summary for the default one-download three-model setup prompt.",
+   "status": "draft",
+   "placeholders": {
+    "size": "Dynamically calculated remaining compressed transfer size rounded up once"
+   },
+   "l10n": {
+    "it": {
+     "text": "Configura trascrizione offline, etichette dei parlanti e voci salvate. {size} da scaricare. Nulla viene scaricato finché non scegli Scarica."
+    },
+    "fr": {
+     "text": "Configurer la transcription hors ligne, l’identification des intervenants et les voix enregistrées. {size} à télécharger. Rien n’est téléchargé tant que vous ne choisissez pas Télécharger."
+    },
+    "es": {
+     "text": "Configura transcripción sin conexión, etiquetas de hablantes y voces guardadas. {size} para descargar. No se descarga nada hasta que elijas Descargar."
+    },
+    "pt-BR": {
+     "text": "Configurar transcrição offline, identificação de falantes e vozes salvas. {size} para baixar. Nada é baixado até você escolher Baixar."
+    },
+    "pt-PT": {
+     "text": "Configurar transcrição offline, identificação de oradores e vozes guardadas. {size} para transferir. Nada é transferido até escolher Transferir."
+    }
+   }
+  },
+  {
+   "id": "speakers.nameThisRecordingOnly",
+   "en": "Use this name for this recording only",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "label",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1662, D-1663). Explicit option when naming a speaker to label only the current recording without saving a reusable voiceprint.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Usa questo nome solo per questa registrazione"
+    },
+    "fr": {
+     "text": "Utiliser ce nom uniquement pour cet enregistrement"
+    },
+    "es": {
+     "text": "Usar este nombre solo para esta grabación"
+    },
+    "pt-BR": {
+     "text": "Usar este nome apenas nesta gravação"
+    },
+    "pt-PT": {
+     "text": "Usar este nome apenas nesta gravação"
+    }
+   }
+  },
+  {
+   "id": "speakers.saveVoiceExplanation",
+   "en": "Naming a person with “Remember this voice” on saves their voiceprint on this device so future recordings recognise them automatically. Voiceprints are never exported, and you can forget a voice anytime.",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "description",
+   "boards": [],
+   "milestone": "D-1663",
+   "note": "D129 (D-1662, D-1663). Clear explanation when naming a speaker of what saving a voiceprint does, that voiceprints stay out of exports, and that Forget is available anytime.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Assegnare un nome a una persona con “Ricorda questa voce” attivo salva la sua impronta vocale su questo dispositivo per riconoscerla automaticamente nelle registrazioni future. Le impronte vocali non vengono mai esportate e puoi dimenticare una voce in qualsiasi momento."
+    },
+    "fr": {
+     "text": "Nommer une personne avec « Mémoriser cette voix » activé enregistre son empreinte vocale sur cet appareil afin de la reconnaître automatiquement dans les futurs enregistrements. Les empreintes vocales ne sont jamais exportées et vous pouvez oublier une voix à tout moment."
+    },
+    "es": {
+     "text": "Nombrar a una persona con «Recordar esta voz» activado guarda su huella de voz en este dispositivo para reconocerla automáticamente en grabaciones futuras. Las huellas de voz nunca se exportan y puedes olvidar una voz en cualquier momento."
+    },
+    "pt-BR": {
+     "text": "Nomear uma pessoa com “Lembrar esta voz” ativado salva a impressão vocal dela neste dispositivo para reconhecê-la automaticamente em gravações futuras. Impressões vocais nunca são exportadas, e você pode esquecer uma voz quando quiser."
+    },
+    "pt-PT": {
+     "text": "Dar um nome a uma pessoa com «Lembrar esta voz» ativo guarda a sua impressão vocal neste dispositivo para a reconhecer automaticamente em gravações futuras. As impressões vocais nunca são exportadas e pode esquecer uma voz em qualquer altura."
+    }
+   }
+  },
+  {
+   "id": "live.follow",
+   "en": "Follow live",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "button",
+   "boards": [],
+   "milestone": "D130 (D-1691)",
+   "note": "D130 (D-1690, D-1691). Floating pill shown during Recording or Transcribing when the user scrolls up away from the live transcript tail, reusing the 'Follow playback' pill pattern.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Segui in diretta"
+    },
+    "fr": {
+     "text": "Suivre en direct"
+    },
+    "es": {
+     "text": "Seguir en directo"
+    },
+    "pt-BR": {
+     "text": "Acompanhar ao vivo"
+    },
+    "pt-PT": {
+     "text": "Acompanhar em direto"
+    }
+   }
+  },
+  {
+   "id": "live.listening",
+   "en": "Listening…",
+   "platforms": [
+    "gnome",
+    "mac",
+    "ios",
+    "android"
+   ],
+   "role": "status",
+   "boards": [],
+   "milestone": "D130 (D-1691)",
+   "note": "D130 (D-1690, D-1691). Calm empty-transcript status shown in the unified Meeting screen during Recording when 0 words have arrived yet, transitioning smoothly with no layout jump when words begin.",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "In ascolto…"
+    },
+    "fr": {
+     "text": "À l’écoute…"
+    },
+    "es": {
+     "text": "Escuchando…"
+    },
+    "pt-BR": {
+     "text": "Ouvindo…"
+    },
+    "pt-PT": {
+     "text": "A ouvir…"
+    }
+   }
+  },
+  {
+   "id": "recording.sources",
+   "en": "Sources",
+   "platforms": [
+    "gnome",
+    "mac"
+   ],
+   "role": "button",
+   "boards": [],
+   "milestone": "D130 (D-1691)",
+   "note": "D130 (D-1690, D-1691). Desktop-only compact collapsible trigger in the pinned recording status strip to inspect or change audio sources (WhatIsRecorded).",
+   "status": "draft",
+   "l10n": {
+    "it": {
+     "text": "Sorgenti"
+    },
+    "fr": {
+     "text": "Sources"
+    },
+    "es": {
+     "text": "Fuentes"
+    },
+    "pt-BR": {
+     "text": "Fontes"
+    },
+    "pt-PT": {
+     "text": "Fontes"
     }
    }
   }

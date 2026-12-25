@@ -6,6 +6,19 @@ import ZirmetoWhistle
 @testable import ZirmetoParakeet
 
 final class ParakeetTests: XCTestCase {
+    func testThreadsFollowThePerformanceCoresFromTwoToFour() {
+        // 0: neither sysctl answers. 2: an Intel Mac or a small virtual one. 4: M1 to M4. 12: Max models.
+        XCTAssertEqual([0,1,2,3,4,8,12].map(ParakeetEngine.threads(performanceCores:)),[2,2,2,3,4,4,4])
+        XCTAssertGreaterThan(ParakeetEngine.performanceCores(),0)
+    }
+    func testDiarizerAndVoiceSessionThreadsFollowPerformanceCores() {
+        let cores = [0,1,2,3,4,8,12]
+        let expected: [Int32] = [2,2,2,3,4,4,4]
+        XCTAssertEqual(cores.map(NemotronDiarizationEngine.defaultNumThreads(performanceCores:)), expected)
+        XCTAssertEqual(cores.map(VoiceEmbeddingSession.defaultNumThreads(performanceCores:)), expected)
+        XCTAssertEqual(NemotronDiarizationEngine.defaultNumThreads(), ParakeetEngine.defaultThreads())
+        XCTAssertEqual(VoiceEmbeddingSession.defaultNumThreads(), ParakeetEngine.defaultThreads())
+    }
     func testPieceTimesUseFloat32ThenDoubleAndHalfAwayRounding() throws {
         let words = try ParakeetWords.decode([
             .init(text:"▁Hel",timestamp:0.0625,duration:0.0625),

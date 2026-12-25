@@ -60,7 +60,7 @@ struct MeetingFindBar: View {
                 .accessibilityLabel(UXText.text("mac.legacy.previousMatch"))
                 .help(UXText.text("mac.legacy.previousMatch"))
                 .accessibilityIdentifier("meeting-find-previous")
-                .disabled(model.matches.isEmpty)
+                .disabled(!model.hasMatches)
 
                 Rectangle()
                     .fill(ZirmetoTheme.cardStroke)
@@ -76,7 +76,7 @@ struct MeetingFindBar: View {
                 .accessibilityLabel(UXText.text("mac.legacy.nextMatch"))
                 .help(UXText.text("mac.legacy.nextMatch"))
                 .accessibilityIdentifier("meeting-find-next")
-                .disabled(model.matches.isEmpty)
+                .disabled(!model.hasMatches)
             }
             .padding(.horizontal, 3)
             .frame(height: 28)

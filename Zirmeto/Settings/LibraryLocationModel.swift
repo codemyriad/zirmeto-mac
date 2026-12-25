@@ -8,6 +8,9 @@ import ZirmetoLibrary
     static let shared = LibraryLocationModel()
     private(set) var location: LibraryLocation
     private(set) var problem: String?
+    /// Observable cached Library availability updated asynchronously off the main actor so
+    /// view rendering (e.g. `canMarkMoment`) never performs synchronous filesystem checks (D130 review).
+    private(set) var cachedAvailable: Bool = true
     @ObservationIgnored private var access: LibraryAccess?
     var roots: [URL] { access?.roots ?? location.roots }
     var unresolvedPreviousPaths: Set<String> {
@@ -22,6 +25,22 @@ import ZirmetoLibrary
         return true
     }
     var displayPath: String { Self.display(roots[0]) }
+    func refreshAvailability() async {
+        guard problem == nil else {
+            cachedAvailable = false
+            return
+        }
+        let locationFilePath = LibraryLaunchContext.locationFile.path
+        let primaryPath = roots.first?.path
+        let isAvailable = await Task.detached(priority: .utility) { () -> Bool in
+            guard FileManager.default.fileExists(atPath: locationFilePath) else { return true }
+            guard let primaryPath else { return false }
+            var directory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: primaryPath, isDirectory: &directory) && directory.boolValue
+        }.value
+        guard !Task.isCancelled else { return }
+        cachedAvailable = problem == nil && isAvailable
+    }
     static func display(_ root: URL) -> String {
         let path = root.path, home = LibraryLocation.userHome.path + "/"
         return (path.hasPrefix(home) ? String(path.dropFirst(home.count)) : path).split(separator:"/").joined(separator:" › ")
@@ -52,8 +71,8 @@ import ZirmetoLibrary
             if updated != value, FileManager.default.fileExists(atPath:LibraryLaunchContext.locationFile.path) {
                 try updated.write(file:LibraryLaunchContext.locationFile)
             }
-            location = updated; access = lease; problem = nil
-        } catch { access = nil; problem = error.localizedDescription }
+            location = updated; access = lease; problem = nil; cachedAvailable = true
+        } catch { access = nil; problem = error.localizedDescription; cachedAvailable = false }
     }
     enum Selection { case reauthorized, moved }
     func choose(_ url: URL) throws -> Selection {
