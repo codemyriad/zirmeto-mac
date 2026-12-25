@@ -526,4 +526,149 @@ extension TranscriptionMeetingTests {
         XCTAssertEqual(saved.titleGeneration, .instant)
         XCTAssertNil(saved.summaryMarkdown)
     }
+
+    func testTranscriptionSpeedStorePersistsEMAAndImmediateETA() throws {
+        let suiteName = "ZirmetoSpeedStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // Defaults include diarization overhead when no measurement is persisted yet.
+        XCTAssertEqual(TranscriptionSpeedStore.initialETA(for: "parakeet", hasDiarization: false, defaults: defaults), 0.3, accuracy: 1e-9)
+        XCTAssertEqual(TranscriptionSpeedStore.initialETA(for: "parakeet", hasDiarization: true, defaults: defaults), 0.35, accuracy: 1e-9)
+        XCTAssertEqual(TranscriptionSpeedStore.initialETA(for: "cohere-nano", hasDiarization: false, defaults: defaults), 0.25, accuracy: 1e-9)
+        XCTAssertEqual(TranscriptionSpeedStore.initialETA(for: "whistle", hasDiarization: true, defaults: defaults), 0.20, accuracy: 1e-9)
+
+        // Clips shorter than minSampleAudioSeconds or invalid elapsed values are ignored.
+        XCTAssertNil(TranscriptionSpeedStore.recordJob(model: "parakeet", audioDurationSeconds: 2.0, wallElapsedSeconds: 1.0, defaults: defaults))
+        XCTAssertNil(TranscriptionSpeedStore.recordJob(model: "parakeet", audioDurationSeconds: 60.0, wallElapsedSeconds: 0.0, defaults: defaults))
+        XCTAssertNil(TranscriptionSpeedStore.persistedSpeed(for: "parakeet", defaults: defaults))
+
+        // First valid sample seeds `processing.speed.<model>`.
+        let first = try XCTUnwrap(TranscriptionSpeedStore.recordJob(model: "parakeet", audioDurationSeconds: 100.0, wallElapsedSeconds: 20.0, defaults: defaults))
+        XCTAssertEqual(first, 0.20, accuracy: 1e-9)
+        XCTAssertEqual(defaults.double(forKey: "processing.speed.parakeet"), 0.20, accuracy: 1e-9)
+        // Persisted whole-job speed is used directly for both diarized and non-diarized seeding.
+        XCTAssertEqual(TranscriptionSpeedStore.initialETA(for: "parakeet", hasDiarization: true, defaults: defaults), 0.20, accuracy: 1e-9)
+
+        // Second valid sample updates EMA: 0.7 * 0.20 + 0.3 * 0.40 = 0.26.
+        let second = try XCTUnwrap(TranscriptionSpeedStore.recordJob(model: "parakeet", audioDurationSeconds: 100.0, wallElapsedSeconds: 40.0, defaults: defaults))
+        XCTAssertEqual(second, 0.26, accuracy: 1e-9)
+
+        // Estimated minutes: < 60 s -> 0 ("< 1 min"), >= 60 s -> ceil(seconds / 60).
+        XCTAssertEqual(TranscriptionSpeedStore.estimatedMinutes(durationMs: Int64(60_000), secondsPerAudioSecond: 0.26), Int64(0))
+        XCTAssertEqual(TranscriptionSpeedStore.estimatedMinutes(durationMs: Int64(600_000), secondsPerAudioSecond: 0.26), Int64(3))
+        XCTAssertNil(TranscriptionSpeedStore.estimatedMinutes(durationMs: nil, secondsPerAudioSecond: 0.26))
+        XCTAssertNil(TranscriptionSpeedStore.estimatedMinutes(durationMs: Int64(0), secondsPerAudioSecond: 0.26))
+
+        // Immediate ETA written on queueIfEligible and setStatus("running"), cleared on "done"/"failed".
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try RecordingSession(parent: root, title: "ETA test", source: "macos")
+        try session.addTrack(id: "mic", label: "Mic", kind: "microphone", sampleRate: 16000, channels: 1)
+        try session.append(id: "mic", pcm: Data(repeating: 0, count: 32000), offsetMs: 0)
+        try session.finish()
+
+        XCTAssertTrue(try MeetingTranscriber.queueIfEligible(
+            directory: session.directory,
+            id: session.manifest.id,
+            automatic: true,
+            explicitRetry: false,
+            initialETAMinutes: Int64(4)
+        ))
+        let queued = try XCTUnwrap(LibraryScanner(root: root).meeting(at: session.directory))
+        XCTAssertEqual(queued.state.transcript, .queued)
+        XCTAssertEqual(queued.state.etaMinutes, Int64(4))
+
+        try MeetingTranscriber.setStatus(directory: session.directory, id: session.manifest.id, status: "running", etaMinutes: Int64(3))
+        let running = try XCTUnwrap(LibraryScanner(root: root).meeting(at: session.directory))
+        XCTAssertEqual(running.state.transcript, .running)
+        XCTAssertEqual(running.state.etaMinutes, Int64(3))
+
+        try MeetingTranscriber.setStatus(directory: session.directory, id: session.manifest.id, status: "failed", etaMinutes: Int64(3))
+        let failed = try XCTUnwrap(LibraryScanner(root: root).meeting(at: session.directory))
+        XCTAssertEqual(failed.state.transcript, .failed)
+        XCTAssertNil(failed.state.etaMinutes)
+
+        try MeetingTranscriber.setStatus(directory: session.directory, id: session.manifest.id, status: "done", etaMinutes: Int64(3))
+        let doneMetadata = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: session.directory.appendingPathComponent("meeting.json"))) as? [String: Any])
+        XCTAssertTrue(doneMetadata["etaMinutes"] is NSNull)
+    }
+
+    func testRunningPublishCoalescerAndFinalFlush() throws {
+        // 1. Pure state-machine checks (deterministic timestamps, no wall-clock sleep).
+        var coalescer = MeetingTranscriber.RunningPublishCoalescer(
+            throttle: .init(minIntervalSeconds: 2.0, maxSegments: 4)
+        )
+        coalescer.recordBaselinePublish(at: 100.0)
+        // First segment always publishes immediately for perceived responsiveness & resume tests.
+        XCTAssertTrue(coalescer.shouldPublishSegment(at: 100.05))
+        // Next 3 segments within 2 s are coalesced.
+        XCTAssertFalse(coalescer.shouldPublishSegment(at: 100.10))
+        XCTAssertFalse(coalescer.shouldPublishSegment(at: 100.20))
+        XCTAssertFalse(coalescer.shouldPublishSegment(at: 100.30))
+        // 4th pending segment hits `maxSegments` and flushes.
+        XCTAssertTrue(coalescer.shouldPublishSegment(at: 100.40))
+        // Time-based flush after >= 2.0 s elapsed.
+        XCTAssertFalse(coalescer.shouldPublishSegment(at: 101.50))
+        XCTAssertTrue(coalescer.shouldPublishSegment(at: 102.45))
+        // Track boundary with no pending segments does not publish redundantly.
+        XCTAssertFalse(coalescer.shouldPublishTrackBoundary(at: 105.0))
+        // Track boundary with pending segment and >= 2 s elapsed publishes.
+        XCTAssertFalse(coalescer.shouldPublishSegment(at: 102.50))
+        XCTAssertTrue(coalescer.shouldPublishTrackBoundary(at: 105.0))
+
+        // 2. End-to-end MeetingTranscriber.run with 16 distinct segments verifies coalescing + final flush.
+        final class AlternatingSpeechDetector: SpeechProbabilityProvider {
+            func reset() {}
+            func probability(_ frame: [Float]) throws -> Float {
+                let peak = frame.reduce(Float(0)) { max($0, abs($1)) }
+                return peak > 0.05 ? 0.95 : 0.01
+            }
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = try RecordingSession(parent: root, title: "Coalesce test", source: "macos")
+        try session.addTrack(id: "mic", label: "Mic", kind: "microphone", sampleRate: 16000, channels: 1)
+        // Build 16 speech bursts (1.0 s tone + 1.0 s silence each) so VAD produces 16 segments.
+        let segmentCount = 16
+        for seg in 0..<segmentCount {
+            var burst = Data(capacity: 32000 * 2)
+            for i in 0..<16000 {
+                let s = Int16(clamping: Int(sin(Double(i + seg * 100) * 0.2) * 16000))
+                var le = s.littleEndian
+                withUnsafeBytes(of: &le) { burst.append(contentsOf: $0) }
+            }
+            burst.append(Data(repeating: 0, count: 16000 * 2))
+            try session.append(id: "mic", pcm: burst, offsetMs: Double(seg * 2000))
+        }
+        try session.finish()
+
+        var sidecarWrites = 0
+        var recognizedSegments = 0
+        try MeetingTranscriber.run(
+            directory: session.directory,
+            detector: AlternatingSpeechDetector(),
+            model: "cohere-nano",
+            initialETA: 0.25,
+            runningPublishThrottle: .init(minIntervalSeconds: 60.0, maxSegments: 8),
+            sidecarWritten: { sidecarWrites += 1 },
+            recognize: { _ in
+                recognizedSegments += 1
+                let label = "seg\(recognizedSegments)"
+                return WhistleTranscript(
+                    text: label,
+                    language: "en",
+                    words: [.init(word: label, start: 0.1, end: 0.5, probability: 1)]
+                )
+            }
+        )
+
+        XCTAssertGreaterThanOrEqual(recognizedSegments, 12, "Expected VAD to split the alternating bursts into many segments")
+        // Baseline + first segment + at most ceil((recognizedSegments - 1) / 8) + final done << recognizedSegments + 2.
+        XCTAssertLessThan(sidecarWrites, recognizedSegments, "Running publishes must be coalesced instead of writing every segment")
+        let saved = try XCTUnwrap(LibraryScanner(root: root).meeting(at: session.directory))
+        XCTAssertEqual(saved.state.transcript, .done)
+        XCTAssertNil(saved.state.etaMinutes)
+        XCTAssertEqual(saved.transcriptItems.count, recognizedSegments, "Final flush must persist every recognized segment's words")
+    }
 }

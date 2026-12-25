@@ -2428,4 +2428,76 @@ struct LiveSpeakerDiarizationTests {
         #expect(spkB["provenance"] as? String == "recognised")
         #expect(spkB["name"] as? String == "Bob")
     }
+
+    @Test func liveDiarizationCapsWindowAndPrependedAnchorsToSingleSortformerChunk() {
+        // Default and oversized windowSamples are both capped to <= 27.19 s (435_040 samples).
+        let defaultConfig = LiveDiarizationConfig()
+        #expect(defaultConfig.windowSamples <= LiveDiarizationConfig.maxSingleChunkSamples)
+        let oversized = LiveDiarizationConfig(windowSamples: 30 * 16_000, stepSamples: 14 * 16_000)
+        #expect(oversized.windowSamples == LiveDiarizationConfig.maxSingleChunkSamples)
+
+        // Verify that even when prepending returning-speaker anchors on full-size windows,
+        // every diarizer invocation stays <= 435_040 samples (1 Sortformer model chunk).
+        let sr = 16_000
+        var timeline: [Float] = []
+        timeline.append(contentsOf: [Float](repeating: 0.25, count: 10 * sr))  // 0..10 A
+        timeline.append(contentsOf: [Float](repeating: -0.25, count: 30 * sr)) // 10..40 B
+        timeline.append(contentsOf: [Float](repeating: 0.25, count: 10 * sr))  // 40..50 A returns
+
+        final class InputSizeRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var sizes: [Int] = []
+            func record(_ count: Int) { lock.lock(); sizes.append(count); lock.unlock() }
+            var recorded: [Int] { lock.lock(); defer { lock.unlock() }; return sizes }
+        }
+        let recorder = InputSizeRecorder()
+        let diarizer = MockDiarizerBackend { slice in
+            recorder.record(slice.count)
+            var spans: [LiveDiarizationSpan] = []
+            var localMap: [Int: Int32] = [:]
+            var nextLocal: Int32 = 0
+            let chunk = sr
+            var offset = 0
+            while offset < slice.count {
+                let end = min(slice.count, offset + chunk)
+                let avg = slice[offset..<end].reduce(Float(0), +) / Float(end - offset)
+                let key = avg >= 0 ? 1 : -1
+                let cluster: Int32
+                if let existing = localMap[key] {
+                    cluster = existing
+                } else {
+                    cluster = nextLocal
+                    nextLocal += 1
+                    localMap[key] = cluster
+                }
+                if let last = spans.last, last.speakerCluster == cluster, last.endSample == offset {
+                    spans[spans.count - 1] = LiveDiarizationSpan(startSample: last.startSample, endSample: end, speakerCluster: cluster)
+                } else {
+                    spans.append(LiveDiarizationSpan(startSample: offset, endSample: end, speakerCluster: cluster))
+                }
+                offset = end
+            }
+            return spans
+        }
+
+        let coordinator = LiveDiarizationCoordinator(
+            config: oversized,
+            diarizer: diarizer,
+            voiceBackend: nil,
+            uiLanguage: .en
+        )
+        _ = coordinator.appendSamples(timeline, for: "sys", sheddingLevel: .full)
+        _ = coordinator.flushTrack("sys", sheddingLevel: .full)
+
+        let sizes = recorder.recorded
+        #expect(!sizes.isEmpty)
+        for size in sizes {
+            #expect(size <= LiveDiarizationConfig.maxSingleChunkSamples)
+        }
+        // Returning speaker A at 40..50 s must still resolve to Speaker 1 via prepended anchor.
+        let firstA = coordinator.speakerForSegment(trackId: "sys", startSample: 2 * sr, endSample: 6 * sr)
+        let returnedA = coordinator.speakerForSegment(trackId: "sys", startSample: 42 * sr, endSample: 46 * sr)
+        #expect(firstA != nil)
+        #expect(returnedA?.id == firstA?.id)
+    }
 }

@@ -7,7 +7,137 @@ import ZirmetoKit
 import ZirmetoRecording
 import ZirmetoWhistle
 
+/// Persists per-model EMA whole-job transcription speed (`processing.speed.<model>`) in wall-seconds
+/// per audio-second (including planning, ASR, and diarization) so ETA is available immediately at
+/// queue/start time rather than showing `"—"` until planning finishes.
+public enum TranscriptionSpeedStore {
+    public static let emaAlpha: Double = 0.3
+    public static let minSampleAudioSeconds: Double = 5.0
+    public static let minSpeed: Double = 0.01
+    public static let maxSpeed: Double = 10.0
+    public static let diarizationOverhead: Double = 0.05
+
+    public static func key(for model: String) -> String {
+        "processing.speed.\(model)"
+    }
+
+    public static func defaultInitialETA(for model: String, hasDiarization: Bool = false) -> Double {
+        let base: Double
+        switch model {
+        case "whistle": base = 0.15
+        case "cohere-nano": base = 0.25
+        case "parakeet": base = 0.3
+        default: base = 0.25
+        }
+        return base + (hasDiarization ? diarizationOverhead : 0.0)
+    }
+
+    public static func persistedSpeed(for model: String, defaults: UserDefaults) -> Double? {
+        guard !model.isEmpty,
+              let number = defaults.object(forKey: key(for: model)) as? NSNumber else { return nil }
+        let value = number.doubleValue
+        guard value.isFinite, value >= minSpeed, value <= maxSpeed else { return nil }
+        return value
+    }
+
+    public static func initialETA(for model: String, hasDiarization: Bool = false, defaults: UserDefaults) -> Double {
+        if let persisted = persistedSpeed(for: model, defaults: defaults) {
+            return persisted
+        }
+        return defaultInitialETA(for: model, hasDiarization: hasDiarization)
+    }
+
+    @discardableResult
+    public static func recordJob(
+        model: String,
+        audioDurationSeconds: Double,
+        wallElapsedSeconds: Double,
+        defaults: UserDefaults
+    ) -> Double? {
+        guard !model.isEmpty,
+              audioDurationSeconds.isFinite,
+              wallElapsedSeconds.isFinite,
+              audioDurationSeconds >= minSampleAudioSeconds,
+              wallElapsedSeconds > 0 else { return nil }
+        let observed = min(maxSpeed, max(minSpeed, wallElapsedSeconds / audioDurationSeconds))
+        let updated: Double
+        if let previous = persistedSpeed(for: model, defaults: defaults) {
+            updated = (1.0 - emaAlpha) * previous + emaAlpha * observed
+        } else {
+            updated = observed
+        }
+        defaults.set(updated, forKey: key(for: model))
+        return updated
+    }
+
+    public static func estimatedMinutes(durationMs: Int64?, secondsPerAudioSecond: Double) -> Int64? {
+        guard let durationMs, durationMs > Int64(0),
+              secondsPerAudioSecond.isFinite, secondsPerAudioSecond > 0 else { return nil }
+        let estimatedSeconds = (Double(durationMs) / 1000.0) * secondsPerAudioSecond
+        if estimatedSeconds < 60.0 {
+            return Int64(0)
+        }
+        return Int64(ceil(estimatedSeconds / 60.0))
+    }
+}
+
 public enum MeetingTranscriber {
+    /// Cadence for coalescing running `transcript.json` + `meeting.json` publishes so long meetings
+    /// do not re-sort and fsync on every VAD segment. The first segment publishes immediately and
+    /// completion (`status == "done"`) always flushes unconditionally.
+    public struct RunningPublishThrottle: Sendable, Equatable {
+        public var minIntervalSeconds: Double
+        public var maxSegments: Int
+
+        public init(minIntervalSeconds: Double = 2.0, maxSegments: Int = 16) {
+            self.minIntervalSeconds = max(0, minIntervalSeconds)
+            self.maxSegments = max(1, maxSegments)
+        }
+    }
+
+    struct RunningPublishCoalescer: Sendable {
+        let throttle: RunningPublishThrottle
+        private var publishedFirstSegment = false
+        private var pendingSegments = 0
+        private var lastPublishTime: Double?
+
+        init(throttle: RunningPublishThrottle = .init()) {
+            self.throttle = throttle
+        }
+
+        mutating func recordBaselinePublish(at now: Double) {
+            lastPublishTime = now
+            pendingSegments = 0
+        }
+
+        mutating func shouldPublishSegment(at now: Double) -> Bool {
+            pendingSegments += 1
+            if !publishedFirstSegment {
+                publishedFirstSegment = true
+                pendingSegments = 0
+                lastPublishTime = now
+                return true
+            }
+            let elapsed = lastPublishTime.map { now - $0 } ?? throttle.minIntervalSeconds
+            if pendingSegments >= throttle.maxSegments || elapsed >= throttle.minIntervalSeconds {
+                pendingSegments = 0
+                lastPublishTime = now
+                return true
+            }
+            return false
+        }
+
+        mutating func shouldPublishTrackBoundary(at now: Double) -> Bool {
+            guard pendingSegments > 0 else { return false }
+            let elapsed = lastPublishTime.map { now - $0 } ?? throttle.minIntervalSeconds
+            if pendingSegments >= throttle.maxSegments || elapsed >= throttle.minIntervalSeconds {
+                pendingSegments = 0
+                lastPublishTime = now
+                return true
+            }
+            return false
+        }
+    }
     /// Configuration and runtime backends for Stop-time speaker separation (D118 / D-1369).
     /// When provided, `MeetingTranscriber.run` validates any live diarization snapshot via
     /// `LiveDiarizationBatchEquivalenceGate` (reusing it only on exact batch equivalence) and
@@ -71,7 +201,7 @@ public enum MeetingTranscriber {
         case contended
         case missing
     }
-    public static func setStatus(directory: URL, id: UUID, status: String) throws {
+    public static func setStatus(directory: URL, id: UUID, status: String, etaMinutes: Int64? = nil) throws {
         var clearCache = false
         try MeetingMetadataWriter(directory: directory, id: id).transaction { metadata in
             var transcript = metadata["transcript"] as! [String:Any]
@@ -85,13 +215,17 @@ public enum MeetingTranscriber {
             if status == "failed" { transcript["reference"] = NSNull() }
             if status != "none" { transcript.removeValue(forKey: "paused") }
             transcript["status"] = status; metadata["transcript"] = transcript
-            metadata["etaMinutes"] = NSNull()
+            if (status == "queued" || status == "running"), let etaMinutes, etaMinutes >= Int64(0) {
+                metadata["etaMinutes"] = etaMinutes
+            } else {
+                metadata["etaMinutes"] = NSNull()
+            }
             metadata["error"] = status == "failed" ? ["id":"transcribe-failed", "action":"Try again"] : NSNull()
         }
         if clearCache { SegmentRecognitionCache.Store.remove(in: directory) }
     }
     /// Prepares a pending queue entry without clobbering a transcript completed or paused elsewhere.
-    public static func queueIfEligible(directory: URL, id: UUID, automatic: Bool, explicitRetry: Bool) throws -> Bool {
+    public static func queueIfEligible(directory: URL, id: UUID, automatic: Bool, explicitRetry: Bool, initialETAMinutes: Int64? = nil) throws -> Bool {
         var eligible = false
         var clearCache = false
         try MeetingMetadataWriter(directory: directory, id: id).transaction(skippingUnchanged: true) { metadata in
@@ -117,7 +251,11 @@ public enum MeetingTranscriber {
             transcript.removeValue(forKey: "paused")
             transcript["status"] = "queued"
             metadata["transcript"] = transcript
-            metadata["etaMinutes"] = NSNull()
+            if let initialETAMinutes, initialETAMinutes >= Int64(0) {
+                metadata["etaMinutes"] = initialETAMinutes
+            } else {
+                metadata["etaMinutes"] = NSNull()
+            }
             metadata["error"] = NSNull()
             eligible = true
         }
@@ -436,8 +574,8 @@ public enum MeetingTranscriber {
         }
     }
     /// Called synchronously after each committed transcript sidecar, before the next publication.
-    public static func run(directory inputDirectory: URL, engine: WhistleEngine, detector: SpeechDetector, me: String = "Me", others: String = "The others", uiLanguage: ZirmetoLanguage = .system, precomputedPrefixes: [String: PrecomputedTrackPrefix] = [:], diarization: FinalDiarizationContext? = nil, onProgress: @escaping @Sendable (TranscriptionStageProgress) -> Void = { _ in }, sidecarWritten: () -> Void = {}) throws {
-        try run(directory:inputDirectory,detector:detector,model:"whistle",modelIdentity:WhistleAssets.modelIdentity,initialETA:0.15,me:me,others:others,uiLanguage:uiLanguage,precomputedPrefixes:precomputedPrefixes,diarization:diarization,onProgress:onProgress,sidecarWritten:sidecarWritten,recognize:engine.transcribe)
+    public static func run(directory inputDirectory: URL, engine: WhistleEngine, detector: SpeechDetector, initialETA: Double = 0.15, me: String = "Me", others: String = "The others", uiLanguage: ZirmetoLanguage = .system, precomputedPrefixes: [String: PrecomputedTrackPrefix] = [:], diarization: FinalDiarizationContext? = nil, runningPublishThrottle: RunningPublishThrottle = .init(), onProgress: @escaping @Sendable (TranscriptionStageProgress) -> Void = { _ in }, sidecarWritten: () -> Void = {}) throws {
+        try run(directory:inputDirectory,detector:detector,model:"whistle",modelIdentity:WhistleAssets.modelIdentity,initialETA:initialETA,me:me,others:others,uiLanguage:uiLanguage,precomputedPrefixes:precomputedPrefixes,diarization:diarization,runningPublishThrottle:runningPublishThrottle,onProgress:onProgress,sidecarWritten:sidecarWritten,recognize:engine.transcribe)
     }
     public static func run(directory inputDirectory: URL, detector: any SpeechProbabilityProvider, model: String,
                            modelIdentity: String? = nil,
@@ -446,6 +584,7 @@ public enum MeetingTranscriber {
                            diarization: FinalDiarizationContext? = nil,
                            cohereProfile: CohereFinalProfile? = nil,
                            cohereLanguageModelURL: URL? = nil,
+                           runningPublishThrottle: RunningPublishThrottle = .init(),
                            onProgress: @escaping @Sendable (TranscriptionStageProgress) -> Void = { _ in },
                            sidecarWritten: () -> Void = {},
                            recognize: ([Float]) throws -> WhistleTranscript) throws {
@@ -465,7 +604,11 @@ public enum MeetingTranscriber {
         let writer = try MeetingMetadataWriter(directory: directory, id: meeting.id)
         do {
             let attemptStarted = ProcessInfo.processInfo.systemUptime
-            try setStatus(directory: directory, id: meeting.id, status: "running")
+            let initialEstimatedMinutes = TranscriptionSpeedStore.estimatedMinutes(
+                durationMs: meeting.durationMs,
+                secondsPerAudioSecond: initialETA
+            )
+            try setStatus(directory: directory, id: meeting.id, status: "running", etaMinutes: initialEstimatedMinutes)
             let received = meeting.state.origin == .received
             let cacheModelIdentity = modelIdentity ?? (model == "whistle" ? WhistleAssets.modelIdentity : model)
             var recognitionCache = SegmentRecognitionCache.Store.load(directory: directory, modelIdentity: cacheModelIdentity)
@@ -844,7 +987,9 @@ public enum MeetingTranscriber {
                 speakersTotalMs: speakersTotalMs
             )
             var totalSpeechSeconds = remaining
+            var publishCoalescer = RunningPublishCoalescer(throttle: runningPublishThrottle)
             try publish(status: "running")
+            publishCoalescer.recordBaselinePublish(at: ProcessInfo.processInfo.systemUptime)
             progressEmitter.updateWords(processedSeconds: processed, totalSpeechSeconds: totalSpeechSeconds)
             /// Recognise one range of a track; word times are clamped to its own audio (G11).
             func words(_ track: Track, _ audio: SegmentedAudio, _ segment: SpeechSegment) throws -> [RecognitionFallback.Word] {
@@ -917,9 +1062,21 @@ public enum MeetingTranscriber {
                     let count = found.reduce(0) { $0 + (Self.writes(startMs: $1.startMs, endMs: $1.endMs, kept: track.kept, startSample: track.startSample) ? 1 : 0) }
                     trackVad[index] += count; personVad[person,default:0] += count
                     let end = track.ms(segment.endSample)
-                    if held[index] == nil { append(found,track:index); progress.advance(track:index,to:end); try publish(status: "running"); continue }
+                    if held[index] == nil {
+                        append(found,track:index)
+                        progress.advance(track:index,to:end)
+                        if publishCoalescer.shouldPublishSegment(at: ProcessInfo.processInfo.systemUptime) {
+                            try publish(status: "running")
+                        }
+                        continue
+                    }
                     held[index]! += found; heldEnd[index] = end
-                    if personVad[person]! >= RecognitionFallback.fewWords { release(person); try publish(status: "running") }
+                    if personVad[person]! >= RecognitionFallback.fewWords {
+                        release(person)
+                        if publishCoalescer.shouldPublishSegment(at: ProcessInfo.processInfo.systemUptime) {
+                            try publish(status: "running")
+                        }
+                    }
                 }
             }
             /// R71 windows of one track of a firing person, decoded and merged across seams.
@@ -946,7 +1103,13 @@ public enum MeetingTranscriber {
                 if track.silent { progress.finish(track:index); continue }
                 try vadPass(index)
                 let person = track.speaker.id
-                guard held[index] != nil else { progress.finish(track:index); try publish(status:"running"); continue }
+                guard held[index] != nil else {
+                    progress.finish(track:index)
+                    if publishCoalescer.shouldPublishTrackBoundary(at: ProcessInfo.processInfo.systemUptime) {
+                        try publish(status:"running")
+                    }
+                    continue
+                }
                 waiting.insert(index)
                 guard index == personTracks[person]?.last else { continue }
                 // The person's last track, still under FEW_WORDS pooled: it fires. Each of its tracks
@@ -965,7 +1128,9 @@ public enum MeetingTranscriber {
                     (member,.init(trackId:tracks[member].id,speaker:person,activeFrames:tracks[member].activeFrames,vadWords:trackVad[member],fallbackWords:fallbackOf[member]!.count))
                 }
                 fallbackOf = [:]
-                try publish(status:"running")
+                if publishCoalescer.shouldPublishSegment(at: ProcessInfo.processInfo.systemUptime) {
+                    try publish(status:"running")
+                }
             }
             // D52.4 R71 provenance (additive, not displayed): every firing person's tracks, in track order.
             fallbackDecisions = RecognitionFallback.decide(decisions.sorted { $0.index < $1.index }.map(\.track)).entries.map(\.json)

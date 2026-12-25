@@ -56,6 +56,19 @@ extension WarmWorkerManaging {
 
 extension WarmSpeechWorker: WarmWorkerManaging {}
 
+/// Reconciled warm-follower action for a library snapshot.
+public enum WarmFollowerDisposition: Equatable, Sendable {
+    /// Start or keep the resource monitor and warm follower on this recording folder.
+    case monitorRecording(URL)
+    /// Stop the resource monitor, but keep the warm worker alive so an imminent
+    /// `.recording` -> `.saving` -> `.saved` handoff (or already-queued job) can claim it.
+    case preserveForHandoff
+    /// Stop the resource monitor and preempt the warm worker.
+    case preempt
+    /// Stop the resource monitor; no warm worker is active or starting.
+    case none
+}
+
 /// Serializes warm-worker startup, preemption, handoff release, and lifecycle
 /// barriers (`pauseForMove`, `waitForShutdown`, model switch, cold transcription)
 /// through a single retained teardown chain so at most one worker is alive at a time
@@ -101,6 +114,32 @@ public final class WarmWorkerCoordinator<Worker: WarmWorkerManaging, Token: Send
 
     public var hasActiveOrStartingWorker: Bool { activeLease != nil || followStartTask != nil }
     public var hasPendingTeardown: Bool { teardownTask != nil }
+    public var followedFolder: URL? { activeLease?.followingFolder ?? following }
+
+    /// Decides whether the warm follower should monitor a recording, stay alive for an
+    /// imminent handoff (including while the followed meeting transitions through `.saving`),
+    /// or be preempted.
+    public func followerDisposition(
+        transcribeWhileRecording: Bool,
+        speechReady: Bool,
+        hasActiveOrPendingJob: Bool,
+        recordingFolder: URL?,
+        savingFolderPaths: Set<String>
+    ) -> WarmFollowerDisposition {
+        guard transcribeWhileRecording, speechReady else {
+            return hasActiveOrStartingWorker ? .preempt : .none
+        }
+        if !hasActiveOrPendingJob, let recordingFolder {
+            return .monitorRecording(recordingFolder)
+        }
+        if hasActiveOrPendingJob {
+            return hasActiveOrStartingWorker ? .preserveForHandoff : .none
+        }
+        if let followedPath = followedFolder?.path, savingFolderPaths.contains(followedPath) {
+            return .preserveForHandoff
+        }
+        return hasActiveOrStartingWorker ? .preempt : .none
+    }
 
     public init() {}
 

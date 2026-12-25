@@ -166,6 +166,9 @@ public protocol LiveVoiceEmbeddingBackend: Sendable {
 
 /// Configuration for streaming Sortformer windows and opportunistic live CAM++ matching.
 public struct LiveDiarizationConfig: Codable, Equatable, Sendable {
+    /// Maximum input length (27.19 s at 16 kHz) that stays within a single Sortformer model chunk.
+    public static let maxSingleChunkSamples = 435_040
+
     public var sampleRate: Int
     public var windowSamples: Int
     public var stepSamples: Int
@@ -176,7 +179,7 @@ public struct LiveDiarizationConfig: Codable, Equatable, Sendable {
 
     public init(
         sampleRate: Int = 16_000,
-        windowSamples: Int = 28 * 16_000,
+        windowSamples: Int = LiveDiarizationConfig.maxSingleChunkSamples,
         stepSamples: Int = 14 * 16_000,
         minCleanSpeechSamplesForVoiceMatch: Int = 4 * 16_000,
         maxVoiceClipSamples: Int = 45 * 16_000,
@@ -184,7 +187,7 @@ public struct LiveDiarizationConfig: Codable, Equatable, Sendable {
         minDurationOffSeconds: Float = 0.0
     ) {
         self.sampleRate = max(8_000, sampleRate)
-        self.windowSamples = max(16_000, windowSamples)
+        self.windowSamples = min(Self.maxSingleChunkSamples, max(16_000, windowSamples))
         self.stepSamples = max(8_000, min(stepSamples, self.windowSamples))
         self.minCleanSpeechSamplesForVoiceMatch = max(16_000, minCleanSpeechSamplesForVoiceMatch)
         self.maxVoiceClipSamples = max(self.minCleanSpeechSamplesForVoiceMatch, maxVoiceClipSamples)
@@ -1091,10 +1094,13 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         let minAnchorSamples = max(1, min(config.sampleRate / 2, config.windowSamples / 8))
         let anchorSamplesPerSpeaker = min(4 * config.sampleRate, max(config.sampleRate, config.windowSamples / 4))
         let maxAnchors = max(0, Self.maxConcurrentDiarizerSpeakers - presentInOverlap.count)
+        let maxSingleChunk = LiveDiarizationConfig.maxSingleChunkSamples
 
         var anchors: [DiarizerAnchor] = []
         let diarizerInput: [Float]
         let windowOffset: Int
+        var effectiveWindowStart = windowStart
+        var effectiveWindowPCM = windowPCM
 
         if maxAnchors > 0 {
             let absentCandidates = state.speakersByCluster.keys
@@ -1112,43 +1118,63 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
                 .sorted()
 
             if absentCandidates.isEmpty {
-                diarizerInput = windowPCM
+                diarizerInput = effectiveWindowPCM
                 windowOffset = 0
             } else {
+                // Keep total input (prepended anchors + window PCM) within one Sortformer chunk
+                // (<= 27.19 s / 435_040 samples) while preserving the entire uncommitted tail and
+                // retaining temporal overlap for Phase 1 cluster alignment.
+                let uncommittedCount = max(0, min(effectiveWindowPCM.count, windowEnd - state.processedUpToSample))
+                let overlapCount = max(0, effectiveWindowPCM.count - uncommittedCount)
+                let minOverlapToKeep = min(overlapCount, 4 * config.sampleRate)
+                let maxTotalAnchorSamples = max(0, maxSingleChunk - uncommittedCount - minOverlapToKeep)
+                let perSpeakerBudget = absentCandidates.isEmpty
+                    ? 0
+                    : min(anchorSamplesPerSpeaker, maxTotalAnchorSamples / absentCandidates.count)
+
                 var combined: [Float] = []
-                let estimatedAnchorSamples = absentCandidates.reduce(0) { acc, global in
-                    acc + min(state.voiceClipsByCluster[global]?.count ?? 0, anchorSamplesPerSpeaker)
+                if perSpeakerBudget >= minAnchorSamples {
+                    combined.reserveCapacity(min(maxSingleChunk, maxTotalAnchorSamples + effectiveWindowPCM.count))
+                    for global in absentCandidates {
+                        guard let clip = state.voiceClipsByCluster[global] else { continue }
+                        let remainingAnchorBudget = maxTotalAnchorSamples - combined.count
+                        let take = min(clip.count, min(perSpeakerBudget, remainingAnchorBudget))
+                        guard take >= minAnchorSamples else { continue }
+                        let anchorStart = combined.count
+                        combined.append(contentsOf: clip.prefix(take))
+                        anchors.append(DiarizerAnchor(
+                            globalCluster: global,
+                            startSample: anchorStart,
+                            endSample: anchorStart + take
+                        ))
+                    }
                 }
-                combined.reserveCapacity(estimatedAnchorSamples + windowPCM.count)
-                for global in absentCandidates {
-                    guard let clip = state.voiceClipsByCluster[global] else { continue }
-                    let take = min(clip.count, anchorSamplesPerSpeaker)
-                    guard take >= minAnchorSamples else { continue }
-                    let anchorStart = combined.count
-                    combined.append(contentsOf: clip.prefix(take))
-                    anchors.append(DiarizerAnchor(
-                        globalCluster: global,
-                        startSample: anchorStart,
-                        endSample: anchorStart + take
-                    ))
+                let trimFromStart = min(overlapCount, max(0, (combined.count + effectiveWindowPCM.count) - maxSingleChunk))
+                if trimFromStart > 0 {
+                    effectiveWindowStart += trimFromStart
+                    effectiveWindowPCM = Array(effectiveWindowPCM.dropFirst(trimFromStart))
                 }
                 windowOffset = combined.count
-                combined.append(contentsOf: windowPCM)
-                diarizerInput = combined
+                if windowOffset == 0 {
+                    diarizerInput = effectiveWindowPCM
+                } else {
+                    combined.append(contentsOf: effectiveWindowPCM)
+                    diarizerInput = combined
+                }
             }
         } else {
-            diarizerInput = windowPCM
+            diarizerInput = effectiveWindowPCM
             windowOffset = 0
         }
 
         let rawSpans = try diarizer.diarize(samples: diarizerInput)
         return integrateWindowSpansLocked(
             rawSpans,
-            windowStart: windowStart,
+            windowStart: effectiveWindowStart,
             windowEnd: windowEnd,
             windowOffset: windowOffset,
             anchors: anchors,
-            windowPCM: windowPCM,
+            windowPCM: effectiveWindowPCM,
             state: state,
             sheddingLevel: sheddingLevel
         )

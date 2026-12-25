@@ -512,4 +512,101 @@ private final class GatedWorker: WarmWorkerManaging, @unchecked Sendable {
         #expect(deinitCtx.isMainThread == false)
         #expect(deinitCtx.inCooperativeTask == false)
     }
+
+    @Test @MainActor func warmFollowerSurvivesRecordingToSavingToSavedHandoff() async {
+        let tracker = ConcurrencyTracker()
+        let coordinator = WarmWorkerCoordinator<GatedWorker, Int>()
+        let folder = URL(fileURLWithPath: "/tmp/meeting-saving-handoff")
+        let otherFolder = URL(fileURLWithPath: "/tmp/meeting-other")
+        let w1Ready = Gate()
+
+        // 1. Recording phase: disposition starts monitoring and warm worker follows `folder`.
+        let recordingDisposition = coordinator.followerDisposition(
+            transcribeWhileRecording: true,
+            speechReady: true,
+            hasActiveOrPendingJob: false,
+            recordingFolder: folder,
+            savingFolderPaths: []
+        )
+        #expect(recordingDisposition == .monitorRecording(folder))
+
+        coordinator.ensureFollowing(folder: folder, canContinue: { true }) { _ in
+            let w1 = GatedWorker(id: "warm-handoff-w1", tracker: tracker)
+            defer { w1Ready.open() }
+            return .init(worker: w1, engine: "parakeet", token: 1, followingFolder: folder)
+        }
+        await w1Ready.waitAsync()
+        let warmWorker = try! #require(coordinator.activeLease?.worker)
+        #expect(warmWorker.isAlive)
+
+        // 2. Stop clicked -> lifecycle transitions `.recording` -> `.saving`.
+        // Warm worker MUST NOT be preempted while the followed folder is `.saving`.
+        let savingDisposition = coordinator.followerDisposition(
+            transcribeWhileRecording: true,
+            speechReady: true,
+            hasActiveOrPendingJob: false,
+            recordingFolder: nil,
+            savingFolderPaths: [folder.path]
+        )
+        #expect(savingDisposition == .preserveForHandoff)
+        #expect(coordinator.activeLease?.worker === warmWorker)
+        #expect(warmWorker.isAlive)
+
+        // 3. Save completes -> lifecycle transitions `.saving` -> `.saved` and job is queued (`pending`).
+        let queuedDisposition = coordinator.followerDisposition(
+            transcribeWhileRecording: true,
+            speechReady: true,
+            hasActiveOrPendingJob: true,
+            recordingFolder: nil,
+            savingFolderPaths: []
+        )
+        #expect(queuedDisposition == .preserveForHandoff)
+
+        // 4. `startNext()` claims the exact same warm worker for handoff without cold respawn.
+        let claimed = try! #require(coordinator.claimForHandoff(folder: folder, desiredEngine: "parakeet"))
+        #expect(claimed.worker === warmWorker)
+        #expect(claimed.worker.isAlive)
+        #expect(tracker.snapshot.maxLive == 1)
+
+        // Negative cases: another worker following `folder` when only `otherFolder` is saving,
+        // or when the meeting leaves `.saving` without queuing (e.g. `.damaged`), or when mode flips.
+        let w2Ready = Gate()
+        claimed.worker.teardownRelease.open()
+        coordinator.releaseHandedOff(claimed, graceful: true)
+        await coordinator.waitForTeardown()
+
+        coordinator.ensureFollowing(folder: folder, canContinue: { true }) { _ in
+            let w2 = GatedWorker(id: "warm-handoff-w2", tracker: tracker)
+            defer { w2Ready.open() }
+            return .init(worker: w2, engine: "parakeet", token: 2, followingFolder: folder)
+        }
+        await w2Ready.waitAsync()
+        let w2 = try! #require(coordinator.activeLease?.worker)
+
+        #expect(coordinator.followerDisposition(
+            transcribeWhileRecording: true,
+            speechReady: true,
+            hasActiveOrPendingJob: false,
+            recordingFolder: nil,
+            savingFolderPaths: [otherFolder.path]
+        ) == .preempt)
+        #expect(coordinator.followerDisposition(
+            transcribeWhileRecording: true,
+            speechReady: true,
+            hasActiveOrPendingJob: false,
+            recordingFolder: nil,
+            savingFolderPaths: []
+        ) == .preempt)
+        #expect(coordinator.followerDisposition(
+            transcribeWhileRecording: false,
+            speechReady: true,
+            hasActiveOrPendingJob: false,
+            recordingFolder: nil,
+            savingFolderPaths: [folder.path]
+        ) == .preempt)
+
+        w2.teardownRelease.open()
+        await coordinator.terminateAndWait()
+        #expect(tracker.snapshot.live == 0)
+    }
 }

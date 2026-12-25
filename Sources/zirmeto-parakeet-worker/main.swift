@@ -14,6 +14,7 @@ struct Request: Decodable {
     let you: String?
     let others: String?
     let uiLanguage: String?
+    let initialETA: Double?
     let sheddingLevel: Int?
     let diarizationModel: String?
     let voiceModel: String?
@@ -201,7 +202,7 @@ do {
                     detector: detector,
                     model: ParakeetPin.transcriptModel,
                     modelIdentity: ParakeetPin.transcriptModel,
-                    initialETA: 0.3,
+                    initialETA: request.initialETA ?? TranscriptionSpeedStore.defaultInitialETA(for: ParakeetPin.transcriptModel, hasDiarization: activeDiarization != nil),
                     initialLanguage: "und",
                     me: request.me ?? "Me",
                     others: request.others ?? "The others",
