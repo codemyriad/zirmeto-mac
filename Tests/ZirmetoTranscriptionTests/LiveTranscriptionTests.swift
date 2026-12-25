@@ -2007,7 +2007,7 @@ struct LiveTranscriptionTests {
         #expect(transition.retainedSnapshot == nil)
     }
 
-    @Test func scrollingBackwardIntoCoveredPartialRangeTriggersAtomicHandover() {
+    @Test func scrollingBackIntoPublishedPrefixPreservesLiveTailForLaterBookmarksUntilFullCoverage() {
         let min1: Int64 = 60_000
         let min45: Int64 = 45 * 60_000
         let min50: Int64 = 50 * 60_000
@@ -2037,8 +2037,8 @@ struct LiveTranscriptionTests {
         )
         #expect(transition.retainedSnapshot != nil)
 
-        // Now 0–2 min partial turns arrive while reader is still at minute 45: handover stays deferred.
-        let deferred = transition.updateAndAttemptHandover(
+        // 0–2 min partial turns arrive while reader is at minute 45: handover stays deferred.
+        let deferredAt45 = transition.updateAndAttemptHandover(
             meetingKey: "meeting-scroll-back",
             liveSnapshot: liveSnapshot,
             turns: partialTurns,
@@ -2051,18 +2051,13 @@ struct LiveTranscriptionTests {
             followingLive: false,
             topVisibleTimestampMs: min45
         )
-        #expect(deferred == nil)
+        #expect(deferredAt45 == nil)
         #expect(transition.retainedSnapshot != nil)
-        #expect(!transition.publishedTurnsReadyForHandover(
-            turns: partialTurns,
-            hasPublishedEntries: true,
-            isTranscribing: true,
-            preparingTurns: false
-        ))
 
-        // Reader scrolls backward to minute 1 (which IS covered by the 0–2 min partial turns):
-        // handover must trigger atomically in the same update and return the minute-1 turn ID!
-        let handedOverTurnID = transition.updateAndAttemptHandover(
+        // Reader scrolls back into the published prefix (minute 1 / Marked Moments card at the top):
+        // handover MUST stay deferred because partial turns do not yet cover the 50-minute live tail!
+        // The retained live snapshot stays intact and the reading anchor updates to minute 1.
+        let deferredAt1 = transition.updateAndAttemptHandover(
             meetingKey: "meeting-scroll-back",
             liveSnapshot: liveSnapshot,
             turns: partialTurns,
@@ -2075,10 +2070,57 @@ struct LiveTranscriptionTests {
             followingLive: false,
             topVisibleTimestampMs: min1
         )
-        #expect(handedOverTurnID == partialTurns[1].id)
+        #expect(deferredAt1 == nil)
+        #expect(transition.retainedSnapshot != nil)
+        #expect(transition.anchorTimestampMs == min1)
+        let readyWhilePartial = transition.publishedTurnsReadyForHandover(
+            turns: partialTurns,
+            hasPublishedEntries: true,
+            isTranscribing: true,
+            preparingTurns: false
+        )
+        #expect(!readyWhilePartial)
+        #expect(LiveTranscriptFind.searchSource(
+            publishedTurnsReady: readyWhilePartial,
+            hasPublishedTurns: !partialTurns.isEmpty,
+            hasLiveSegments: !liveSnapshot.segments.isEmpty
+        ) == .live)
+
+        // Reader now activates a minute-45 bookmark from the Marked Moments card:
+        // preview and reveal resolve from the retained live snapshot (minute-45 speech, NOT minute-2 fallback).
+        let bookmarkMs: Int64 = min45 + 2_000
+        let coveringLive = liveSnapshot.coveringSegment(at: bookmarkMs)
+        #expect(coveringLive?.id == "mic:s2")
+        #expect(coveringLive?.text == "Minute forty-five decision")
+        transition.recordReadingAnchor(timestampMs: coveringLive!.startMs)
+        #expect(transition.anchorTimestampMs == min45)
+
+        // Once published turns catch up to cover the 50-minute live tail, handover triggers atomically
+        // and restores the reader to the minute-45 published turn!
+        let fullTurns = MeetingPresentation.turns([
+            .init(speaker: "sp1", startMs: 10_000, endMs: 50_000, text: "Opening."),
+            .init(speaker: "sp2", startMs: min1, endMs: min1 + 15_000, text: "Minute one intro."),
+            .init(speaker: "sp1", startMs: min45, endMs: min45 + 10_000, text: "Minute forty-five decision."),
+            .init(speaker: "sp2", startMs: min50, endMs: min50 + 8_000, text: "Minute fifty wrap-up."),
+        ], gaps: [:], endsBoundedByAudio: false)
+        let fullVisible = MeetingPresentation.foregroundTurns(in: fullTurns, background: [])
+        let handedOverTurnID = transition.updateAndAttemptHandover(
+            meetingKey: "meeting-scroll-back",
+            liveSnapshot: liveSnapshot,
+            turns: fullTurns,
+            visibleTurns: fullVisible,
+            hasPublishedEntries: true,
+            background: [],
+            isLiveOrPreparing: true,
+            isTranscribing: true,
+            preparingTurns: false,
+            followingLive: false,
+            topVisibleTimestampMs: min45
+        )
+        #expect(handedOverTurnID == fullTurns[2].id)
         #expect(transition.retainedSnapshot == nil)
         #expect(transition.publishedTurnsReadyForHandover(
-            turns: partialTurns,
+            turns: fullTurns,
             hasPublishedEntries: true,
             isTranscribing: true,
             preparingTurns: false
