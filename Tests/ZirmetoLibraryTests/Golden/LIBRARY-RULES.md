@@ -58,7 +58,7 @@ Rules for references:
 - An embedded reference is readable only if all of these hold:
   - the folder is a `Received-` folder
   - `reference.file == received.originalName`
-  - the file opens with the cassini-format reader
+  - the file opens with the zirmeto-format reader
   - the named `transcriptId` exists. When `transcriptId` is omitted, the file's default transcript is used. When
     `transcriptId` is given but missing, the body is **unreadable** (never fall back to the default).
 - A received file whose audio digest does not match its manifest, or whose portable format is unknown: the transcript
@@ -66,7 +66,7 @@ Rules for references:
   stream (R5).
 - **Sidecar parsing is strict.** Any item missing `speaker`, `startMs`, `endMs` or `text`, or with an empty speaker id,
   `startMs > endMs`, or negative times, makes the whole body unreadable. **Embedded** transcripts follow the
-  cassini-format reader exactly; do not add your own clamping.
+  zirmeto-format reader exactly; do not add your own clamping.
 
 The stored error wins over a derived error whenever it has an action.
 

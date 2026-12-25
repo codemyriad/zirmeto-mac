@@ -45,6 +45,7 @@ private struct ZirmetoTopScrollEdgeModifier: ViewModifier {
     var pinnedHeaderHeight: CGFloat = 44
     var headerApproaching = false
     var fadeRampDistance: CGFloat = 30
+    var extraTopInset: CGFloat = 0
     @State private var edgeState = ZirmetoTopScrollEdgeState()
     #if DEBUG
     @Environment(\.zirmetoForceLegacyScrollEdge) private var forceLegacy
@@ -76,15 +77,16 @@ private struct ZirmetoTopScrollEdgeModifier: ViewModifier {
                     // (or 18 pt while the Find bar is open so scrolled content clears the field completely).
                     let fadeStrength = min(1, max(0, edgeState.scrollOffset / max(1, fadeRampDistance)))
                     if fadeStrength > 0.001 {
-                        let headerEnd = min(height, edgeState.topInset + pinnedHeaderHeight)
-                        let clearEnd = pinnedHeaderActive ? headerEnd : max(0, edgeState.topInset - 8)
+                        let topInset = edgeState.topInset + extraTopInset
+                        let headerEnd = min(height, topInset + pinnedHeaderHeight)
+                        let clearEnd = pinnedHeaderActive ? headerEnd : max(0, topInset - 8)
                         let fadeSpan: CGFloat = pinnedHeaderActive ? 20 : 56
                         let fadeEnd = min(height, clearEnd + fadeSpan)
                         if pinnedHeaderActive {
                             // The controls stay opaque; only the transcript beneath them fades.
                             VStack(spacing: 0) {
-                                Color.clear.frame(height: edgeState.topInset)
-                                Rectangle().frame(height: max(0, headerEnd - edgeState.topInset))
+                                Color.clear.frame(height: topInset)
+                                Rectangle().frame(height: max(0, headerEnd - topInset))
                                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
                                     .frame(height: max(0, fadeEnd - headerEnd))
                                 Rectangle()
@@ -92,7 +94,7 @@ private struct ZirmetoTopScrollEdgeModifier: ViewModifier {
                         } else if headerApproaching {
                             // Keep the approaching controls opaque without exposing content in the toolbar.
                             VStack(spacing: 0) {
-                                Color.clear.frame(height: edgeState.topInset)
+                                Color.clear.frame(height: topInset)
                                 Rectangle()
                             }
                         } else {
@@ -296,13 +298,15 @@ extension View {
         pinnedHeaderActive: Bool = false,
         pinnedHeaderHeight: CGFloat = 44,
         headerApproaching: Bool = false,
-        fadeRampDistance: CGFloat = 30
+        fadeRampDistance: CGFloat = 30,
+        extraTopInset: CGFloat = 0
     ) -> some View {
         modifier(ZirmetoTopScrollEdgeModifier(
             pinnedHeaderActive: pinnedHeaderActive,
             pinnedHeaderHeight: pinnedHeaderHeight,
             headerApproaching: headerApproaching,
-            fadeRampDistance: fadeRampDistance
+            fadeRampDistance: fadeRampDistance,
+            extraTopInset: extraTopInset
         ))
     }
 

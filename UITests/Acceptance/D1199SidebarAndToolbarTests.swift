@@ -626,45 +626,209 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
         XCTAssertTrue(failures.isEmpty, "[D-1199-item28] \(failures.joined(separator: "; "))")
     }
 
+    private struct SidebarTransitionSnapshot: Equatable {
+        let mode: String
+        let docked: String
+        let floating: String
+        let mounted: Bool
+        let animating: Bool
+        let titleMask: String
+
+        static func parse(_ raw: String) -> SidebarTransitionSnapshot? {
+            var map: [String: String] = [:]
+            for part in raw.split(separator: ";") {
+                let pair = part.split(separator: "=", maxSplits: 1)
+                if pair.count == 2 {
+                    map[String(pair[0])] = String(pair[1])
+                }
+            }
+            guard let mode = map["mode"],
+                  let docked = map["docked"],
+                  let floating = map["floating"],
+                  let mounted = map["mounted"],
+                  let animating = map["animating"],
+                  let titleMask = map["titleMask"] else { return nil }
+            return SidebarTransitionSnapshot(
+                mode: mode,
+                docked: docked,
+                floating: floating,
+                mounted: mounted == "1",
+                animating: animating == "1",
+                titleMask: titleMask
+            )
+        }
+    }
+
     /// Step 1 visual proof (Option E): drives close & open transitions at 1120, 900, and 560 pt,
     /// light and dark, idle and recording, recorded by Xcode's native UI-test screen recording
     /// (`ScreenCaptureFormat = screenRecording`, `SystemAttachmentLifetime = keepAlways`).
+    /// Synchronizes purely on observable animation/layout completion (no fixed sleeps) and asserts
+    /// stationary leading toolbar coordinates and title-mask state across transitions.
     @MainActor func testStep1SidebarTransitionRecordings() throws {
-        func exerciseTransitions(window: XCUIElement, toggle: XCUIElement) {
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+        var failures: [String] = []
+
+        func sidebarToggle(in window: XCUIElement) -> XCUIElement {
+            window.toolbars.buttons.matching(
+                NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
+            ).firstMatch
+        }
+
+        func transitionState(in window: XCUIElement) -> SidebarTransitionSnapshot? {
+            let probe = window.staticTexts["sidebar-transition-state"].firstMatch
+            guard probe.exists else { return nil }
+            return SidebarTransitionSnapshot.parse(visibleText(probe))
+        }
+
+        @discardableResult
+        func waitForTransitionState(
+            in window: XCUIElement,
+            timeout: TimeInterval = 10,
+            matching predicate: @escaping (SidebarTransitionSnapshot) -> Bool
+        ) -> SidebarTransitionSnapshot? {
+            var matched: SidebarTransitionSnapshot?
+            let ok = waitFor({
+                if let snap = transitionState(in: window), predicate(snap) {
+                    matched = snap
+                    return true
+                }
+                return false
+            }, timeout: timeout)
+            return ok ? matched : transitionState(in: window)
+        }
+
+        struct ToolbarFrames {
+            let toggle: CGRect
+            let importBtn: CGRect
+            let trailing: CGRect
+            let trailingName: String
+        }
+
+        func captureToolbarFrames(in window: XCUIElement, trailingID: String) -> ToolbarFrames? {
+            let toggle = sidebarToggle(in: window)
+            let importBtn = window.buttons["toolbar-import"].firstMatch
+            let trailing = window.descendants(matching: .any)[trailingID].firstMatch
+            guard toggle.waitForExistence(timeout: 10),
+                  importBtn.waitForExistence(timeout: 10),
+                  trailing.waitForExistence(timeout: 10) else { return nil }
+            return ToolbarFrames(
+                toggle: toggle.frame,
+                importBtn: importBtn.frame,
+                trailing: trailing.frame,
+                trailingName: trailingID
+            )
+        }
+
+        func assertStationaryToolbar(
+            in window: XCUIElement,
+            baseline: ToolbarFrames,
+            context: String
+        ) {
+            let toggle = sidebarToggle(in: window)
+            let importBtn = window.buttons["toolbar-import"].firstMatch
+            let trailing = window.descendants(matching: .any)[baseline.trailingName].firstMatch
+            guard toggle.waitForExistence(timeout: 5),
+                  importBtn.waitForExistence(timeout: 5),
+                  trailing.waitForExistence(timeout: 5) else {
+                failures.append("Toolbar control missing (\(context))")
+                return
+            }
+            let tol: CGFloat = 2.0
+            for (name, before, after) in [
+                ("sidebar-toggle", baseline.toggle, toggle.frame),
+                ("toolbar-import", baseline.importBtn, importBtn.frame),
+                (baseline.trailingName, baseline.trailing, trailing.frame),
+            ] {
+                if abs(after.minX - before.minX) > tol || abs(after.minY - before.minY) > tol {
+                    failures.append("\(name) moved from \(before) to \(after) (\(context))")
+                }
+            }
+        }
+
+        func exerciseTransitions(
+            window: XCUIElement,
+            toggle: XCUIElement,
+            size: String,
+            trailingID: String,
+            context: String,
+            afterFirstToggle: (() -> Void)? = nil
+        ) {
+            let isNarrow = size != "1120x720"
+            let initial = waitForTransitionState(in: window) { snap in
+                !snap.animating && (isNarrow
+                    ? (snap.mode == "narrow" && snap.floating == "closed" && !snap.mounted)
+                    : (snap.mode == "wide" && snap.docked == "open"))
+            }
+            if initial == nil {
+                failures.append("Initial sidebar state did not settle (\(context))")
+            }
+            guard let baseline = captureToolbarFrames(in: window, trailingID: trailingID) else {
+                failures.append("Could not capture baseline toolbar frames (\(context))")
+                return
+            }
+
             toggle.click()
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 1.0))
+            let afterFirst = waitForTransitionState(in: window) { snap in
+                !snap.animating && (isNarrow
+                    ? (snap.floating == "open" && snap.mounted)
+                    : (snap.docked == "closed"))
+            }
+            if isNarrow {
+                if afterFirst?.floating != "open" || afterFirst?.mounted != true || afterFirst?.animating != false {
+                    failures.append("Floating sidebar did not settle open: \(String(describing: afterFirst)) (\(context))")
+                }
+            } else {
+                if afterFirst?.docked != "closed" || afterFirst?.animating != false {
+                    failures.append("Docked sidebar did not settle closed: \(String(describing: afterFirst)) (\(context))")
+                }
+            }
+            assertStationaryToolbar(in: window, baseline: baseline, context: "\(context) after-first-toggle")
+            afterFirstToggle?()
+
             toggle.click()
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
+            let afterSecond = waitForTransitionState(in: window) { snap in
+                !snap.animating && (isNarrow
+                    ? (snap.floating == "closed" && !snap.mounted)
+                    : (snap.docked == "open"))
+            }
+            if isNarrow {
+                if afterSecond?.floating != "closed" || afterSecond?.mounted != false || afterSecond?.animating != false {
+                    failures.append("Floating sidebar did not settle closed/unmounted: \(String(describing: afterSecond)) (\(context))")
+                }
+            } else {
+                if afterSecond?.docked != "open" || afterSecond?.animating != false {
+                    failures.append("Docked sidebar did not settle reopened: \(String(describing: afterSecond)) (\(context))")
+                }
+            }
+            assertStationaryToolbar(in: window, baseline: baseline, context: "\(context) after-second-toggle")
         }
 
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
             for size in ["1120x720", "900x720", "560x720"] {
-                let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: dark, extra: ["-ZirmetoFixtureActivity", "none"])
+                let app = try launchAcceptance("meeting", fixture: "main", size: size, dark: dark, extra: ["-ZirmetoFixtureActivity", "none", "-ZirmetoSidebarTransitionProbe", "YES"])
                 defer { app.terminate() }
                 let window = app.windows["zirmeto-library-window"]
                 XCTAssertTrue(window.waitForExistence(timeout: 20), app.debugDescription)
-                let toggle = window.toolbars.buttons.matching(
-                    NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
-                ).firstMatch
+                let toggle = sidebarToggle(in: window)
                 XCTAssertTrue(toggle.waitForExistence(timeout: 10), app.debugDescription)
                 if size == "1120x720" {
-                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+                    _ = waitForTransitionState(in: window) { !$0.animating && $0.docked == "open" }
                     _ = attachWindowScreenshot(window, name: "item10-11-docked-1120-\(scheme)")
                 }
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
-                toggle.click()
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 1.0))
-                if size == "900x720" {
-                    _ = attachWindowScreenshot(window, name: "item10-11-floating-900-\(scheme)")
-                }
-                toggle.click()
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
+                exerciseTransitions(
+                    window: window,
+                    toggle: toggle,
+                    size: size,
+                    trailingID: "toolbar-record",
+                    context: "idle-\(size)-\(scheme)",
+                    afterFirstToggle: size == "900x720" ? {
+                        _ = self.attachWindowScreenshot(window, name: "item10-11-floating-900-\(scheme)")
+                    } : nil
+                )
             }
 
             for size in ["1120x720", "900x720"] {
-                let recApp = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: seededRecordingArgs())
+                let recApp = try launchAcceptance("library", fixture: "main", size: size, dark: dark, extra: seededRecordingArgs() + ["-ZirmetoSidebarTransitionProbe", "YES"])
                 defer { recApp.terminate() }
                 let recWin = recApp.windows["zirmeto-library-window"]
                 XCTAssertTrue(recWin.waitForExistence(timeout: 20), recApp.debugDescription)
@@ -674,12 +838,17 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 if recWin.sheets.buttons["record-first-start"].waitForExistence(timeout: 3) {
                     recWin.sheets.buttons["record-first-start"].click()
                 }
-                _ = recWin.descendants(matching: .any)["toolbar-live-pill"].firstMatch.waitForExistence(timeout: 10)
-                let toggle = recWin.toolbars.buttons.matching(
-                    NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
-                ).firstMatch
+                let pill = recWin.descendants(matching: .any)["toolbar-live-pill"].firstMatch
+                XCTAssertTrue(pill.waitForExistence(timeout: 10), recApp.debugDescription)
+                let toggle = sidebarToggle(in: recWin)
                 XCTAssertTrue(toggle.waitForExistence(timeout: 10), recApp.debugDescription)
-                exerciseTransitions(window: recWin, toggle: toggle)
+                exerciseTransitions(
+                    window: recWin,
+                    toggle: toggle,
+                    size: size,
+                    trailingID: "toolbar-live-pill",
+                    context: "recording-\(size)-\(scheme)"
+                )
             }
         }
 
@@ -691,7 +860,7 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 fixture: "main",
                 size: "900x720",
                 dark: dark,
-                extra: ["-ZirmetoLongMeetingFixture", "YES", "-ZirmetoFixtureActivity", "none"]
+                extra: ["-ZirmetoLongMeetingFixture", "YES", "-ZirmetoFixtureActivity", "none", "-ZirmetoSidebarTransitionProbe", "YES"]
             )
             defer { scrolledApp.terminate() }
             let win = scrolledApp.windows["zirmeto-library-window"]
@@ -699,17 +868,39 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             let scroll = win.scrollViews["meeting-transcript"].firstMatch
             XCTAssertTrue(scroll.waitForExistence(timeout: 15), scrolledApp.debugDescription)
             scroll.scroll(byDeltaX: 0, deltaY: -1200)
-            let toggle = win.toolbars.buttons.matching(
-                NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
-            ).firstMatch
+            let toggle = sidebarToggle(in: win)
             XCTAssertTrue(toggle.waitForExistence(timeout: 10), scrolledApp.debugDescription)
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+
+            let beforeOpen = waitForTransitionState(in: win) {
+                !$0.animating && $0.floating == "closed" && !$0.mounted && $0.titleMask == "unmasked"
+            }
+            if beforeOpen?.titleMask != "unmasked" {
+                failures.append("Scrolled compact title was not mounted+unmasked before opening floating panel: \(String(describing: beforeOpen)) (\(scheme))")
+            }
+            guard let baseline = captureToolbarFrames(in: win, trailingID: "toolbar-record") else {
+                failures.append("Could not capture scrolled 900 toolbar frames (\(scheme))")
+                continue
+            }
             _ = attachWindowScreenshot(win, name: "item10-scrolled-closed-900-\(scheme)")
+
             toggle.click()
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 1.0))
+            let whileOpen = waitForTransitionState(in: win) {
+                !$0.animating && $0.floating == "open" && $0.mounted && $0.titleMask == "masked"
+            }
+            if whileOpen?.titleMask != "masked" || whileOpen?.floating != "open" || whileOpen?.mounted != true {
+                failures.append("Compact title mask did not settle to masked while floating panel open: \(String(describing: whileOpen)) (\(scheme))")
+            }
+            assertStationaryToolbar(in: win, baseline: baseline, context: "scrolled-900-\(scheme) floating-open")
             _ = attachWindowScreenshot(win, name: "item10-scrolled-floating-900-\(scheme)")
+
             toggle.click()
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
+            let afterClose = waitForTransitionState(in: win) {
+                !$0.animating && $0.floating == "closed" && !$0.mounted && $0.titleMask == "unmasked"
+            }
+            if afterClose?.titleMask != "unmasked" || afterClose?.floating != "closed" || afterClose?.mounted != false {
+                failures.append("Compact title mask did not return to unmasked after closing floating panel: \(String(describing: afterClose)) (\(scheme))")
+            }
+            assertStationaryToolbar(in: win, baseline: baseline, context: "scrolled-900-\(scheme) floating-closed")
             _ = attachWindowScreenshot(win, name: "item10-scrolled-reclosed-900-\(scheme)")
         }
 
@@ -724,34 +915,37 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             field.typeText("budget")
             let firstHit = searchWin.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "search-hit-")).firstMatch
             XCTAssertTrue(firstHit.waitForExistence(timeout: 10), searchApp.debugDescription)
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+            XCTAssertTrue(waitFor({ firstHit.isHittable }, timeout: 5), searchApp.debugDescription)
             firstHit.click()
             let openMeeting = searchWin.buttons["search-open-meeting"].firstMatch
             XCTAssertTrue(openMeeting.waitForExistence(timeout: 5), searchApp.debugDescription)
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
+            XCTAssertTrue(waitFor({ openMeeting.isHittable }, timeout: 5), searchApp.debugDescription)
             _ = attachWindowScreenshot(searchWin, name: "item4-search-preview-light")
             openMeeting.click()
-            XCTAssertTrue(searchWin.buttons["meeting-export"].firstMatch.waitForExistence(timeout: 5), searchApp.debugDescription)
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
+            let exportBtn = searchWin.buttons["meeting-export"].firstMatch
+            XCTAssertTrue(exportBtn.waitForExistence(timeout: 5), searchApp.debugDescription)
+            XCTAssertTrue(waitFor({ !openMeeting.exists && exportBtn.isHittable }, timeout: 5), searchApp.debugDescription)
             _ = attachWindowScreenshot(searchWin, name: "item4-search-opened-light")
         }
 
         do {
-            let narrowSearchApp = try launchAcceptance("meeting", fixture: "main", size: "900x720", dark: false, extra: ["-ZirmetoFixtureActivity", "none"])
+            let narrowSearchApp = try launchAcceptance("meeting", fixture: "main", size: "900x720", dark: false, extra: ["-ZirmetoFixtureActivity", "none", "-ZirmetoSidebarTransitionProbe", "YES"])
             defer { narrowSearchApp.terminate() }
             let narrowWin = narrowSearchApp.windows["zirmeto-library-window"]
             XCTAssertTrue(narrowWin.waitForExistence(timeout: 20), narrowSearchApp.debugDescription)
             openFloatingSidebar(in: narrowSearchApp, window: narrowWin)
+            _ = waitForTransitionState(in: narrowWin) { !$0.animating && $0.floating == "open" && $0.mounted }
             let field = sidebarSearchField(in: narrowWin)
             XCTAssertTrue(field.waitForExistence(timeout: 10), narrowSearchApp.debugDescription)
             field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
             narrowSearchApp.typeText("budget")
             let firstHit = narrowWin.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "search-hit-")).firstMatch
             XCTAssertTrue(firstHit.waitForExistence(timeout: 10), narrowSearchApp.debugDescription)
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+            XCTAssertTrue(waitFor({ firstHit.frame.width > 10 && firstHit.frame.height > 10 }, timeout: 5), narrowSearchApp.debugDescription)
             firstHit.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
-            XCTAssertTrue(narrowWin.buttons["search-open-meeting"].firstMatch.waitForExistence(timeout: 5), narrowSearchApp.debugDescription)
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
+            let openMeeting = narrowWin.buttons["search-open-meeting"].firstMatch
+            XCTAssertTrue(openMeeting.waitForExistence(timeout: 5), narrowSearchApp.debugDescription)
+            XCTAssertTrue(waitFor({ openMeeting.isHittable }, timeout: 5), narrowSearchApp.debugDescription)
             _ = attachWindowScreenshot(narrowWin, name: "item4-search-narrow-preview-light")
         }
 
@@ -763,30 +957,31 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             let win = app.windows["zirmeto-library-window"]
             let recordBtn = win.buttons["toolbar-record"].firstMatch
             XCTAssertTrue(recordBtn.waitForExistence(timeout: 20), app.debugDescription)
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+            XCTAssertTrue(waitFor({ recordBtn.isHittable }, timeout: 5), app.debugDescription)
             _ = attachWindowScreenshot(win, name: "item6-record-rest-\(scheme)")
             recordBtn.hover()
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            XCTAssertTrue(waitFor({ recordBtn.isHittable }, timeout: 5), app.debugDescription)
             _ = attachWindowScreenshot(win, name: "item6-record-hover-\(scheme)")
             let awayCoord = win.coordinate(withNormalizedOffset: .zero).withOffset(
                 CGVector(dx: recordBtn.frame.maxX + 60 - win.frame.minX, dy: recordBtn.frame.midY - win.frame.minY)
             )
             recordBtn.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.7, thenDragTo: awayCoord)
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+            XCTAssertTrue(waitFor({ recordBtn.isHittable && !win.descendants(matching: .any)["toolbar-live-pill"].exists }, timeout: 5), app.debugDescription)
         }
 
         // Visual proof (Alex, 4 Dec): Item 9 empty-selection line + "Show Meetings" at 1120 (light & dark).
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
-            let emptyApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-ZirmetoFixtureActivity", "none"])
+            let emptyApp = try launchAcceptance("library", fixture: "main", size: "1120x720", dark: dark, extra: ["-ZirmetoFixtureActivity", "none", "-ZirmetoSidebarTransitionProbe", "YES"])
             defer { emptyApp.terminate() }
             let emptyWin = emptyApp.windows["zirmeto-library-window"]
             let firstMeeting = emptyWin.outlines.staticTexts.matching(
                 NSPredicate(format: "identifier BEGINSWITH %@", "meeting-")
             ).firstMatch
             XCTAssertTrue(firstMeeting.waitForExistence(timeout: 20), emptyApp.debugDescription)
+            XCTAssertTrue(waitFor({ firstMeeting.isHittable }, timeout: 5), emptyApp.debugDescription)
             firstMeeting.click()
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+            XCTAssertTrue(emptyWin.descendants(matching: .any)["meeting-page"].firstMatch.waitForExistence(timeout: 5), emptyApp.debugDescription)
             XCUIElement.perform(withKeyModifiers: .command) {
                 firstMeeting.click()
             }
@@ -805,22 +1000,22 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
                 }
             }
             XCTAssertTrue(emptyText.waitForExistence(timeout: 5), emptyApp.debugDescription)
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            XCTAssertTrue(waitFor({ emptyText.frame.width > 10 }, timeout: 5), emptyApp.debugDescription)
             _ = attachWindowScreenshot(emptyWin, name: "item9-empty-open-\(scheme)")
-            let toggle = emptyWin.toolbars.buttons.matching(
-                NSPredicate(format: "identifier CONTAINS[c] %@ OR label CONTAINS[c] %@", "Sidebar", "Sidebar")
-            ).firstMatch
+            let toggle = sidebarToggle(in: emptyWin)
             XCTAssertTrue(toggle.waitForExistence(timeout: 5), emptyApp.debugDescription)
             toggle.click()
             let showBtn = emptyWin.buttons["meeting-show-meetings"].firstMatch
             XCTAssertTrue(showBtn.waitForExistence(timeout: 5), emptyApp.debugDescription)
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.7))
+            _ = waitForTransitionState(in: emptyWin) { !$0.animating && $0.docked == "closed" }
             XCTAssertEqual(emptyText.frame.midX, showBtn.frame.midX, accuracy: 2.0, "Empty line and Show Meetings button must share centre X (\(scheme))")
             _ = attachWindowScreenshot(emptyWin, name: "item9-empty-closed-\(scheme)")
             showBtn.click()
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.7))
-            XCTAssertFalse(showBtn.exists, "Show Meetings button must disappear when sidebar opens (\(scheme))")
+            XCTAssertTrue(waitFor({ !showBtn.exists }, timeout: 5), "Show Meetings button must disappear when sidebar opens (\(scheme))")
+            _ = waitForTransitionState(in: emptyWin) { !$0.animating && $0.docked == "open" }
             _ = attachWindowScreenshot(emptyWin, name: "item9-empty-reopened-\(scheme)")
         }
+
+        XCTAssertTrue(failures.isEmpty, "[D-1199-step1-transitions] \(failures.joined(separator: "; "))")
     }
 }

@@ -193,10 +193,11 @@ import SwiftUI
                 }
             }
             navigation.open(browserMeeting)
-            try require(navigation.detail != nil && navigation.savedDetail == nil,"live selection leaves Library keyboard routing active")
+            let liveDetail = navigation.detail
+            try require(liveDetail != nil && navigation.savedDetail == nil,"live selection leaves Library keyboard routing active")
             try requireLibraryKeys()
             navigation.update([saving],offline:false)
-            try require(navigation.detail?.meeting.state.lifecycle == .saving && navigation.savedDetail == nil,"Saving leaves Library keyboard routing active")
+            try require(navigation.detail === liveDetail && navigation.detail?.meeting.state.lifecycle == .saving && navigation.savedDetail == nil,"Saving keeps the unified detail model and leaves Library keyboard routing active")
             try requireLibraryKeys()
             editor.update(saving)
             let savingTime = editor.elapsedMs
@@ -211,7 +212,7 @@ import SwiftUI
             let finished = try LibraryScanner(root:root).scan().meetings.first(where:{ $0.id == browser.manifest.id }).unwrap("finished browser meeting")
             try require(finished.state.lifecycle == .saved,"browser finalization is saved")
             navigation.update([finished],offline:false)
-            try require(navigation.detail == nil,"Saving completion returns to the Library preview without pushing MeetingView")
+            try require(navigation.detail === liveDetail && navigation.savedDetail === liveDetail,"D130: Saving completion keeps the same MeetingDetailModel without a hard swap")
             navigation.open(finished)
             try require(navigation.savedDetail === navigation.detail && navigation.savedDetail != nil,"explicit saved opens retain full-window playback routing")
             navigation.update([finished],offline:false)

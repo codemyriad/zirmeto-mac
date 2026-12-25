@@ -22,9 +22,8 @@ struct PlayerBar: View {
         }
         .background {
             let dark = scheme == .dark
-            Rectangle().fill(.bar)
-                .overlay((dark ? ZirmetoTokens.line : ZirmetoTheme.surface).opacity(0.8))
-                .overlay(Rectangle().strokeBorder(ZirmetoTheme.ink.opacity(dark ? 0.30 : 0.20)))
+            LegacyTintedSidebarBackground()
+                .overlay(Rectangle().strokeBorder(ZirmetoTheme.cardStroke))
                 .shadow(color: dark ? .clear : ZirmetoTheme.ink.opacity(0.18), radius: 16, y: 7)
         }
     }

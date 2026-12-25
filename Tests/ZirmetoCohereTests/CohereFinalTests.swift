@@ -29,6 +29,16 @@ private final class IndexedSpeechDetector: SpeechProbabilityProvider, @unchecked
     }
 }
 
+/// Answers by passage length, so each passage of a meeting can have its own result.
+private struct LengthBackend: CohereRuntimeBackend {
+    let selectedBackend: String
+    let outputs: [Int: CohereRawOutput]
+
+    func decode(samples: [Float], language: String?) throws -> CohereRawOutput {
+        outputs[samples.count] ?? .init(text: "", words: [])
+    }
+}
+
 private struct SavedTranscript: Decodable, Equatable {
     let language: String
     let items: [LibraryTranscriptItem]
@@ -138,6 +148,58 @@ struct CohereFinalTests {
 
         #expect(throws: CohereLanguageIdentifier.Failure.checksumMismatch) {
             _ = try CohereLanguageIdentifier.Classifier(data: Data("corrupt".utf8))
+        }
+    }
+
+    /// One passage whose text cannot be timed must not take the rest of the meeting with it.
+    @Test(arguments: ["cpu only", "low memory", "cpu cannot time it", "cpu hears nothing"])
+    func meetingFinishesWithoutThePassageThatCannotBeTimed(_ situation: String) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cohere-untimed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let wavURL = root.appendingPathComponent("three-spans.wav")
+        try Self.writePCM16Wav(to: wavURL, sampleCount: 160_000)
+        let spans = [0..<16_000, 44_800..<76_800, 108_800..<156_800]
+        let audio = try SegmentedAudio(url: wavURL, detector: IndexedSpeechDetector(speechRanges: spans))
+        #expect(audio.segments.count == 3)
+        let counts = try audio.segments.map { try audio.samples($0).count }
+        #expect(Set(counts).count == 3)
+
+        func passage(_ words: [String]) -> CohereRawOutput {
+            .init(text: words.joined(separator: " "), words: words.enumerated().map {
+                .init(text: $1, t0Ms: Int64($0 * 100), t1Ms: Int64($0 * 100 + 90))
+            })
+        }
+        let first = ["We", "start", "with", "the", "budget"], last = ["Then", "we", "agree", "on", "a", "date"]
+        let untimed = CohereRawOutput(text: "missing", words: [])
+        let outputs = [counts[0]: passage(first), counts[1]: untimed, counts[2]: passage(last)]
+        let engine = CohereEngine(backend: LengthBackend(selectedBackend: situation == "cpu only" ? "cpu" : "metal", outputs: outputs))
+        let cpu = LengthBackend(selectedBackend: "cpu", outputs: situation == "cpu hears nothing" ? [:] : outputs)
+        let meeting = try Self.makeRecordedWAVMeeting(root: root, audioURL: wavURL, frameCount: 160_000)
+        try MeetingTranscriber.run(
+            directory: meeting,
+            detector: IndexedSpeechDetector(speechRanges: spans),
+            model: CoherePin.transcriptModel,
+            modelIdentity: CoherePin.transcriptModel,
+            initialETA: 0.25,
+            initialLanguage: "und",
+            cohereProfile: .vadFinalV1,
+            recognize: { samples in
+                try engine.transcribeSegment(
+                    samples: samples, language: nil,
+                    memory: { situation == "low memory" ? 0 : .max }, openCPU: { cpu })
+            }
+        )
+        #expect(try Self.readTranscript(meeting).items.map(\.text) == first + last)
+        let stored = try #require(JSONSerialization.jsonObject(
+            with: Data(contentsOf: meeting.appendingPathComponent("meeting.json"))) as? [String: Any])
+        #expect((stored["transcript"] as? [String: Any])?["status"] as? String == "done")
+        let writing = (stored["recordingDetails"] as? [String: Any])?["writingDown"] as? [String: Any]
+        let lost = writing?["untimedPassages"] as? [[String: Any]] ?? []
+        #expect(lost.count == (situation == "cpu hears nothing" ? 0 : 1))
+        if let passage = lost.first {
+            #expect(passage["startMs"] as? Int == audio.segments[1].startSample / 16)
+            #expect(passage["durationMs"] as? Int == counts[1] / 16)
         }
     }
 

@@ -31,7 +31,7 @@ void zirmeto_sherpa_destroy(ZirmetoSherpa *engine) {
     if (engine->ort) dlclose(engine->ort);
     free(engine);
 }
-ZirmetoSherpa *zirmeto_sherpa_create(const char *library, const char *ort, const char *model, char *error, size_t capacity) {
+ZirmetoSherpa *zirmeto_sherpa_create(const char *library, const char *ort, const char *model, int32_t num_threads, char *error, size_t capacity) {
     const char *telemetry = getenv("ORT_DISABLE_TELEMETRY");
     if (!telemetry || strcmp(telemetry,"1")) { error_text(error,capacity,"ORT_DISABLE_TELEMETRY must be 1"); return NULL; }
     ZirmetoSherpa *e = calloc(1,sizeof(*e));
@@ -59,7 +59,7 @@ ZirmetoSherpa *zirmeto_sherpa_create(const char *library, const char *ort, const
     SherpaOnnxOfflineRecognizerConfig config = {0};
     config.feat_config.sample_rate = 16000; config.feat_config.feature_dim = 128;
     config.model_config.transducer.encoder = encoder; config.model_config.transducer.decoder = decoder; config.model_config.transducer.joiner = joiner;
-    config.model_config.tokens = tokens; config.model_config.num_threads = 2; config.model_config.provider = "cpu";
+    config.model_config.tokens = tokens; config.model_config.num_threads = num_threads; config.model_config.provider = "cpu";
     config.model_config.model_type = "nemo_transducer"; config.decoding_method = "greedy_search";
     e->recognizer = e->create(&config);
     free(encoder); free(decoder); free(joiner); free(tokens);

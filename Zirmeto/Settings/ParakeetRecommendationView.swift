@@ -10,6 +10,7 @@ struct DefaultSpeechSetupView: View {
     @State private var models = SpeechModelController.shared
     let inSettings: Bool
     var horizontalPadding: CGFloat = 0
+    var bottomPadding: CGFloat = 0
     var background: Color? = nil
     @State private var showBreakdown = false
 
@@ -117,10 +118,10 @@ struct DefaultSpeechSetupView: View {
                 .padding(14)
                 .background(ZirmetoTheme.chipFill, in: RoundedRectangle(cornerRadius: 8))
                 .padding(.horizontal, horizontalPadding)
-                .padding(.bottom, inSettings ? 10 : 0)
                 .background(background ?? .clear, ignoresSafeAreaEdges: [])
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(inSettings ? "settings-default-setup" : "library-default-setup")
+                .padding(.bottom, bottomPadding)
             }
         }
     }
@@ -141,12 +142,14 @@ struct DefaultSpeechSetupView: View {
 struct ParakeetRecommendationView: View {
     let afterFirst: Bool
     var horizontalPadding: CGFloat = 0
+    var bottomPadding: CGFloat = 0
     var background: Color? = nil
 
     var body: some View {
         DefaultSpeechSetupView(
             inSettings: !afterFirst,
             horizontalPadding: horizontalPadding,
+            bottomPadding: bottomPadding,
             background: background
         )
     }
@@ -157,6 +160,7 @@ struct ParakeetRecommendationView: View {
 struct ParakeetDefaultNotice: View {
     @State private var models = SpeechModelController.shared
     var horizontalPadding: CGFloat = 0
+    var bottomPadding: CGFloat = 0
     var background: Color? = nil
     @State private var visible = false
     var body: some View {
@@ -169,6 +173,7 @@ struct ParakeetDefaultNotice: View {
                     .padding(.horizontal, horizontalPadding)
                     .background(background ?? .clear, ignoresSafeAreaEdges: [])
                     .accessibilityIdentifier("parakeet-now-default")
+                    .padding(.bottom, bottomPadding)
             }
         }
         .onAppear { claim() }

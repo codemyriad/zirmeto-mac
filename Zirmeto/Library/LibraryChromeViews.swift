@@ -835,9 +835,13 @@ struct FloatingSidebarRightShadow: View {
     }
 }
 
-struct SidebarBottomScrollEdgeModifier: ViewModifier {
-    let hasContentBelow: Bool
+private struct LibrarySidebarScrollState: Equatable {
+    var hasContentBelow = false
     var topScrollOffset: CGFloat = 0
+}
+
+struct SidebarBottomScrollEdgeModifier: ViewModifier {
+    @State private var scrollState = LibrarySidebarScrollState()
 
     private func fadeStops(
         height: CGFloat,
@@ -883,11 +887,11 @@ struct SidebarBottomScrollEdgeModifier: ViewModifier {
             let footerInset = max(36, proxy.safeAreaInsets.bottom)
             let footerTop = max(0, height - footerInset)
             let topClearEnd = max(0, proxy.safeAreaInsets.top)
-            let topStrength: CGFloat = topScrollOffset > 1
-                ? min(1, max(0, (topScrollOffset - 1) / 18.0))
+            let topStrength: CGFloat = scrollState.topScrollOffset > 1
+                ? min(1, max(0, (scrollState.topScrollOffset - 1) / 18.0))
                 : 0
             let hasTopFade = topStrength > 0.001 && footerTop > topClearEnd + 26
-            let hasBottomFade = hasContentBelow && footerTop > (hasTopFade ? topClearEnd + 50 : 24)
+            let hasBottomFade = scrollState.hasContentBelow && footerTop > (hasTopFade ? topClearEnd + 50 : 24)
 
             if hasTopFade || hasBottomFade {
                 LinearGradient(
@@ -910,21 +914,31 @@ struct SidebarBottomScrollEdgeModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        let tracked = content.onScrollGeometryChange(for: LibrarySidebarScrollState.self) { geometry in
+            let canScroll = geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom > geometry.containerSize.height + 1
+            let rawTop = canScroll ? max(0, geometry.contentOffset.y + geometry.contentInsets.top) : 0
+            let quantizedTop: CGFloat = rawTop <= 1 ? 0 : min(20, (rawTop * 2).rounded() / 2)
+            let safeVisibleMaxY = geometry.visibleRect.maxY - geometry.contentInsets.bottom
+            return LibrarySidebarScrollState(
+                hasContentBelow: canScroll && (geometry.contentSize.height - safeVisibleMaxY > 1),
+                topScrollOffset: quantizedTop
+            )
+        } action: { _, next in
+            if scrollState != next {
+                scrollState = next
+            }
+        }
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            content
-                .scrollEdgeEffectHidden(true, for: .top)
-                .scrollEdgeEffectStyle(.soft, for: .bottom)
-                .clipped()
+            tracked
+                .scrollEdgeEffectHidden(true, for: [.top, .bottom])
                 .mask { edgeFadeMask }
         } else {
-            content
-                .clipped()
+            tracked
                 .mask { edgeFadeMask }
         }
         #else
-        content
-            .clipped()
+        tracked
             .mask { edgeFadeMask }
         #endif
     }
@@ -967,21 +981,9 @@ struct SidebarDropFooterModifier<Footer: View>: ViewModifier {
     let footer: () -> Footer
 
     func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            content.safeAreaBar(edge: .bottom, spacing: 0) {
-                footer()
-            }
-        } else {
-            content.safeAreaInset(edge: .bottom, spacing: 0) {
-                footer()
-            }
-        }
-        #else
         content.safeAreaInset(edge: .bottom, spacing: 0) {
             footer()
         }
-        #endif
     }
 }
 
@@ -1496,10 +1498,38 @@ fileprivate final class MeetingTitlebarOverlayModel {
     private var collapseObservation: NSKeyValueObservation?
     private weak var observedSplitView: NSSplitView?
     private weak var observedSidebarItem: NSSplitViewItem?
+    private weak var cachedGlassView: NSView?
+    private weak var cachedGlassWrapper: NSView?
+    private var cutoutEffectsActive = false
     nonisolated(unsafe) private var displayLink: CADisplayLink?
     private var transitionDeadline: CFTimeInterval = 0
     private var sidebarSettlement: (show: Bool, deadline: CFTimeInterval, finish: () -> Void)?
     private var isUpdatingLayout = false
+    private var titleMaskAnimationToken = 0
+    private var titleMaskAnimating = false
+    private var lastNotifiedTitleMaskState = ""
+    var onTitleMaskStateChange: ((String) -> Void)?
+
+    var titleMaskState: String {
+        guard state.mounted else { return "hidden" }
+        if titleMaskAnimating { return "animating" }
+        guard let maskHostView else { return "unmasked" }
+        if maskHostView.layer?.mask === titleMaskRootLayer && coveredMaskLayer.opacity <= 0.01 {
+            return "masked"
+        }
+        if maskHostView.layer?.mask == nil {
+            return "unmasked"
+        }
+        return "animating"
+    }
+
+    private func notifyTitleMaskStateIfNeeded() {
+        guard onTitleMaskStateChange != nil else { return }
+        let next = titleMaskState
+        guard next != lastNotifiedTitleMaskState else { return }
+        lastNotifiedTitleMaskState = next
+        onTitleMaskStateChange?(next)
+    }
 
     private init(window: NSWindow) {
         self.window = window
@@ -1558,6 +1588,7 @@ fileprivate final class MeetingTitlebarOverlayModel {
             return
         }
         guard committedFloatingPanelVisualVisible != visible else { return }
+        cutoutEffectsActive = true
         committedFloatingPanelVisualVisible = visible
         state.floatingPanelVisualVisible = visible
 
@@ -1574,6 +1605,22 @@ fileprivate final class MeetingTitlebarOverlayModel {
         }
         CATransaction.commit()
 
+        let trackTitleMask = onTitleMaskStateChange != nil
+        if trackTitleMask {
+            titleMaskAnimationToken &+= 1
+            let animToken = titleMaskAnimationToken
+            titleMaskAnimating = true
+            notifyTitleMaskStateIfNeeded()
+
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.titleMaskAnimationToken == animToken else { return }
+                    self.titleMaskAnimating = false
+                    self.notifyTitleMaskStateIfNeeded()
+                }
+            }
+        }
         let coverAnim = CABasicAnimation(keyPath: "opacity")
         coverAnim.fromValue = currentCover
         coverAnim.toValue = targetCover
@@ -1589,10 +1636,17 @@ fileprivate final class MeetingTitlebarOverlayModel {
             blurAnim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             blurLayer.add(blurAnim, forKey: "coverBlurOpacity")
         }
+        if trackTitleMask {
+            CATransaction.commit()
+        }
     }
 
     private func resetFloatingCutoutAnimations() {
+        guard cutoutEffectsActive || committedFloatingPanelVisualVisible else { return }
+        cutoutEffectsActive = false
         committedFloatingPanelVisualVisible = false
+        titleMaskAnimationToken &+= 1
+        titleMaskAnimating = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         coveredMaskLayer.removeAllAnimations()
@@ -1606,6 +1660,7 @@ fileprivate final class MeetingTitlebarOverlayModel {
         }
         blurMaskLayer.path = nil
         CATransaction.commit()
+        notifyTitleMaskStateIfNeeded()
     }
 
     func noteTransition(duration: TimeInterval = 0.65) {
@@ -1741,20 +1796,28 @@ fileprivate final class MeetingTitlebarOverlayModel {
         defer { isUpdatingLayout = false }
 
         guard let window, let themeFrame = window.contentView?.superview else { return }
-        let toolbarView = Self.findToolbarView(in: themeFrame)
-        if let toolbarView {
-            self.toolbarView = toolbarView
-            observeViewFrame(toolbarView)
+        let toolbarView: NSView?
+        if let cached = self.toolbarView, cached.window === window, Self.isDescendant(cached, of: themeFrame) {
+            toolbarView = cached
+        } else if let found = Self.findToolbarView(in: themeFrame) {
+            self.toolbarView = found
+            observeViewFrame(found)
+            toolbarView = found
+        } else {
+            self.toolbarView = nil
+            toolbarView = nil
         }
-        guard let toolbarView = self.toolbarView else { return }
+        guard let toolbarView else { return }
+
+        guard state.mounted && state.progress > 0.001 else {
+            if let containerView, let hostingView {
+                hideOverlay(containerView: containerView, hostingView: hostingView)
+            }
+            return
+        }
 
         ensureOverlayViews(attachedTo: toolbarView)
         guard let containerView, let hostingView else { return }
-
-        guard state.mounted && state.progress > 0.001 else {
-            hideOverlay(containerView: containerView, hostingView: hostingView)
-            return
-        }
 
         let sidebarEdgeX = measureSidebarEdgeX(in: window, themeFrame: themeFrame)
         let leadingControlsMaxX = measureLeadingControlsMaxX(in: window, toolbarView: toolbarView)
@@ -1862,6 +1925,7 @@ fileprivate final class MeetingTitlebarOverlayModel {
             ? maskHostView.convert(cardWindowRect, from: nil)
             : .zero
         if state.floatingPanelMounted && localCover.width > 0.5 && localCover.height > 0.5 {
+            cutoutEffectsActive = true
             titleMaskRootLayer.frame = hostBounds
             coveredMaskLayer.frame = hostBounds
             coveredMaskLayer.path = CGPath(rect: hostBounds, transform: nil)
@@ -1899,6 +1963,7 @@ fileprivate final class MeetingTitlebarOverlayModel {
             blurMaskHostView?.isHidden = true
             blurMaskLayer.path = nil
         }
+        notifyTitleMaskStateIfNeeded()
     }
 
     private func floatingCardAppKitWindowRect(for window: NSWindow) -> NSRect {
@@ -2015,8 +2080,16 @@ fileprivate final class MeetingTitlebarOverlayModel {
 
     private func measureSidebarEdgeX(in window: NSWindow, themeFrame: NSView) -> CGFloat {
         guard state.splitActive,
-              let contentView = window.contentView,
-              let splitView = Self.findSplitView(in: contentView),
+              let contentView = window.contentView else {
+            return 0
+        }
+        let splitView: NSSplitView?
+        if let cached = self.observedSplitView, cached.window === window, Self.isDescendant(cached, of: contentView) {
+            splitView = cached
+        } else {
+            splitView = Self.findSplitView(in: contentView)
+        }
+        guard let splitView,
               let splitController = splitView.delegate as? NSSplitViewController,
               let sidebarItem = splitController.splitViewItems.first(where: { $0.behavior == .sidebar })
                 ?? splitController.splitViewItems.first else {
@@ -2031,8 +2104,23 @@ fileprivate final class MeetingTitlebarOverlayModel {
         guard wrapper.superview === splitView else { return 0 }
 
         var watched: [NSView] = [wrapper]
-        let glassView = Self.findGlassView(in: wrapper)
-        if let glassView { watched.append(glassView) }
+        var glassView: NSView?
+        if #available(macOS 26.0, *) {
+            if let existing = cachedGlassView,
+               cachedGlassWrapper === wrapper,
+               existing.window === window,
+               Self.isDescendant(existing, of: wrapper) {
+                glassView = existing
+            } else if let found = Self.findGlassView(in: wrapper) {
+                cachedGlassView = found
+                cachedGlassWrapper = wrapper
+                glassView = found
+            } else {
+                cachedGlassView = nil
+                cachedGlassWrapper = nil
+            }
+            if let glassView { watched.append(glassView) }
+        }
 
         let detailItem = splitController.splitViewItems.first { $0 !== sidebarItem }
         var detailWrapper: NSView?
@@ -2163,6 +2251,15 @@ fileprivate final class MeetingTitlebarOverlayModel {
             }
             if layer === root { break }
             current = layer.superlayer
+        }
+        return false
+    }
+
+    private static func isDescendant(_ view: NSView, of ancestor: NSView) -> Bool {
+        var current: NSView? = view
+        while let node = current {
+            if node === ancestor { return true }
+            current = node.superview
         }
         return false
     }

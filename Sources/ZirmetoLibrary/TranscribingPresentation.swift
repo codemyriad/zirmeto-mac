@@ -189,6 +189,17 @@ public struct TranscribingPresentation: Sendable {
         state.lifecycle == .saved && [.queued, .running].contains(state.transcript)
     }
 
+    /// Speaker-only listening is unavailable while transcription is active (the listening bar
+    /// and speaker timeline are hidden during transcription), while speaker renaming remains
+    /// available for published speakers (D130 review).
+    public static func canListenToSpeakers(
+        state: MeetingState,
+        canPlay: Bool,
+        isQueuedOrActive: Bool
+    ) -> Bool {
+        canPlay && !(state.lifecycle == .saved && (isActive(state) || isQueuedOrActive))
+    }
+
     /// Project the system's discharge estimate across the worker's remaining ETA.
     /// Unknown estimates, AC power and absent batteries are supplied as nil.
     public static func batteryAtFinish(etaMinutes: Int64?, chargePercent: Double?, secondsRemaining: Double?) -> Int? {

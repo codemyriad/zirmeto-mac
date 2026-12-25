@@ -2,6 +2,7 @@
 import AppKit
 import ZirmetoLibrary
 import ZirmetoPlayback
+import ZirmetoTranscription
 import Observation
 
 @MainActor @Observable final class MeetingNavigation {
@@ -60,19 +61,17 @@ import Observation
         guard let detail, detail.fileURL == nil else { return }
         // An outage only stops playback: the page stays, and so does its transcript (#118 r2).
         guard !offline, let meeting = meetings.first(where: { $0.libraryKey == detail.meeting.libraryKey }) else { detail.suspend(); return }
-        // A live pane becoming saved returns to the selected Library preview.
-        if detail.meeting.state.lifecycle != .saved && meeting.state.lifecycle == .saved {
-            back(); return
-        }
+        // D130 (D-1694): keep the same MeetingDetailModel across Recording -> Saving -> Transcribing -> Completed
+        // with no hard swap or scroll reset when audio files finalize.
         if meeting.audioFiles != detail.meeting.audioFiles {
-            detail.close(); self.detail = MeetingDetailModel(meeting: meeting); return
+            detail.resetAudioForUpdatedFiles()
         }
         detail.meeting = meeting
         detail.resumePreparation()
         detail.reconcile(offline:offline)
     }
     func captureBeganSaving(at folder: URL) {
-        if let detail, detail.fileURL == nil, detail.meeting.folder.standardizedFileURL.path == folder.standardizedFileURL.path { back() }
+        // D130 (D-1694): keep the unified Meeting screen mounted as Recording transitions to Saving.
     }
     func back() { readTask?.cancel(); readTask = nil; loading = false; detail?.close(); detail = nil }
 }
@@ -83,11 +82,22 @@ import Observation
         didSet {
             if meeting.summaryMarkdown == nil { tab = .transcript }
             if let id=namingSpeakerID {namingSpeakerID=meeting.speaker(for:id)?.id}
+            let nextInputs = currentTurnDisplayInputs()
+            if nextInputs != activeDisplayInputs {
+                activeDisplayInputs = nextInputs
+                speakerLookup = nextInputs.makeSpeakerLookup()
+                displaysMatchActiveInputs = (preparedDisplayInputs == activeDisplayInputs)
+            }
             if MeetingPresentation.turnInputsChanged(from:oldValue,to:meeting) {
                 prepareTurns()
                 shares = MeetingPresentation.shares(meeting)
-            } else if meeting.backgroundSpeakerIDs != oldValue.backgroundSpeakerIDs {
-                refreshDisplayEntries()
+            } else if meeting.backgroundSpeakerIDs != oldValue.backgroundSpeakerIDs || preparedDisplayInputs != nextInputs {
+                preparation?.updateDisplayInputs(nextInputs)
+                if frozen {
+                    refreshDisplayEntries(with: nextInputs)
+                } else {
+                    scheduleDisplayRefresh(with: nextInputs)
+                }
             }
         }
     }
@@ -100,11 +110,21 @@ import Observation
     /// D-1199 item 25: 0...1 scroll progress driving the toolbar title opacity and 6 pt rise.
     var compactHeaderProgress: CGFloat = 0
     private(set) var turnsRevision = 0
+    private(set) var turnsDisplayRevision = 0
+    private(set) var seekRevision = 0
+    private(set) var preparingTurns = false
     var revealPositionMs: Int64?
     var revealTurnID: Int?
     private(set) var turns: [MeetingPresentation.Turn] = []
     private(set) var visibleTurns: [MeetingPresentation.Turn] = []
     private(set) var displayEntries: [MeetingPresentation.TranscriptDisplayEntry] = []
+    @ObservationIgnored private var turnDisplays: [MeetingPresentation.TurnDisplay] = []
+    @ObservationIgnored private var turnPlaybackIndex = MeetingPresentation.TurnPlaybackIndex()
+    @ObservationIgnored private var activeDisplayInputs: MeetingPresentation.TurnDisplayInputs
+    @ObservationIgnored private var preparedDisplayInputs: MeetingPresentation.TurnDisplayInputs?
+    @ObservationIgnored private var displaysMatchActiveInputs = false
+    @ObservationIgnored private var speakerLookup: MeetingPresentation.SpeakerLookup
+    @ObservationIgnored private var displayRefreshTask: Task<Void, Never>?
     private(set) var listeningTurns: [SpeakerTurn] = []
     private(set) var timelineReadout = TimelineReadout()
     private(set) var transcriptListening = TranscriptListening()
@@ -139,19 +159,82 @@ import Observation
         tab = meeting.summaryMarkdown == nil ? .transcript : .summary
         let audio = SessionPlayback(); self.audio = audio; listen = ListenController(playback:audio); speakerSample=SpeakerSample(playback:audio)
         fileAccessLease = lease
+        let initialInputs = MeetingPresentation.TurnDisplayInputs(
+            durationMs: meeting.durationMs,
+            speakers: meeting.speakers,
+            mergedInto: meeting.mergedInto,
+            backgroundSpeakers: meeting.backgroundSpeakerIDs,
+            language: UXText.language,
+            locale: UXText.locale
+        )
+        self.activeDisplayInputs = initialInputs
+        self.speakerLookup = initialInputs.makeSpeakerLookup()
         shares = MeetingPresentation.shares(meeting)
         audio.onFailure = { NSApp.presentError($0) }
         prepareTurns()
     }
-    private func refreshDisplayEntries() {
-        visibleTurns = MeetingPresentation.foregroundTurns(in: turns, background: meeting.backgroundSpeakerIDs)
-        displayEntries = MeetingPresentation.displayEntries(for: turns, background: meeting.backgroundSpeakerIDs)
+    private func currentTurnDisplayInputs() -> MeetingPresentation.TurnDisplayInputs {
+        .init(
+            durationMs: meeting.durationMs,
+            speakers: meeting.speakers,
+            mergedInto: meeting.mergedInto,
+            backgroundSpeakers: meeting.backgroundSpeakerIDs,
+            language: UXText.language,
+            locale: UXText.locale
+        )
+    }
+    private func refreshDisplayEntries(with inputs: MeetingPresentation.TurnDisplayInputs) {
+        displayRefreshTask?.cancel()
+        displayRefreshTask = nil
+        let visible = MeetingPresentation.foregroundTurns(in: turns, background: inputs.backgroundSpeakers)
+        visibleTurns = visible
+        displayEntries = MeetingPresentation.displayEntries(for: turns, background: inputs.backgroundSpeakers)
+        turnDisplays = (try? MeetingPresentation.turnDisplays(for: turns, inputs: inputs, cancellable: false)) ?? []
+        turnPlaybackIndex = MeetingPresentation.TurnPlaybackIndex(visibleTurns: visible, allTurns: turns, background: inputs.backgroundSpeakers)
+        preparedDisplayInputs = inputs
+        displaysMatchActiveInputs = (activeDisplayInputs == inputs)
+        turnsDisplayRevision &+= 1
+    }
+    private func scheduleDisplayRefresh(with inputs: MeetingPresentation.TurnDisplayInputs) {
+        displayRefreshTask?.cancel()
+        let snapshotTurns = turns
+        let snapshotRevision = turnsRevision
+        let work = Task.detached(priority: .userInitiated) {
+            let visible = MeetingPresentation.foregroundTurns(in: snapshotTurns, background: inputs.backgroundSpeakers)
+            try Task.checkCancellation()
+            let entries = MeetingPresentation.displayEntries(for: snapshotTurns, background: inputs.backgroundSpeakers)
+            try Task.checkCancellation()
+            let displays = try MeetingPresentation.turnDisplays(for: snapshotTurns, inputs: inputs, cancellable: true)
+            try Task.checkCancellation()
+            let playbackIndex = try MeetingPresentation.TurnPlaybackIndex(visibleTurns: visible, allTurns: snapshotTurns, background: inputs.backgroundSpeakers, cancellable: true)
+            try Task.checkCancellation()
+            return (visible, entries, displays, playbackIndex)
+        }
+        displayRefreshTask = Task { [weak self] in
+            let result = await withTaskCancellationHandler { try? await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled, let result, let self else { return }
+            guard self.turnsRevision == snapshotRevision, self.currentTurnDisplayInputs() == inputs else { return }
+            self.displayRefreshTask = nil
+            self.visibleTurns = result.0
+            self.displayEntries = result.1
+            self.turnDisplays = result.2
+            self.turnPlaybackIndex = result.3
+            self.preparedDisplayInputs = inputs
+            self.activeDisplayInputs = inputs
+            self.displaysMatchActiveInputs = true
+            self.turnsDisplayRevision &+= 1
+        }
     }
     private func prepareTurns() {
+        displayRefreshTask?.cancel()
+        displayRefreshTask = nil
+        let inputs = currentTurnDisplayInputs()
+        activeDisplayInputs = inputs
+        speakerLookup = inputs.makeSpeakerLookup()
         // Screenshot and self-test fixtures render a fixed frame: prepared in place.
         if frozen {
             turns = MeetingPresentation.turns(meeting.transcriptItems,gaps:meeting.speakerGaps,endsBoundedByAudio:meeting.wordEndsBoundedByAudio)
-            refreshDisplayEntries()
+            refreshDisplayEntries(with: inputs)
             turnsRevision &+= 1
             listeningTurns = meeting.speakerTurns; listen.setTurns(listeningTurns)
             timelineReadout = TimelineReadout(items:meeting.transcriptItems)
@@ -173,20 +256,96 @@ import Observation
             #endif
             if preparation == nil { preparation = TurnPreparation { [weak self] in self?.acceptTurns($0) } }
         }
-        preparation?.request(meeting.transcriptItems,gaps:meeting.speakerGaps,endsBoundedByAudio:meeting.wordEndsBoundedByAudio)
+        preparingTurns = !meeting.transcriptItems.isEmpty
+        preparation?.request(meeting.transcriptItems,gaps:meeting.speakerGaps,endsBoundedByAudio:meeting.wordEndsBoundedByAudio,displayInputs:inputs)
     }
     private func acceptTurns(_ turns: [MeetingPresentation.Turn]) {
+        preparingTurns = false
         self.turns = turns
-        refreshDisplayEntries()
-        turnsRevision &+= 1
+        let inputs = currentTurnDisplayInputs()
+        activeDisplayInputs = inputs
+        speakerLookup = inputs.makeSpeakerLookup()
         if let preparation {
             listeningTurns = preparation.speakerTurns; listen.setTurns(listeningTurns)
             timelineReadout = preparation.timelineReadout
             transcriptListening = preparation.transcriptListening
+            if preparation.displayInputs == inputs {
+                displayRefreshTask?.cancel()
+                displayRefreshTask = nil
+                visibleTurns = preparation.visibleTurns
+                displayEntries = preparation.displayEntries
+                turnDisplays = preparation.turnDisplays
+                turnPlaybackIndex = preparation.turnPlaybackIndex
+                preparedDisplayInputs = inputs
+                displaysMatchActiveInputs = true
+                turnsDisplayRevision &+= 1
+                turnsRevision &+= 1
+                return
+            }
         }
+        visibleTurns = MeetingPresentation.foregroundTurns(in: turns, background: inputs.backgroundSpeakers)
+        displayEntries = MeetingPresentation.displayEntries(for: turns, background: inputs.backgroundSpeakers)
+        turnDisplays = []
+        preparedDisplayInputs = nil
+        displaysMatchActiveInputs = false
+        turnPlaybackIndex = MeetingPresentation.TurnPlaybackIndex()
+        turnsDisplayRevision &+= 1
+        turnsRevision &+= 1
+        scheduleDisplayRefresh(with: inputs)
+    }
+    func currentTurn(at positionMs: Int64) -> Int? {
+        _ = turnsDisplayRevision
+        guard !visibleTurns.isEmpty else { return nil }
+        if preparedDisplayInputs != nil {
+            return turnPlaybackIndex.turnID(at: positionMs)
+        }
+        let bg = meeting.backgroundSpeakerIDs
+        return visibleTurns.last { turn in
+            if turn.items.contains(where: { $0.startMs <= positionMs && positionMs < $0.endMs }) {
+                return true
+            }
+            return turn.asides.contains { aside in
+                turns.indices.contains(aside.turn) &&
+                !bg.contains(turns[aside.turn].speaker) &&
+                turns[aside.turn].items.contains { $0.startMs <= positionMs && positionMs < $0.endMs }
+            }
+        }?.id
+    }
+    func cachedTurnDisplay(for turn: MeetingPresentation.Turn, language: ZirmetoLanguage, locale: Locale) -> MeetingPresentation.TurnDisplay {
+        _ = turnsDisplayRevision
+        let resolved = locale == .autoupdatingCurrent ? Locale.current : locale
+        if displaysMatchActiveInputs,
+           let prepared = preparedDisplayInputs,
+           prepared.language == language,
+           prepared.locale == resolved,
+           turnDisplays.indices.contains(turn.id) {
+            return turnDisplays[turn.id]
+        }
+        let inputs = (activeDisplayInputs.language == language && activeDisplayInputs.locale == resolved)
+            ? activeDisplayInputs
+            : MeetingPresentation.TurnDisplayInputs(
+                durationMs: meeting.durationMs,
+                speakers: meeting.speakers,
+                mergedInto: meeting.mergedInto,
+                backgroundSpeakers: meeting.backgroundSpeakerIDs,
+                language: language,
+                locale: resolved
+            )
+        let lookup = (speakerLookup.language == language && speakerLookup.locale == resolved) ? speakerLookup : inputs.makeSpeakerLookup()
+        return MeetingPresentation.turnDisplay(for: turn, in: turns, inputs: inputs, speakerLookup: lookup)
+    }
+    func speaker(for id: String) -> MeetingSpeaker? {
+        speakerLookup.speaker(for: id)
+    }
+    var canListenToSpeakers: Bool {
+        TranscribingPresentation.canListenToSpeakers(
+            state: meeting.state,
+            canPlay: canPlay,
+            isQueuedOrActive: TranscriptionQueue.shared.isQueuedOrActive(meeting.folder)
+        )
     }
     @discardableResult func listenTo(_ speaker: String, turnIndex: Int? = nil) -> Bool {
-        guard !frozen else { return false }
+        guard !frozen, canListenToSpeakers else { return false }
         speakerSample.cancel()
         PlayerController.pauseActive()
         let accepted = listen.start(speaker,in:playbackMeeting,turnIndex:turnIndex)
@@ -197,7 +356,12 @@ import Observation
         else { listenTo(speaker) }
     }
     func speakerName(_ id: String) -> String {
-        meeting.speaker(for:id)?.displayName(language:UXText.language,locale:UXText.locale) ?? UXText.text("common.speaker.unnamed",["n":"1"])
+        let language = UXText.language
+        let locale = UXText.locale == .autoupdatingCurrent ? Locale.current : UXText.locale
+        if speakerLookup.language == language && speakerLookup.locale == locale {
+            return speakerLookup.displayName(for: id)
+        }
+        return meeting.speaker(for:id)?.displayName(language:language,locale:locale) ?? UXText.text("common.speaker.unnamed",["n":"1"])
     }
     var listeningPresentation: ListeningBarPresentation? {
         guard let turn = listen.turn, let first = listen.turns(of:turn.speaker).first else { return nil }
@@ -289,7 +453,14 @@ import Observation
     static var preparerForSelfTest: TurnPreparation.Prepare?
     #endif
     /// After a Library update: a preparation an outage cancelled starts again.
-    func resumePreparation() { preparation?.resume() }
+    func resumePreparation() {
+        preparation?.resume()
+        let inputs = currentTurnDisplayInputs()
+        if !frozen, preparation?.preparing != true, !turns.isEmpty,
+           preparedDisplayInputs != inputs, displayRefreshTask == nil {
+            scheduleDisplayRefresh(with: inputs)
+        }
+    }
     // Received audio uses the same asynchronous composition/transport as a
     // recorded meeting. Opening a page performs no synchronous demux or engine
     // setup on the UI thread. This private transport input changes no metadata.
@@ -311,12 +482,14 @@ import Observation
     }
     func seek(_ ms: Int) {
         speakerSample.cancel()
+        seekRevision &+= 1
         let ms = max(0, min(durationMs, ms))
         if frozen { fixturePosition = ms; return }
         audio.seek(playbackMeeting,toMs:Double(ms))
     }
     func playFrom(_ ms: Int) {
         speakerSample.cancel()
+        seekRevision &+= 1
         let ms = max(0,min(durationMs,ms))
         if frozen { fixturePosition = ms; fixturePlaying = true; return }
         PlayerController.pauseActive()
@@ -340,10 +513,14 @@ import Observation
     private(set) var momentPreviews: [String: MomentPreview] = [:]
     var isFrozen: Bool { frozen }
     var canMarkMoment: Bool {
-        !frozen && fileURL == nil && !meeting.metadataReadOnly && meeting.state.lifecycle == .saved &&
-        !LibraryMoveCoordinator.shared.busy && !LibraryStore.shared.offline && LibraryLocationModel.shared.available
+        !frozen && fileURL == nil && !meeting.metadataReadOnly &&
+        (meeting.state.lifecycle == .saved || meeting.state.lifecycle == .recording) &&
+        !LibraryMoveCoordinator.shared.busy && !LibraryStore.shared.offline && LibraryLocationModel.shared.cachedAvailable
     }
-    func refreshMomentPreviews() async {
+    func refreshMomentPreviews(
+        liveSnapshot: LiveTranscriptSnapshot = .empty,
+        usePublishedTurns: Bool = true
+    ) async {
         let moments = meeting.moments
         guard !moments.isEmpty else {
             momentPreviews = [:]
@@ -354,19 +531,47 @@ import Observation
         let names = Dictionary(uniqueKeysWithValues: meeting.speakers.map {
             ($0.id, $0.displayName(language: UXText.language, locale: UXText.locale))
         })
+        let searchSource = LiveTranscriptFind.searchSource(
+            publishedTurnsReady: usePublishedTurns,
+            hasPublishedTurns: !turns.isEmpty,
+            hasLiveSegments: !liveSnapshot.segments.isEmpty
+        )
+        let effectiveTurns = usePublishedTurns ? turns : []
         let built = await Task.detached(priority: .userInitiated) {
-            let index = MeetingMoments.PreviewIndex(turns: turns, names: names, excluding: background)
+            if searchSource == .published && !effectiveTurns.isEmpty {
+                let index = MeetingMoments.PreviewIndex(turns: effectiveTurns, names: names, excluding: background)
+                var result: [String: MomentPreview] = [:]
+                result.reserveCapacity(moments.count)
+                for moment in moments {
+                    if let preview = index.preview(for: moment) {
+                        result[moment.id] = MomentPreview(speaker: preview.speaker, text: preview.text)
+                    }
+                }
+                return result
+            }
             var result: [String: MomentPreview] = [:]
             result.reserveCapacity(moments.count)
             for moment in moments {
-                if let preview = index.preview(for: moment) {
-                    result[moment.id] = MomentPreview(speaker: preview.speaker, text: preview.text)
+                if let label = MeetingMoments.normalizedLabel(moment.label) {
+                    result[moment.id] = MomentPreview(speaker: nil, text: label)
+                } else if let seg = liveSnapshot.coveringSegment(at: moment.atMs) {
+                    let speaker = liveSnapshot.resolvedSpeaker(for: seg)?.name
+                    result[moment.id] = MomentPreview(speaker: speaker, text: seg.text)
                 }
             }
             return result
         }.value
         guard !Task.isCancelled else { return }
         momentPreviews = built
+    }
+    /// Interval-aware lookup in start-sorted live segments for the segment covering `atMs` (D130, BUG-CLASSES #1, #4).
+    nonisolated static func liveSegmentIndex(covering atMs: Int64, in segments: [LiveTranscriptSegment]) -> Int? {
+        LiveTranscriptCoverageIndex.coveringIndex(at: atMs, in: segments)
+    }
+    func resetAudioForUpdatedFiles() {
+        speakerSample.cancel()
+        resetListeningAnnouncement()
+        listen.pageChanged()
     }
     func markCurrentMoment() {
         markMoment(atMs: Int64(positionMs))
@@ -423,6 +628,6 @@ import Observation
     }
     func reconcile(offline: Bool) { audio.reconcile(playbackMeeting,offline:offline) }
     /// A Library outage: playback stops and any preparation pauses, to resume on recovery.
-    func suspend() { speakerSample.cancel(); resetListeningAnnouncement(); preparation?.cancel(); listen.pageChanged() }
-    func close() { speakerSample.cancel(); resetListeningAnnouncement(); preparation?.cancel(); preparation = nil; listen.pageChanged() }
+    func suspend() { preparingTurns = false; speakerSample.cancel(); resetListeningAnnouncement(); preparation?.cancel(); displayRefreshTask?.cancel(); displayRefreshTask = nil; listen.pageChanged() }
+    func close() { preparingTurns = false; speakerSample.cancel(); resetListeningAnnouncement(); preparation?.cancel(); preparation = nil; displayRefreshTask?.cancel(); displayRefreshTask = nil; listen.pageChanged() }
 }

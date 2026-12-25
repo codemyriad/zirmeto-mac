@@ -601,13 +601,30 @@ public enum D24Diarization {
     /// Zero-copy wraps a single `SegmentedAudio` when `tracks.count == 1 && startSample == 0`;
     /// otherwise streams all member tracks into a temporary `SpeechScratch` file in fixed-size chunks
     /// so peak RAM stays bounded even on 11-hour multi-track meetings.
-    public final class GroupPCMBuffer {
+    /// Immutable after `init`; all reads use stateless `pread` / `mmap(PROT_READ)`.
+    public final class GroupPCMBuffer: @unchecked Sendable {
+        public struct MemberSource: @unchecked Sendable {
+            public let url: URL
+            public let startSample: Int
+            public let sampleCount: Int
+            public let predecoded: SegmentedAudio?
+
+            public init(url: URL, startSample: Int, sampleCount: Int, predecoded: SegmentedAudio? = nil) {
+                self.url = url
+                self.startSample = startSample
+                self.sampleCount = sampleCount
+                self.predecoded = predecoded
+            }
+        }
+
         private enum Backing {
             case single(SegmentedAudio)
             case file(scratch: SpeechScratch, url: URL, handle: FileHandle, count: Int)
         }
 
         private let backing: Backing
+        private let shaLock = NSLock()
+        private var cachedSha256: String?
         public let sampleCount: Int
         public var durationMs: Int64 { Int64(sampleCount) * 1000 / Int64(D24Diarization.sampleRate) }
 
@@ -616,9 +633,15 @@ public enum D24Diarization {
             self.sampleCount = singleAudio.sampleCount
         }
 
-        public init(members: [(url: URL, startSample: Int, sampleCount: Int)]) throws {
+        public convenience init(members: [(url: URL, startSample: Int, sampleCount: Int)]) throws {
+            try self.init(memberSources: members.map {
+                MemberSource(url: $0.url, startSample: $0.startSample, sampleCount: $0.sampleCount)
+            })
+        }
+
+        public init(memberSources: [MemberSource]) throws {
             var maxEnd = 0
-            for member in members {
+            for member in memberSources {
                 let end = max(0, member.startSample) + max(0, member.sampleCount)
                 if end > maxEnd { maxEnd = end }
             }
@@ -637,8 +660,8 @@ public enum D24Diarization {
             var sumScratch = [Float](repeating: 0, count: chunkSamples)
             var writtenRanges: [Range<Int>] = []
 
-            for member in members where member.sampleCount > 0 {
-                let audio = try SegmentedAudio(url: member.url)
+            for member in memberSources where member.sampleCount > 0 {
+                let audio = try member.predecoded ?? SegmentedAudio(url: member.url)
                 let count = min(audio.sampleCount, member.sampleCount)
                 let baseStart = max(0, member.startSample)
                 let memberRange = baseStart..<(baseStart + count)
@@ -686,23 +709,42 @@ public enum D24Diarization {
         }
 
         public func pcmSha256() throws -> String {
+            if let cached = shaLock.withLock({ cachedSha256 }) {
+                return cached
+            }
+            let digest: String
             switch backing {
             case .single(let audio):
-                return try audio.pcmSha256()
+                digest = try audio.pcmSha256()
             case .file(_, _, let handle, let count):
                 var hasher = SHA256()
-                try handle.seek(toOffset: 0)
-                let chunkBytes = 65_536 * 4
-                var remaining = count * 4
-                while remaining > 0 {
-                    let take = min(chunkBytes, remaining)
-                    let data = try handle.read(upToCount: take) ?? Data()
-                    guard !data.isEmpty else { break }
-                    hasher.update(data: data)
-                    remaining -= data.count
+                if count > 0 {
+                    let fd = handle.fileDescriptor
+                    guard fd >= 0 else { throw TranscriptionFailure.audioFormat }
+                    let chunkBytes = 65_536 * MemoryLayout<Float>.stride
+                    var buffer = [UInt8](repeating: 0, count: chunkBytes)
+                    var remaining = count * MemoryLayout<Float>.stride
+                    var fileOffset: off_t = 0
+                    try buffer.withUnsafeMutableBytes { raw in
+                        guard let base = raw.baseAddress else { throw TranscriptionFailure.audioFormat }
+                        while remaining > 0 {
+                            let take = min(chunkBytes, remaining)
+                            var got = 0
+                            while got < take {
+                                let n = pread(fd, base.advanced(by: got), take - got, fileOffset + off_t(got))
+                                guard n > 0 else { throw TranscriptionFailure.audioFormat }
+                                got += n
+                            }
+                            hasher.update(data: UnsafeRawBufferPointer(start: base, count: take))
+                            fileOffset += off_t(take)
+                            remaining -= take
+                        }
+                    }
                 }
-                return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+                digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
             }
+            shaLock.withLock { cachedSha256 = digest }
+            return digest
         }
 
         public func withMappedSamples<T>(_ body: (UnsafeBufferPointer<Float>) throws -> T) throws -> T {
@@ -719,6 +761,7 @@ public enum D24Diarization {
                     throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
                 }
                 defer { _ = munmap(ptr, byteCount) }
+                _ = madvise(ptr, byteCount, MADV_SEQUENTIAL)
                 let typed = ptr.bindMemory(to: Float.self, capacity: count)
                 return try body(UnsafeBufferPointer(start: typed, count: count))
             }
@@ -733,12 +776,21 @@ public enum D24Diarization {
                 let clampedEnd = max(clampedStart, min(count, range.upperBound))
                 let n = clampedEnd - clampedStart
                 guard n > 0 else { return [] }
-                try handle.seek(toOffset: UInt64(clampedStart) * 4)
-                let data = try handle.read(upToCount: n * 4) ?? Data()
-                guard data.count == n * 4 else { throw TranscriptionFailure.audioFormat }
-                return data.withUnsafeBytes { raw in
-                    (0..<n).map { raw.loadUnaligned(fromByteOffset: $0 * 4, as: Float.self) }
+                let fd = handle.fileDescriptor
+                guard fd >= 0 else { throw TranscriptionFailure.audioFormat }
+                var result = [Float](repeating: 0, count: n)
+                let totalBytes = n * MemoryLayout<Float>.stride
+                let fileOffset = off_t(clampedStart * MemoryLayout<Float>.stride)
+                var bytesRead = 0
+                try result.withUnsafeMutableBytes { raw in
+                    guard let base = raw.baseAddress else { throw TranscriptionFailure.audioFormat }
+                    while bytesRead < totalBytes {
+                        let got = pread(fd, base.advanced(by: bytesRead), totalBytes - bytesRead, fileOffset + off_t(bytesRead))
+                        guard got > 0 else { throw TranscriptionFailure.audioFormat }
+                        bytesRead += got
+                    }
                 }
+                return result
             }
         }
     }

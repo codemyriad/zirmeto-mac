@@ -33,6 +33,25 @@ Metal caches compiled shaders across processes, so restarting a worker alone doe
 To refresh the CPU and Metal patches and their pins from a sibling checkout run
 `python3 ../zirmeto-inference/tools/export_apple.py .` here. Add `--check` to compare without writing.
 
+## Comparable device timings through the app bridge
+
+To record comparable warm device timings on the pinned `transcribe.cpp` `fcdf11ce` public fixtures
+(`samples/fleurs-en.wav` and `samples/jfk.wav`) using Nano Q4_K_M, auto language, Verbatim,
+word timestamps, 4 threads, 1 warm-up and at least 3 measured passes per clip, run the opt-in
+wrapper around `ZirmetoCohereTests/nativeCohereDeviceBenchmark`:
+
+```sh
+python3 scripts/benchmark-cohere-device.py --fetch --require-backend
+```
+
+Pass `--runtime`, `--model`, and `--fixtures` to reuse existing local directories without fetching.
+Defaults cover `metal,cpu` on Apple Silicon (`arm64`) and `cpu` on Intel (`x86_64`). The command
+records separate model-load time, per-clip median milliseconds, audio duration, loaded Mach-O slice
+(`arm64`, `arm64e`, `x86_64`, `x86_64h`), backend, thread count, and throughput
+(`totalAudioDurationMs / sumClipMedianMs`), verifying output stability across passes without logging
+transcripts. Offline reporting tests run in routine CI via `swift test --filter CohereDeviceBenchmarkTests`
+and `python3 scripts/test-benchmark-cohere-device.py` without downloading models.
+
 The draft benchmark bypasses the app's segment cache. To isolate the cost of deriving a key twice on
 a cache miss, run the following from the repository root.
 

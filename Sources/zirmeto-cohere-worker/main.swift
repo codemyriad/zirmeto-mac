@@ -15,6 +15,7 @@ struct Request: Decodable {
     let you: String?
     let others: String?
     let uiLanguage: String?
+    let initialETA: Double?
     let cohereProfile: String?
     let sheddingLevel: Int?
     let diarizationModel: String?
@@ -214,7 +215,7 @@ do {
                     detector: detector,
                     model: CoherePin.transcriptModel,
                     modelIdentity: engine.cacheModelIdentity,
-                    initialETA: 0.25,
+                    initialETA: request.initialETA ?? TranscriptionSpeedStore.defaultInitialETA(for: CoherePin.transcriptModel, hasDiarization: activeDiarization != nil),
                     initialLanguage: "und",
                     me: request.me ?? "Me",
                     others: request.others ?? "The others",

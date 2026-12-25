@@ -495,9 +495,9 @@ final class CaptureProbeProcess: @unchecked Sendable {
             report["realSelectionUsesOwnedInputLifecycle"] = true
             stage = "stop only first meeting"
             collection.stop(first.snapshot.manifest.id)
-            try require(MeetingNavigation.shared.detail == nil,"Stop returns the viewed recording to the Library")
+            try require(MeetingNavigation.shared.detail?.meeting.folder.standardizedFileURL.path == originalMeeting.folder.standardizedFileURL.path,"Stop keeps the viewed recording on the unified Meeting screen during flush")
             try require(RecordingOverview.saving && !LibraryMoveCoordinator.shared.canChoose,"Move is disabled while an owned recording saves")
-            report["ownedStopReturnsToLibraryBeforeFlush"] = true
+            report["ownedStopKeepsMeetingOpenDuringFlush"] = true
             try require(CaptureFixture.microphoneStarts == 0,"Stop cannot open a native microphone")
             let stoppedMicFrames = first.owner.snapshot.manifest.tracks.filter { $0.kind == "local" }.reduce(UInt64(0)) { $0 + $1.frames }
             try await two.emit() // Another source progresses while this tail remains open.

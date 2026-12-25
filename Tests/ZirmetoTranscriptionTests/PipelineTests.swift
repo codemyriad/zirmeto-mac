@@ -39,11 +39,13 @@ final class PipelineTests: XCTestCase {
         var ends: [SpeechSegment] = []
         for _ in 0..<19 { ends += gate.feed(silent) { $0[0] } }
         XCTAssertEqual(ends, [.init(startSample: 0, endSample: 11264, reason: "silence")])
+        XCTAssertEqual(ends.first?.speechEndSample, 1536)
         XCTAssertTrue(gate.flush().isEmpty)
         gate = SpeechGate()
         ends = gate.feed([Float](repeating: 1, count: 16000 * 16)) { $0[0] }
         XCTAssertEqual(ends.first?.endSample, 240128)
         XCTAssertEqual(ends.first?.reason, "durationLimit")
+        XCTAssertEqual(ends.first?.speechEndSample, 240128)
         XCTAssertEqual(gate.flush().last?.reason, "flush")
     }
     func testTextExceptionRejectsOtherWordsInputsAndGoldens() throws {
