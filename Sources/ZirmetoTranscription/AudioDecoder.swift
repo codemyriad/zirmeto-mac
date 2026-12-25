@@ -217,7 +217,8 @@ public final class PrecomputedTrackPrefix {
 
 /// Two passes keep memory bounded and make remaining *speech*, rather than
 /// recording length, available for D11 ETA. The private scratch is always removed.
-public final class SegmentedAudio {
+/// Immutable after `init`; all concurrent reads use stateless `pread` / `mmap(PROT_READ)`.
+public final class SegmentedAudio: @unchecked Sendable {
     public private(set) var segments: [SpeechSegment] = []
     public private(set) var sampleCount = 0
     public private(set) var reusedVerifiedPrefix = false

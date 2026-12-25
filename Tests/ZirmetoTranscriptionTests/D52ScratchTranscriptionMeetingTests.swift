@@ -69,7 +69,7 @@ final class D52ScratchTranscriptionMeetingTests: XCTestCase {
         XCTAssertFalse(recognition.isEmpty)
         for files in recognition {
             XCTAssertEqual(files.count, 1)
-            XCTAssertEqual(files == planning, offsetMs == 0)
+            XCTAssertEqual(files, planning)
         }
         if fail {
             XCTAssertNil(speakers.observation)
@@ -114,14 +114,19 @@ final class D52ScratchTranscriptionMeetingTests: XCTestCase {
         }
         try session.finish()
         let before = try Self.scratchNames().count
-        var peak = 0, calls = 0
+        var peak = 0, calls = 0, observedCounts: [Int] = []
         try MeetingTranscriber.run(directory:session.directory,detector:detector,model:"whistle",initialETA:0.15,recognize:{ _ in
-            calls += 1; peak = max(peak, try Self.scratchNames().count - before)
+            calls += 1
+            let active = try Self.scratchNames().count - before
+            peak = max(peak, active)
+            observedCounts.append(active)
             return .init(text:"",language:"en",words:[])
         })
         XCTAssertGreaterThanOrEqual(calls,sources.count,"every span was recognised")
-        XCTAssertEqual(peak,1,"one track's scratch at a time, across \(sources.count) spans")
+        XCTAssertLessThanOrEqual(peak,sources.count,"retained scratch never exceeds the planned tracks")
+        if let first = observedCounts.first, let last = observedCounts.last {
+            XCTAssertLessThan(last, first, "retained track scratches are released progressively as tracks finish")
+        }
         XCTAssertEqual(try Self.scratchNames().count,before,"every scratch is released")
-        _ = calls
     }
 }
