@@ -94,6 +94,7 @@ import Observation
     func search(
         turns: [MeetingPresentation.Turn],
         liveSegments: [LiveTranscriptSegment] = [],
+        usePublishedTurns: Bool = true,
         meeting: LibraryMeeting,
         language: ZirmetoLanguage,
         locale: Locale
@@ -136,7 +137,12 @@ import Observation
             return
         }
 
-        if turns.isEmpty && !liveSegments.isEmpty {
+        let effectiveTurns = usePublishedTurns ? turns : []
+        if LiveTranscriptFind.searchSource(
+            publishedTurnsReady: usePublishedTurns,
+            hasPublishedTurns: !turns.isEmpty,
+            hasLiveSegments: !liveSegments.isEmpty
+        ) == .live {
             let task = Task.detached {
                 try LiveTranscriptFind.search(
                     segments: liveSegments,
@@ -177,17 +183,17 @@ import Observation
 
         let task = Task.detached {
             let fallback = LibraryLocalization.shared.text("common.speaker.unnamed", ["n": "1"], language: language, locale: locale)
-            let names = Dictionary(uniqueKeysWithValues: Set(turns.map(\.speaker)).map { id in
+            let names = Dictionary(uniqueKeysWithValues: Set(effectiveTurns.map(\.speaker)).map { id in
                 (id, meeting.speaker(for: id)?.displayName(language: language, locale: locale) ?? fallback)
             })
             let backgroundIDs = meeting.backgroundSpeakerIDs
-            let paragraphs = try TranscriptFind.paragraphs(in: turns, names: names, background: backgroundIDs, locale: locale, language: language)
+            let paragraphs = try TranscriptFind.paragraphs(in: effectiveTurns, names: names, background: backgroundIDs, locale: locale, language: language)
             let found = try TranscriptFind.matches(in: paragraphs, query: requestedQuery, locale: locale)
             try Task.checkCancellation()
             let transition = LiveTranscriptFind.resolvePublishedSelection(
                 matches: found,
                 paragraphs: paragraphs,
-                turns: turns,
+                turns: effectiveTurns,
                 previousTurnSelection: previousTurnSelection,
                 previousLiveSelection: previousLiveSelection,
                 isSameQueryRefresh: isSameQueryRefresh,
@@ -219,7 +225,7 @@ import Observation
                     LiveTranscriptFind.resolvePublishedSelection(
                         matches: matchesSnapshot,
                         paragraphs: paragraphsSnapshot,
-                        turns: turns,
+                        turns: effectiveTurns,
                         previousTurnSelection: latestTurn,
                         previousLiveSelection: latestLive,
                         isSameQueryRefresh: isSameQueryRefresh,

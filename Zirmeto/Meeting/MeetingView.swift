@@ -52,7 +52,8 @@ struct MeetingView: View {
         liveTransition.publishedTurnsReadyForHandover(
             turns: model.turns,
             hasPublishedEntries: !model.displayEntries.isEmpty,
-            isTranscribing: isTranscribing
+            isTranscribing: isTranscribing,
+            preparingTurns: model.preparingTurns
         )
     }
     private var activeLiveSnapshot: LiveTranscriptSnapshot {
@@ -549,6 +550,9 @@ struct MeetingView: View {
             .onChange(of: model.turnsRevision) { _, _ in
                 attemptLiveToPublishedHandover()
             }
+            .onChange(of: model.preparingTurns) { _, _ in
+                attemptLiveToPublishedHandover()
+            }
             .onChange(of: isTranscribing) { _, _ in
                 attemptLiveToPublishedHandover()
             }
@@ -560,7 +564,8 @@ struct MeetingView: View {
             turns: model.turns,
             visibleTurns: visibleTurns,
             background: meeting.backgroundSpeakerIDs,
-            isTranscribing: isTranscribing
+            isTranscribing: isTranscribing,
+            preparingTurns: model.preparingTurns
         ) {
             Task { @MainActor in
                 await Task.yield()
@@ -732,6 +737,7 @@ struct MeetingView: View {
             if !Task.isCancelled { sourceProblem = problem }
         }
         .task(id: FindRequest(query: model.find.query, revision: model.turnsRevision,
+                              publishedTurnsReady: publishedTurnsReadyForDisplay,
                               liveSnapshot: effectiveLiveSnapshotIdentity,
                               language: UXText.language.rawValue, locale: UXText.locale.identifier,
                               names: meeting.speakerDisplayNames, mergedInto: meeting.mergedInto,
@@ -739,6 +745,7 @@ struct MeetingView: View {
             await model.find.search(
                 turns: model.turns,
                 liveSegments: activeLiveSnapshot.segments,
+                usePublishedTurns: publishedTurnsReadyForDisplay,
                 meeting: meeting,
                 language: UXText.language,
                 locale: UXText.locale
@@ -811,6 +818,7 @@ struct MeetingView: View {
     private struct FindRequest: Hashable {
         let query: String
         let revision: Int
+        let publishedTurnsReady: Bool
         let liveSnapshot: LiveTranscriptTransition.SnapshotIdentity
         let language: String
         let locale: String

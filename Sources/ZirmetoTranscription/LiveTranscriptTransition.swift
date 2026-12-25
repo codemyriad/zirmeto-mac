@@ -136,17 +136,23 @@ public struct LiveTranscriptTransition: Equatable, Sendable {
 
     /// Returns `true` when `turns` are ready to replace any retained live snapshot:
     /// - If no live snapshot is retained, published entries are immediately ready.
-    /// - If transcription has finished (`!isTranscribing`), always hand over (falling back to nearest turn).
+    /// - While final turns are still preparing asynchronously (`preparingTurns`), defer terminal
+    ///   handover so stale partial turns do not consume the reader's anchor (D130 review).
+    /// - If transcription has finished (`!isTranscribing`) and turns are no longer preparing,
+    ///   hand over (falling back to nearest turn).
     /// - While `isTranscribing`, defer handover until published turns actually reach the reader's
     ///   `anchorTimestampMs` so reading minute 45 is not jumped back to minute 2 (D130 review).
     public func publishedTurnsReadyForHandover(
         turns: [MeetingPresentation.Turn],
         hasPublishedEntries: Bool,
-        isTranscribing: Bool
+        isTranscribing: Bool,
+        preparingTurns: Bool = false
     ) -> Bool {
         guard hasPublishedEntries else { return false }
         guard retainedSnapshot != nil else { return true }
-        guard isTranscribing else { return true }
+        if !isTranscribing {
+            return !preparingTurns
+        }
         guard let anchor = anchorTimestampMs else { return true }
         let maxPublishedEndMs = turns.reduce(Int64.min) { currentMax, turn in
             max(currentMax, turn.items.last?.endMs ?? turn.startMs)
@@ -155,16 +161,19 @@ public struct LiveTranscriptTransition: Equatable, Sendable {
     }
 
     /// Consumes the retained live snapshot once published turns cover the reader's anchor
-    /// (or on terminal completion when `!isTranscribing`) and returns the published turn ID
-    /// that best matches the reader's timestamp anchor (if any).
+    /// (or on terminal completion when `!isTranscribing && !preparingTurns`) and returns the
+    /// published turn ID that best matches the reader's timestamp anchor (if any).
     public mutating func consumeAnchorForPublishedTurns(
         turns: [MeetingPresentation.Turn],
         visibleTurns: [MeetingPresentation.Turn],
         background: Set<String>,
-        isTranscribing: Bool = false
+        isTranscribing: Bool = false,
+        preparingTurns: Bool = false
     ) -> Int? {
         guard retainedSnapshot != nil, !visibleTurns.isEmpty else { return nil }
-        if isTranscribing, let anchor = anchorTimestampMs {
+        if !isTranscribing {
+            guard !preparingTurns else { return nil }
+        } else if let anchor = anchorTimestampMs {
             let maxPublishedEndMs = turns.reduce(Int64.min) { currentMax, turn in
                 max(currentMax, turn.items.last?.endMs ?? turn.startMs)
             }
@@ -236,6 +245,25 @@ public enum ActiveTranscriptTail: Equatable, Hashable, Sendable {
 /// out-of-order arrivals never shift selection to different speech and same-query refreshes
 /// do not pull readers back to a previous match (D130, BUG-CLASSES #1, #9).
 public enum LiveTranscriptFind {
+    public enum SearchSource: Equatable, Sendable {
+        case live
+        case published
+    }
+
+    /// Selects whether Find should search live segments or published turns so Find always
+    /// targets the transcript currently displayed on screen, including while handover is
+    /// deferred across partial publications (D130 review).
+    public static func searchSource(
+        publishedTurnsReady: Bool,
+        hasPublishedTurns: Bool,
+        hasLiveSegments: Bool
+    ) -> SearchSource {
+        if (!publishedTurnsReady || !hasPublishedTurns) && hasLiveSegments {
+            return .live
+        }
+        return .published
+    }
+
     public struct Match: Equatable, Hashable, Sendable {
         public let segmentID: String
         public let range: NSRange

@@ -1787,4 +1787,193 @@ struct LiveTranscriptionTests {
         ))
         #expect(ActiveTranscriptTail.shouldShowFollowPill(tail: partial2, followingLive: followingLiveAfterJump))
     }
+
+    @Test func findUsesLiveSourceAcrossDeferredPartialPublicationsUntilHandover() throws {
+        let locale = Locale(identifier: "en_US")
+        let min45: Int64 = 45 * 60_000
+        let liveSegs = [
+            LiveTranscriptSegment(key: "s1", trackId: "mic", startMs: 60_000, endMs: 120_000, text: "Minute one budget check"),
+            LiveTranscriptSegment(key: "s2", trackId: "mic", startMs: min45, endMs: min45 + 10_000, text: "Minute forty-five budget signoff"),
+            LiveTranscriptSegment(key: "s3", trackId: "mic", startMs: 50 * 60_000, endMs: 50 * 60_000 + 8_000, text: "Minute fifty budget wrap-up"),
+        ]
+        let liveSnapshot = LiveTranscriptSnapshot(revision: 3, segments: liveSegs, speakers: [:])
+
+        var transition = LiveTranscriptTransition()
+        transition.update(
+            meetingKey: "meeting-find-deferred",
+            liveSnapshot: liveSnapshot,
+            hasPublishedEntries: false,
+            isLiveOrPreparing: true,
+            followingLive: false,
+            topVisibleTimestampMs: min45
+        )
+
+        // Initial Find on live transcript selects the minute-45 match.
+        let initialLive = try LiveTranscriptFind.search(
+            segments: liveSegs,
+            query: "budget",
+            locale: locale,
+            previousSelection: nil,
+            isSameQueryRefresh: false
+        )
+        #expect(initialLive.matches.count == 3)
+        let min45LiveMatch = initialLive.matches[1]
+        #expect(min45LiveMatch.segmentID == "mic:s2")
+
+        // Partial publication 1 (0–2 min) arrives while still transcribing: handover is deferred,
+        // so Find MUST stay on the live source and preserve matches in minute 45 and minute 50.
+        let partial1Turns = MeetingPresentation.turns([
+            .init(speaker: "sp1", startMs: 60_000, endMs: 120_000, text: "Minute one budget check."),
+        ], gaps: [:], endsBoundedByAudio: false)
+        let ready1 = transition.publishedTurnsReadyForHandover(
+            turns: partial1Turns,
+            hasPublishedEntries: true,
+            isTranscribing: true
+        )
+        #expect(!ready1)
+        let source1 = LiveTranscriptFind.searchSource(
+            publishedTurnsReady: ready1,
+            hasPublishedTurns: !partial1Turns.isEmpty,
+            hasLiveSegments: !liveSegs.isEmpty
+        )
+        #expect(source1 == .live)
+        let refreshedLive1 = try LiveTranscriptFind.search(
+            segments: liveSegs,
+            query: "budget",
+            locale: locale,
+            previousSelection: min45LiveMatch,
+            isSameQueryRefresh: true
+        )
+        #expect(refreshedLive1.matches.count == 3)
+        #expect(refreshedLive1.selected == min45LiveMatch)
+
+        // Partial publication 2 (0–10 min) still does not cover minute 45: Find remains on live.
+        let partial2Turns = MeetingPresentation.turns([
+            .init(speaker: "sp1", startMs: 60_000, endMs: 120_000, text: "Minute one budget check."),
+            .init(speaker: "sp2", startMs: 10 * 60_000, endMs: 10 * 60_000 + 5_000, text: "Minute ten update."),
+        ], gaps: [:], endsBoundedByAudio: false)
+        let ready2 = transition.publishedTurnsReadyForHandover(
+            turns: partial2Turns,
+            hasPublishedEntries: true,
+            isTranscribing: true
+        )
+        #expect(!ready2)
+        #expect(LiveTranscriptFind.searchSource(
+            publishedTurnsReady: ready2,
+            hasPublishedTurns: !partial2Turns.isEmpty,
+            hasLiveSegments: !liveSegs.isEmpty
+        ) == .live)
+
+        // Partial publication 3 (0–50 min) covers minute 45: handover becomes ready and Find
+        // switches to published turns, preserving the minute-45 selection across handover.
+        let partial3Turns = MeetingPresentation.turns([
+            .init(speaker: "sp1", startMs: 60_000, endMs: 120_000, text: "Minute one budget check."),
+            .init(speaker: "sp1", startMs: min45 - 200, endMs: min45 + 10_200, text: "Minute forty-five budget signoff."),
+            .init(speaker: "sp1", startMs: 50 * 60_000, endMs: 50 * 60_000 + 8_000, text: "Minute fifty budget wrap-up."),
+        ], gaps: [:], endsBoundedByAudio: false)
+        let ready3 = transition.publishedTurnsReadyForHandover(
+            turns: partial3Turns,
+            hasPublishedEntries: true,
+            isTranscribing: true
+        )
+        #expect(ready3)
+        #expect(LiveTranscriptFind.searchSource(
+            publishedTurnsReady: ready3,
+            hasPublishedTurns: !partial3Turns.isEmpty,
+            hasLiveSegments: !liveSegs.isEmpty
+        ) == .published)
+
+        let paragraphs = try TranscriptFind.paragraphs(
+            in: partial3Turns,
+            names: ["sp1": "Speaker 1"],
+            background: [],
+            locale: locale,
+            language: .en
+        )
+        let publishedMatches = try TranscriptFind.matches(in: paragraphs, query: "budget", locale: locale)
+        let resolved = LiveTranscriptFind.resolvePublishedSelection(
+            matches: publishedMatches,
+            paragraphs: paragraphs,
+            turns: partial3Turns,
+            previousTurnSelection: nil,
+            previousLiveSelection: min45LiveMatch,
+            isSameQueryRefresh: true,
+            locale: locale
+        )
+        #expect(resolved.selectedIndex == 1)
+        #expect(resolved.selected?.paragraph == partial3Turns[1].id)
+        #expect(!resolved.shouldNavigate)
+    }
+
+    @Test func transitionDefersTerminalHandoverWhileFinalTurnsArePreparing() {
+        let min45: Int64 = 45 * 60_000
+        let liveSegs = [
+            LiveTranscriptSegment(key: "s1", trackId: "mic", startMs: 60_000, endMs: 120_000, text: "Minute one"),
+            LiveTranscriptSegment(key: "s2", trackId: "mic", startMs: min45, endMs: min45 + 10_000, text: "Minute forty-five decision"),
+            LiveTranscriptSegment(key: "s3", trackId: "mic", startMs: 50 * 60_000, endMs: 50 * 60_000 + 8_000, text: "Minute fifty wrap-up"),
+        ]
+        let liveSnapshot = LiveTranscriptSnapshot(revision: 3, segments: liveSegs, speakers: [:])
+
+        var transition = LiveTranscriptTransition()
+        transition.update(
+            meetingKey: "meeting-terminal-prep",
+            liveSnapshot: liveSnapshot,
+            hasPublishedEntries: false,
+            isLiveOrPreparing: true,
+            followingLive: false,
+            topVisibleTimestampMs: min45
+        )
+
+        // Stale partial turns (0–2 min) are in the model when transcription completes (`isTranscribing = false`),
+        // while the final 0–50 min turns are still preparing asynchronously (`preparingTurns = true`).
+        let stalePartialTurns = MeetingPresentation.turns([
+            .init(speaker: "sp1", startMs: 10_000, endMs: 60_000, text: "Minute one."),
+            .init(speaker: "sp2", startMs: 65_000, endMs: 120_000, text: "Minute two."),
+        ], gaps: [:], endsBoundedByAudio: false)
+        let staleVisible = MeetingPresentation.foregroundTurns(in: stalePartialTurns, background: [])
+
+        // Must NOT hand over or consume the minute-45 anchor against stale partial turns while preparing!
+        #expect(!transition.publishedTurnsReadyForHandover(
+            turns: stalePartialTurns,
+            hasPublishedEntries: true,
+            isTranscribing: false,
+            preparingTurns: true
+        ))
+        let premature = transition.consumeAnchorForPublishedTurns(
+            turns: stalePartialTurns,
+            visibleTurns: staleVisible,
+            background: [],
+            isTranscribing: false,
+            preparingTurns: true
+        )
+        #expect(premature == nil)
+        #expect(transition.retainedSnapshot != nil)
+        #expect(transition.anchorTimestampMs == min45)
+
+        // Once final 0–50 min turns finish preparing (`preparingTurns = false`), terminal handover
+        // retries and restores the reader to the minute-45 turn.
+        let finalTurns = MeetingPresentation.turns([
+            .init(speaker: "sp1", startMs: 10_000, endMs: 60_000, text: "Minute one."),
+            .init(speaker: "sp2", startMs: 65_000, endMs: 120_000, text: "Minute two."),
+            .init(speaker: "sp1", startMs: min45 - 500, endMs: min45 + 10_500, text: "Minute forty-five decision."),
+            .init(speaker: "sp2", startMs: 50 * 60_000, endMs: 50 * 60_000 + 8_000, text: "Minute fifty wrap-up."),
+        ], gaps: [:], endsBoundedByAudio: false)
+        let finalVisible = MeetingPresentation.foregroundTurns(in: finalTurns, background: [])
+
+        #expect(transition.publishedTurnsReadyForHandover(
+            turns: finalTurns,
+            hasPublishedEntries: true,
+            isTranscribing: false,
+            preparingTurns: false
+        ))
+        let restored = transition.consumeAnchorForPublishedTurns(
+            turns: finalTurns,
+            visibleTurns: finalVisible,
+            background: [],
+            isTranscribing: false,
+            preparingTurns: false
+        )
+        #expect(restored == finalTurns[2].id)
+        #expect(transition.retainedSnapshot == nil)
+    }
 }
