@@ -17,6 +17,7 @@ struct Request: Decodable {
     let you: String?
     let others: String?
     let uiLanguage: String?
+    let initialETA: Double?
     let sheddingLevel: Int?
     let diarizationModel: String?
     let voiceModel: String?
@@ -186,6 +187,7 @@ do {
                     directory: meetingURL,
                     engine: engine,
                     detector: detector,
+                    initialETA: request.initialETA ?? TranscriptionSpeedStore.defaultInitialETA(for: "whistle", hasDiarization: activeDiarization != nil),
                     me: request.me ?? "Me",
                     others: request.others ?? "The others",
                     uiLanguage: request.uiLanguage.flatMap(ZirmetoLanguage.init(rawValue:)) ?? .system,
