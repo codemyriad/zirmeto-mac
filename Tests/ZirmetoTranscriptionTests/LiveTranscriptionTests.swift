@@ -1765,27 +1765,54 @@ struct LiveTranscriptionTests {
     @Test func activeTranscriptFollowDoesNotCompeteWithPlaybackOrExplicitNavigation() {
         let partial1 = ActiveTranscriptTail.publishedEntry("turn-0", revision: 1)
         let partial2 = ActiveTranscriptTail.publishedEntry("turn-1", revision: 2)
+        let partial3 = ActiveTranscriptTail.publishedEntry("turn-2", revision: 3)
 
-        // While playing an earlier passage during transcription, tail updates do NOT auto-scroll.
+        // Starting playback disengages live following (`followingLive = false`):
+        // tail updates do NOT auto-scroll, playback turn changes follow the playhead,
+        // and the Follow live pill is shown.
+        var followingLive = false
         #expect(!ActiveTranscriptTail.shouldAutoScroll(
             from: partial1,
             to: partial2,
-            followingLive: true,
-            findVisible: false,
-            isPlaying: true
+            followingLive: followingLive,
+            findVisible: false
         ))
+        #expect(ActiveTranscriptTail.shouldFollowPlayback(tail: partial2, followingLive: followingLive))
+        #expect(ActiveTranscriptTail.shouldShowFollowPill(tail: partial2, followingLive: followingLive))
 
-        // After explicit navigation/seek disengages followingLive, subsequent partial updates
-        // do NOT auto-scroll back to the tail, and Follow live pill stays available.
-        let followingLiveAfterJump = false
-        #expect(!ActiveTranscriptTail.shouldAutoScroll(
+        // Explicitly activating Follow live while playback continues (`followingLive = true`):
+        // takes precedence over playback scrolling across multiple playback turns and multiple
+        // transcript updates, keeping the tail followed and suppressing playhead snap-back.
+        followingLive = true
+        #expect(!ActiveTranscriptTail.shouldShowFollowPill(tail: partial2, followingLive: followingLive))
+        #expect(!ActiveTranscriptTail.shouldFollowPlayback(tail: partial2, followingLive: followingLive))
+        #expect(ActiveTranscriptTail.shouldAutoScroll(
             from: partial1,
             to: partial2,
-            followingLive: followingLiveAfterJump,
-            findVisible: false,
-            isPlaying: false
+            followingLive: followingLive,
+            findVisible: false
         ))
-        #expect(ActiveTranscriptTail.shouldShowFollowPill(tail: partial2, followingLive: followingLiveAfterJump))
+        // Another playback turn change still does not pull away from the live tail, and the next
+        // transcript update continues to auto-scroll to the tail.
+        #expect(!ActiveTranscriptTail.shouldFollowPlayback(tail: partial3, followingLive: followingLive))
+        #expect(ActiveTranscriptTail.shouldAutoScroll(
+            from: partial2,
+            to: partial3,
+            followingLive: followingLive,
+            findVisible: false
+        ))
+
+        // User seeks or switches back to playback following (`followingLive = false`):
+        // playback scrolling resumes, live updates stop stealing scroll, and Follow live pill returns.
+        followingLive = false
+        #expect(ActiveTranscriptTail.shouldFollowPlayback(tail: partial3, followingLive: followingLive))
+        #expect(!ActiveTranscriptTail.shouldAutoScroll(
+            from: partial2,
+            to: partial3,
+            followingLive: followingLive,
+            findVisible: false
+        ))
+        #expect(ActiveTranscriptTail.shouldShowFollowPill(tail: partial3, followingLive: followingLive))
     }
 
     @Test func findUsesLiveSourceAcrossDeferredPartialPublicationsUntilHandover() throws {
@@ -1978,5 +2005,147 @@ struct LiveTranscriptionTests {
         )
         #expect(restored == finalTurns[2].id)
         #expect(transition.retainedSnapshot == nil)
+    }
+
+    @Test func scrollingBackwardIntoCoveredPartialRangeTriggersAtomicHandover() {
+        let min1: Int64 = 60_000
+        let min45: Int64 = 45 * 60_000
+        let min50: Int64 = 50 * 60_000
+        let liveSegs = [
+            LiveTranscriptSegment(key: "s1", trackId: "mic", startMs: min1, endMs: min1 + 15_000, text: "Minute one intro"),
+            LiveTranscriptSegment(key: "s2", trackId: "mic", startMs: min45, endMs: min45 + 10_000, text: "Minute forty-five decision"),
+            LiveTranscriptSegment(key: "s3", trackId: "mic", startMs: min50, endMs: min50 + 8_000, text: "Minute fifty wrap-up"),
+        ]
+        let liveSnapshot = LiveTranscriptSnapshot(revision: 3, segments: liveSegs, speakers: [:])
+
+        let partialTurns = MeetingPresentation.turns([
+            .init(speaker: "sp1", startMs: 10_000, endMs: 50_000, text: "Opening."),
+            .init(speaker: "sp2", startMs: min1, endMs: min1 + 15_000, text: "Minute one intro."),
+            .init(speaker: "sp1", startMs: 100_000, endMs: 120_000, text: "Minute two."),
+        ], gaps: [:], endsBoundedByAudio: false)
+        let partialVisible = MeetingPresentation.foregroundTurns(in: partialTurns, background: [])
+
+        var transition = LiveTranscriptTransition()
+        // Live transcript is displayed first while reader is at minute 45 (before partial turns exist).
+        transition.update(
+            meetingKey: "meeting-scroll-back",
+            liveSnapshot: liveSnapshot,
+            hasPublishedEntries: false,
+            isLiveOrPreparing: true,
+            followingLive: false,
+            topVisibleTimestampMs: min45
+        )
+        #expect(transition.retainedSnapshot != nil)
+
+        // Now 0–2 min partial turns arrive while reader is still at minute 45: handover stays deferred.
+        let deferred = transition.updateAndAttemptHandover(
+            meetingKey: "meeting-scroll-back",
+            liveSnapshot: liveSnapshot,
+            turns: partialTurns,
+            visibleTurns: partialVisible,
+            hasPublishedEntries: true,
+            background: [],
+            isLiveOrPreparing: true,
+            isTranscribing: true,
+            preparingTurns: false,
+            followingLive: false,
+            topVisibleTimestampMs: min45
+        )
+        #expect(deferred == nil)
+        #expect(transition.retainedSnapshot != nil)
+        #expect(!transition.publishedTurnsReadyForHandover(
+            turns: partialTurns,
+            hasPublishedEntries: true,
+            isTranscribing: true,
+            preparingTurns: false
+        ))
+
+        // Reader scrolls backward to minute 1 (which IS covered by the 0–2 min partial turns):
+        // handover must trigger atomically in the same update and return the minute-1 turn ID!
+        let handedOverTurnID = transition.updateAndAttemptHandover(
+            meetingKey: "meeting-scroll-back",
+            liveSnapshot: liveSnapshot,
+            turns: partialTurns,
+            visibleTurns: partialVisible,
+            hasPublishedEntries: true,
+            background: [],
+            isLiveOrPreparing: true,
+            isTranscribing: true,
+            preparingTurns: false,
+            followingLive: false,
+            topVisibleTimestampMs: min1
+        )
+        #expect(handedOverTurnID == partialTurns[1].id)
+        #expect(transition.retainedSnapshot == nil)
+        #expect(transition.publishedTurnsReadyForHandover(
+            turns: partialTurns,
+            hasPublishedEntries: true,
+            isTranscribing: true,
+            preparingTurns: false
+        ))
+    }
+
+    @Test func markedMomentPreviewAndRevealUseLiveSourceWhileHandoverIsDeferred() {
+        let min45: Int64 = 45 * 60_000
+        let min50: Int64 = 50 * 60_000
+        let liveSegs = [
+            LiveTranscriptSegment(key: "s1", trackId: "mic", startMs: 60_000, endMs: 120_000, text: "Minute one opening"),
+            LiveTranscriptSegment(key: "s2", trackId: "mic", startMs: min45, endMs: min45 + 10_000, text: "Minute forty-five launch vote"),
+            LiveTranscriptSegment(key: "s3", trackId: "mic", startMs: min50, endMs: min50 + 8_000, text: "Minute fifty closing"),
+        ]
+        let liveSnapshot = LiveTranscriptSnapshot(revision: 3, segments: liveSegs, speakers: [:])
+
+        var transition = LiveTranscriptTransition()
+        transition.update(
+            meetingKey: "meeting-moment-deferred",
+            liveSnapshot: liveSnapshot,
+            hasPublishedEntries: false,
+            isLiveOrPreparing: true,
+            followingLive: false,
+            topVisibleTimestampMs: min45
+        )
+
+        // Partial published turns only cover 0–2 min; handover is deferred.
+        let partialTurns = MeetingPresentation.turns([
+            .init(speaker: "sp1", startMs: 60_000, endMs: 120_000, text: "Minute one opening."),
+        ], gaps: [:], endsBoundedByAudio: false)
+        let readyPartial = transition.publishedTurnsReadyForHandover(
+            turns: partialTurns,
+            hasPublishedEntries: true,
+            isTranscribing: true,
+            preparingTurns: false
+        )
+        #expect(!readyPartial)
+        #expect(LiveTranscriptFind.searchSource(
+            publishedTurnsReady: readyPartial,
+            hasPublishedTurns: !partialTurns.isEmpty,
+            hasLiveSegments: !liveSnapshot.segments.isEmpty
+        ) == .live)
+
+        // A minute-45 bookmark resolves its preview and covering row from the live snapshot
+        // (minute-45 speech), NOT from the 0–2 min partial published turns.
+        let bookmarkMs: Int64 = min45 + 3_000
+        let coveringLive = liveSnapshot.coveringSegment(at: bookmarkMs)
+        #expect(coveringLive?.id == "mic:s2")
+        #expect(coveringLive?.text == "Minute forty-five launch vote")
+
+        // Once 0–50 min published turns arrive, handover becomes ready and moments switch to published.
+        let fullTurns = MeetingPresentation.turns([
+            .init(speaker: "sp1", startMs: 60_000, endMs: 120_000, text: "Minute one opening."),
+            .init(speaker: "sp1", startMs: min45 - 500, endMs: min45 + 10_500, text: "Minute forty-five launch vote."),
+            .init(speaker: "sp1", startMs: min50, endMs: min50 + 8_000, text: "Minute fifty closing."),
+        ], gaps: [:], endsBoundedByAudio: false)
+        let readyFull = transition.publishedTurnsReadyForHandover(
+            turns: fullTurns,
+            hasPublishedEntries: true,
+            isTranscribing: true,
+            preparingTurns: false
+        )
+        #expect(readyFull)
+        #expect(LiveTranscriptFind.searchSource(
+            publishedTurnsReady: readyFull,
+            hasPublishedTurns: !fullTurns.isEmpty,
+            hasLiveSegments: !liveSnapshot.segments.isEmpty
+        ) == .published)
     }
 }

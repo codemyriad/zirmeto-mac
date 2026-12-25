@@ -111,6 +111,7 @@ import Observation
     var compactHeaderProgress: CGFloat = 0
     private(set) var turnsRevision = 0
     private(set) var turnsDisplayRevision = 0
+    private(set) var seekRevision = 0
     private(set) var preparingTurns = false
     var revealPositionMs: Int64?
     var revealTurnID: Int?
@@ -474,12 +475,14 @@ import Observation
     }
     func seek(_ ms: Int) {
         speakerSample.cancel()
+        seekRevision &+= 1
         let ms = max(0, min(durationMs, ms))
         if frozen { fixturePosition = ms; return }
         audio.seek(playbackMeeting,toMs:Double(ms))
     }
     func playFrom(_ ms: Int) {
         speakerSample.cancel()
+        seekRevision &+= 1
         let ms = max(0,min(durationMs,ms))
         if frozen { fixturePosition = ms; fixturePlaying = true; return }
         PlayerController.pauseActive()
@@ -508,7 +511,8 @@ import Observation
         !LibraryMoveCoordinator.shared.busy && !LibraryStore.shared.offline && LibraryLocationModel.shared.available
     }
     func refreshMomentPreviews(
-        liveSnapshot: LiveTranscriptSnapshot = .empty
+        liveSnapshot: LiveTranscriptSnapshot = .empty,
+        usePublishedTurns: Bool = true
     ) async {
         let moments = meeting.moments
         guard !moments.isEmpty else {
@@ -520,9 +524,15 @@ import Observation
         let names = Dictionary(uniqueKeysWithValues: meeting.speakers.map {
             ($0.id, $0.displayName(language: UXText.language, locale: UXText.locale))
         })
+        let searchSource = LiveTranscriptFind.searchSource(
+            publishedTurnsReady: usePublishedTurns,
+            hasPublishedTurns: !turns.isEmpty,
+            hasLiveSegments: !liveSnapshot.segments.isEmpty
+        )
+        let effectiveTurns = usePublishedTurns ? turns : []
         let built = await Task.detached(priority: .userInitiated) {
-            if !turns.isEmpty {
-                let index = MeetingMoments.PreviewIndex(turns: turns, names: names, excluding: background)
+            if searchSource == .published && !effectiveTurns.isEmpty {
+                let index = MeetingMoments.PreviewIndex(turns: effectiveTurns, names: names, excluding: background)
                 var result: [String: MomentPreview] = [:]
                 result.reserveCapacity(moments.count)
                 for moment in moments {

@@ -273,6 +273,7 @@ struct MeetingView: View {
     private var followLivePill: some View {
         Button {
             followingLive = true
+            model.handScrolledTranscript()
             switch observedTranscriptTail {
             case .liveSegment:
                 scrollToLiveID("live-transcript-tail", anchor: .bottom, animated: !reduceMotion)
@@ -525,8 +526,7 @@ struct MeetingView: View {
                     from: previousTail,
                     to: tail,
                     followingLive: followingLive,
-                    findVisible: model.find.visible,
-                    isPlaying: model.isPlaying
+                    findVisible: model.find.visible
                 ), let tail else { return }
                 switch tail {
                 case .liveSegment:
@@ -546,6 +546,9 @@ struct MeetingView: View {
             }
             .onChange(of: visibleLiveTimestamps) { _, _ in
                 if !followingLive { syncLiveTransition() }
+            }
+            .onChange(of: publishedTurnsReadyForDisplay) { _, ready in
+                if ready { attemptLiveToPublishedHandover() }
             }
             .onChange(of: model.turnsRevision) { _, _ in
                 attemptLiveToPublishedHandover()
@@ -567,10 +570,14 @@ struct MeetingView: View {
             isTranscribing: isTranscribing,
             preparingTurns: model.preparingTurns
         ) {
-            Task { @MainActor in
-                await Task.yield()
-                scrollToTurn(targetTurnID, anchor: .top)
-            }
+            scheduleHandoverScroll(to: targetTurnID)
+        }
+    }
+
+    private func scheduleHandoverScroll(to targetTurnID: Int) {
+        Task { @MainActor in
+            await Task.yield()
+            scrollToTurn(targetTurnID, anchor: .top)
         }
     }
 
@@ -589,14 +596,21 @@ struct MeetingView: View {
                 case .liveSegment(let segmentID):
                     if let targetMatch = model.find.selectedLiveMatch, targetMatch.segmentID == segmentID {
                         liveTransition.recordReadingAnchor(timestampMs: targetMatch.startMs)
+                        attemptLiveToPublishedHandover()
                     }
-                    scrollToLiveID(segmentID, anchor: .center)
+                    if !publishedTurnsReadyForDisplay {
+                        scrollToLiveID(segmentID, anchor: .center)
+                    }
                 }
             }
             .onChange(of: model.isPlaying) { _, playing in
                 if playing { followingLive = false }
             }
+            .onChange(of: model.seekRevision) { _, _ in
+                followingLive = false
+            }
             .task(id: RevealRequest(tab: model.tab, revision: model.turnsRevision,
+                                    publishedTurnsReady: publishedTurnsReadyForDisplay,
                                     turn: model.revealTurnID, position: model.revealPositionMs)) {
                 guard model.tab == .transcript else { return }
                 // A tab switch inserts lazy transcript rows; reveal only after they mount.
@@ -604,21 +618,26 @@ struct MeetingView: View {
                 guard !Task.isCancelled else { return }
                 if model.revealTurnID != nil || model.revealPositionMs != nil {
                     revealSearchHit()
-                } else if let turn = model.listeningHost {
+                } else if publishedTurnsReadyForDisplay,
+                          ActiveTranscriptTail.shouldFollowPlayback(tail: observedTranscriptTail, followingLive: followingLive),
+                          let turn = model.listeningHost {
                     scrollToTurn(turn)
                 }
             }
             .onChange(of: model.followRevision) { _, _ in
-                if let host = model.listeningHost {
+                followingLive = false
+                if publishedTurnsReadyForDisplay, let host = model.listeningHost {
                     scrollToTurn(host, animated: !reduceMotion)
                 }
             }
             .onChange(of: model.listen.turn?.index) { _, _ in
+                guard ActiveTranscriptTail.shouldFollowPlayback(tail: observedTranscriptTail, followingLive: followingLive) else { return }
                 if model.canFollowTranscript, let host = model.listeningHost {
                     scrollToTurn(host, animated: !reduceMotion)
                 }
             }
             .onChange(of: currentTurn) { _, turn in
+                guard ActiveTranscriptTail.shouldFollowPlayback(tail: observedTranscriptTail, followingLive: followingLive) else { return }
                 if model.canFollowTranscript, let turn = model.transcriptListening.followHost(forReading: turn, listeningTo: model.listen.turn?.index) {
                     scrollToTurn(turn, animated: !reduceMotion)
                 }
@@ -752,10 +771,14 @@ struct MeetingView: View {
             )
         }
         .task(id: MomentPreviewRequest(moments: meeting.moments, revision: model.turnsRevision,
+                                       publishedTurnsReady: publishedTurnsReadyForDisplay,
                                        liveSnapshot: effectiveLiveSnapshotIdentity,
                                        language: UXText.language.rawValue, locale: UXText.locale.identifier,
                                        names: meeting.speakerDisplayNames, background: meeting.backgroundSpeakerIDs)) {
-            await model.refreshMomentPreviews(liveSnapshot: activeLiveSnapshot)
+            await model.refreshMomentPreviews(
+                liveSnapshot: activeLiveSnapshot,
+                usePublishedTurns: publishedTurnsReadyForDisplay
+            )
         }
         .onChange(of: meeting.title) { _, _ in recordingModel?.update(meeting) }
         .onChange(of: meeting.state.lifecycle) { _, _ in
@@ -790,17 +813,38 @@ struct MeetingView: View {
         }
     }
     private func syncLiveTransition() {
-        liveTransition.update(
+        if let targetTurnID = liveTransition.updateAndAttemptHandover(
             meetingKey: meeting.libraryKey,
             liveSnapshot: currentLiveSnapshot,
-            hasPublishedEntries: publishedTurnsReadyForDisplay,
+            turns: model.turns,
+            visibleTurns: visibleTurns,
+            hasPublishedEntries: !model.displayEntries.isEmpty,
+            background: meeting.backgroundSpeakerIDs,
             isLiveOrPreparing: isLiveOrAwaitingPublishedTurns,
+            isTranscribing: isTranscribing,
+            preparingTurns: model.preparingTurns,
             followingLive: followingLive,
             topVisibleTimestampMs: visibleLiveTimestamps.values.min()
-        )
+        ) {
+            scheduleHandoverScroll(to: targetTurnID)
+        }
     }
     private func revealSearchHit() {
         guard model.tab == .transcript else { return }
+        if !publishedTurnsReadyForDisplay {
+            if let positionMs = model.revealPositionMs,
+               let liveSeg = activeLiveSnapshot.coveringSegment(at: positionMs) {
+                followingLive = false
+                liveTransition.recordReadingAnchor(timestampMs: liveSeg.startMs)
+                model.revealTurnID = nil
+                model.revealPositionMs = nil
+                attemptLiveToPublishedHandover()
+                if !publishedTurnsReadyForDisplay {
+                    scrollToLiveID(liveSeg.id, anchor: .center)
+                }
+            }
+            return
+        }
         let exact = model.revealTurnID.flatMap { id in visibleTurns.first { $0.id == id } }
         let fallbackID = model.revealPositionMs.flatMap { MeetingPresentation.readingTurn(at: $0, in: model.turns, background: meeting.backgroundSpeakerIDs) }
         let fallback = fallbackID.flatMap { id in visibleTurns.first { $0.id == id } }
@@ -812,6 +856,7 @@ struct MeetingView: View {
     private struct RevealRequest: Equatable {
         let tab: MeetingDetailModel.Tab
         let revision: Int
+        let publishedTurnsReady: Bool
         let turn: Int?
         let position: Int64?
     }
@@ -829,6 +874,7 @@ struct MeetingView: View {
     private struct MomentPreviewRequest: Hashable {
         let moments: [MeetingMoment]
         let revision: Int
+        let publishedTurnsReady: Bool
         let liveSnapshot: LiveTranscriptTransition.SnapshotIdentity
         let language: String
         let locale: String
@@ -942,7 +988,18 @@ struct MeetingView: View {
             if model.canPlay {
                 Button {
                     followingLive = false
-                    model.seekToMoment(moment)
+                    if publishedTurnsReadyForDisplay {
+                        model.seekToMoment(moment)
+                    } else {
+                        model.seek(Int(moment.atMs))
+                        if let liveSeg = activeLiveSnapshot.coveringSegment(at: moment.atMs) {
+                            liveTransition.recordReadingAnchor(timestampMs: liveSeg.startMs)
+                            attemptLiveToPublishedHandover()
+                            if !publishedTurnsReadyForDisplay {
+                                scrollToLiveID(liveSeg.id, anchor: .center, animated: !reduceMotion)
+                            }
+                        }
+                    }
                 } label: {
                     markedMomentRowContent(position: position, preview: preview)
                 }

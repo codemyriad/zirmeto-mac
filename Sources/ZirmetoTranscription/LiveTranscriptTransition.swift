@@ -196,6 +196,46 @@ public struct LiveTranscriptTransition: Equatable, Sendable {
         // Fallback: nearest visible turn by startMs.
         return visibleTurns.min(by: { abs($0.startMs - anchor) < abs($1.startMs - anchor) })?.id
     }
+
+    /// Atomically updates the retained live snapshot & reading anchor and, if published turns
+    /// are now eligible for handover (e.g., because the reader scrolled backward into the
+    /// already-published prefix), consumes the anchor and returns the target turn ID (D130 review).
+    public mutating func updateAndAttemptHandover(
+        meetingKey: String,
+        liveSnapshot: LiveTranscriptSnapshot,
+        turns: [MeetingPresentation.Turn],
+        visibleTurns: [MeetingPresentation.Turn],
+        hasPublishedEntries: Bool,
+        background: Set<String>,
+        isLiveOrPreparing: Bool,
+        isTranscribing: Bool,
+        preparingTurns: Bool,
+        followingLive: Bool,
+        topVisibleTimestampMs: Int64?
+    ) -> Int? {
+        let readyBeforeUpdate = publishedTurnsReadyForHandover(
+            turns: turns,
+            hasPublishedEntries: hasPublishedEntries,
+            isTranscribing: isTranscribing,
+            preparingTurns: preparingTurns
+        )
+        update(
+            meetingKey: meetingKey,
+            liveSnapshot: liveSnapshot,
+            hasPublishedEntries: readyBeforeUpdate,
+            isLiveOrPreparing: isLiveOrPreparing,
+            followingLive: followingLive,
+            topVisibleTimestampMs: topVisibleTimestampMs
+        )
+        guard hasPublishedEntries else { return nil }
+        return consumeAnchorForPublishedTurns(
+            turns: turns,
+            visibleTurns: visibleTurns,
+            background: background,
+            isTranscribing: isTranscribing,
+            preparingTurns: preparingTurns
+        )
+    }
 }
 
 /// Tail target of a growing transcript across both live segments (Recording/Saving/early
@@ -229,15 +269,27 @@ public enum ActiveTranscriptTail: Equatable, Hashable, Sendable {
         tail != nil && !followingLive
     }
 
+    /// Whether live tail updates should auto-scroll to the newest transcript content.
+    /// Starting playback or seeking disengages `followingLive`, so when `followingLive` is `true`
+    /// during playback it reflects an explicit Follow live activation that takes precedence over
+    /// playback scrolling until the user seeks or changes following mode (D130 review).
     public static func shouldAutoScroll(
         from previous: ActiveTranscriptTail?,
         to current: ActiveTranscriptTail?,
         followingLive: Bool,
-        findVisible: Bool,
-        isPlaying: Bool = false
+        findVisible: Bool
     ) -> Bool {
         guard let current, current != previous else { return false }
-        return followingLive && !findVisible && !isPlaying
+        return followingLive && !findVisible
+    }
+
+    /// Whether playback-driven turn changes should auto-scroll the transcript.
+    /// Suppressed while an active live/transcribing tail is being explicitly followed.
+    public static func shouldFollowPlayback(
+        tail: ActiveTranscriptTail?,
+        followingLive: Bool
+    ) -> Bool {
+        !(tail != nil && followingLive)
     }
 }
 
