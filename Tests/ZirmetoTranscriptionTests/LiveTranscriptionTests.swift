@@ -1790,11 +1790,13 @@ struct LiveTranscriptionTests {
 
     @Test func findUsesLiveSourceAcrossDeferredPartialPublicationsUntilHandover() throws {
         let locale = Locale(identifier: "en_US")
+        let min10: Int64 = 10 * 60_000
         let min45: Int64 = 45 * 60_000
+        let min50: Int64 = 50 * 60_000
         let liveSegs = [
             LiveTranscriptSegment(key: "s1", trackId: "mic", startMs: 60_000, endMs: 120_000, text: "Minute one budget check"),
             LiveTranscriptSegment(key: "s2", trackId: "mic", startMs: min45, endMs: min45 + 10_000, text: "Minute forty-five budget signoff"),
-            LiveTranscriptSegment(key: "s3", trackId: "mic", startMs: 50 * 60_000, endMs: 50 * 60_000 + 8_000, text: "Minute fifty budget wrap-up"),
+            LiveTranscriptSegment(key: "s3", trackId: "mic", startMs: min50, endMs: min50 + 8_000, text: "Minute fifty budget wrap-up"),
         ]
         let liveSnapshot = LiveTranscriptSnapshot(revision: 3, segments: liveSegs, speakers: [:])
 
@@ -1850,7 +1852,7 @@ struct LiveTranscriptionTests {
         // Partial publication 2 (0–10 min) still does not cover minute 45: Find remains on live.
         let partial2Turns = MeetingPresentation.turns([
             .init(speaker: "sp1", startMs: 60_000, endMs: 120_000, text: "Minute one budget check."),
-            .init(speaker: "sp2", startMs: 10 * 60_000, endMs: 10 * 60_000 + 5_000, text: "Minute ten update."),
+            .init(speaker: "sp2", startMs: min10, endMs: min10 + 5_000, text: "Minute ten update."),
         ], gaps: [:], endsBoundedByAudio: false)
         let ready2 = transition.publishedTurnsReadyForHandover(
             turns: partial2Turns,
@@ -1869,7 +1871,7 @@ struct LiveTranscriptionTests {
         let partial3Turns = MeetingPresentation.turns([
             .init(speaker: "sp1", startMs: 60_000, endMs: 120_000, text: "Minute one budget check."),
             .init(speaker: "sp1", startMs: min45 - 200, endMs: min45 + 10_200, text: "Minute forty-five budget signoff."),
-            .init(speaker: "sp1", startMs: 50 * 60_000, endMs: 50 * 60_000 + 8_000, text: "Minute fifty budget wrap-up."),
+            .init(speaker: "sp1", startMs: min50, endMs: min50 + 8_000, text: "Minute fifty budget wrap-up."),
         ], gaps: [:], endsBoundedByAudio: false)
         let ready3 = transition.publishedTurnsReadyForHandover(
             turns: partial3Turns,
@@ -1907,10 +1909,11 @@ struct LiveTranscriptionTests {
 
     @Test func transitionDefersTerminalHandoverWhileFinalTurnsArePreparing() {
         let min45: Int64 = 45 * 60_000
+        let min50: Int64 = 50 * 60_000
         let liveSegs = [
             LiveTranscriptSegment(key: "s1", trackId: "mic", startMs: 60_000, endMs: 120_000, text: "Minute one"),
             LiveTranscriptSegment(key: "s2", trackId: "mic", startMs: min45, endMs: min45 + 10_000, text: "Minute forty-five decision"),
-            LiveTranscriptSegment(key: "s3", trackId: "mic", startMs: 50 * 60_000, endMs: 50 * 60_000 + 8_000, text: "Minute fifty wrap-up"),
+            LiveTranscriptSegment(key: "s3", trackId: "mic", startMs: min50, endMs: min50 + 8_000, text: "Minute fifty wrap-up"),
         ]
         let liveSnapshot = LiveTranscriptSnapshot(revision: 3, segments: liveSegs, speakers: [:])
 
@@ -1956,7 +1959,7 @@ struct LiveTranscriptionTests {
             .init(speaker: "sp1", startMs: 10_000, endMs: 60_000, text: "Minute one."),
             .init(speaker: "sp2", startMs: 65_000, endMs: 120_000, text: "Minute two."),
             .init(speaker: "sp1", startMs: min45 - 500, endMs: min45 + 10_500, text: "Minute forty-five decision."),
-            .init(speaker: "sp2", startMs: 50 * 60_000, endMs: 50 * 60_000 + 8_000, text: "Minute fifty wrap-up."),
+            .init(speaker: "sp2", startMs: min50, endMs: min50 + 8_000, text: "Minute fifty wrap-up."),
         ], gaps: [:], endsBoundedByAudio: false)
         let finalVisible = MeetingPresentation.foregroundTurns(in: finalTurns, background: [])
 
