@@ -2500,4 +2500,93 @@ struct LiveSpeakerDiarizationTests {
         #expect(firstA != nil)
         #expect(returnedA?.id == firstA?.id)
     }
+
+    @Test func threeSpeakerTrimRebalancesAnchorsWithoutVoiceMatching() {
+        // Regression for R1 finding: C at 0..10 s, A at 10..16 s, B at 16..30 s, A returns at 30..42 s.
+        // Without recomputing presence against the retained overlap, C's 4 s anchor trims the second
+        // window's start from 14 s to 18 s, evicting A from overlap without giving A an anchor.
+        let sr = 16_000
+        let config = LiveDiarizationConfig(
+            sampleRate: sr,
+            windowSamples: LiveDiarizationConfig.maxSingleChunkSamples,
+            stepSamples: 14 * sr
+        )
+
+        var timeline: [Float] = []
+        timeline.append(contentsOf: [Float](repeating: 0.80, count: 10 * sr))  // 0..10 C
+        timeline.append(contentsOf: [Float](repeating: 0.25, count: 6 * sr))   // 10..16 A
+        timeline.append(contentsOf: [Float](repeating: -0.25, count: 14 * sr)) // 16..30 B
+        timeline.append(contentsOf: [Float](repeating: 0.25, count: 12 * sr))  // 30..42 A returns
+
+        final class InputSizeRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var sizes: [Int] = []
+            func record(_ count: Int) { lock.lock(); sizes.append(count); lock.unlock() }
+            var recorded: [Int] { lock.lock(); defer { lock.unlock() }; return sizes }
+        }
+        let recorder = InputSizeRecorder()
+        let diarizer = MockDiarizerBackend { slice in
+            recorder.record(slice.count)
+            var spans: [LiveDiarizationSpan] = []
+            var localMap: [Int: Int32] = [:]
+            var nextLocal: Int32 = 0
+            let chunk = sr
+            var offset = 0
+            while offset < slice.count {
+                let end = min(slice.count, offset + chunk)
+                let avg = slice[offset..<end].reduce(Float(0), +) / Float(end - offset)
+                let key: Int
+                if avg >= 0.5 {
+                    key = 2 // C
+                } else if avg >= 0.0 {
+                    key = 1 // A
+                } else {
+                    key = -1 // B
+                }
+                let cluster: Int32
+                if let existing = localMap[key] {
+                    cluster = existing
+                } else {
+                    cluster = nextLocal
+                    nextLocal += 1
+                    localMap[key] = cluster
+                }
+                if let last = spans.last, last.speakerCluster == cluster, last.endSample == offset {
+                    spans[spans.count - 1] = LiveDiarizationSpan(startSample: last.startSample, endSample: end, speakerCluster: cluster)
+                } else {
+                    spans.append(LiveDiarizationSpan(startSample: offset, endSample: end, speakerCluster: cluster))
+                }
+                offset = end
+            }
+            return spans
+        }
+
+        let coordinator = LiveDiarizationCoordinator(
+            config: config,
+            diarizer: diarizer,
+            voiceBackend: nil,
+            uiLanguage: .en
+        )
+        _ = coordinator.appendSamples(timeline, for: "sys", sheddingLevel: .noVoiceMatch)
+        _ = coordinator.flushTrack("sys", sheddingLevel: .noVoiceMatch)
+
+        let sizes = recorder.recorded
+        #expect(sizes.count >= 2)
+        for size in sizes {
+            #expect(size <= LiveDiarizationConfig.maxSingleChunkSamples)
+        }
+
+        let spkC = coordinator.speakerForSegment(trackId: "sys", startSample: 2 * sr, endSample: 8 * sr)
+        let spkAFirst = coordinator.speakerForSegment(trackId: "sys", startSample: 11 * sr, endSample: 15 * sr)
+        let spkB = coordinator.speakerForSegment(trackId: "sys", startSample: 18 * sr, endSample: 26 * sr)
+        let spkAReturn = coordinator.speakerForSegment(trackId: "sys", startSample: 32 * sr, endSample: 38 * sr)
+        #expect(spkC != nil)
+        #expect(spkAFirst != nil)
+        #expect(spkB != nil)
+        #expect(spkAReturn != nil)
+        #expect(spkC?.id != spkAFirst?.id)
+        #expect(spkC?.id != spkB?.id)
+        #expect(spkAFirst?.id != spkB?.id)
+        #expect(spkAReturn?.id == spkAFirst?.id)
+    }
 }

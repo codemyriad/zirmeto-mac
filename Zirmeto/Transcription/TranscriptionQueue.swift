@@ -278,9 +278,16 @@ private final class OffMainModelBox: @unchecked Sendable {
         let path = folder.path
         let canContinue: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
-            return self.transcriptionMode == .transcribeWhileRecording &&
-                !self.closing && !self.paused && self.task == nil && self.pending.isEmpty &&
-                !self.trashing.contains(path) && !self.stoppingFolders.contains(path)
+            return WarmWorkerCoordinator<WarmSpeechWorker, WarmWorkerModels?>.canContinueStartup(
+                for: path,
+                transcribeWhileRecording: self.transcriptionMode == .transcribeWhileRecording,
+                closing: self.closing,
+                paused: self.paused,
+                trashing: self.trashing.contains(path),
+                stopping: self.stoppingFolders.contains(path),
+                activeJobPath: self.active?.path,
+                nextPendingJobPath: self.pending.first?.folder.path
+            )
         }
         warmCoordinator.ensureFollowing(folder: folder, canContinue: canContinue) { [weak self] _ in
             guard self != nil else { return nil }
@@ -843,7 +850,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                     try Task.checkCancellation()
                     let handedOffWarm: WarmWorkerLease?
                     if !fixtureOverridesWorker,
-                       let lease = warmCoordinator.claimForHandoff(folder: meeting.folder, desiredEngine: desiredEngine) {
+                       let lease = await warmCoordinator.awaitAndClaimForHandoff(folder: meeting.folder, desiredEngine: desiredEngine) {
                         handedOffWarm = lease
                     } else {
                         handedOffWarm = nil
@@ -855,6 +862,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                         defer {
                             warmCoordinator.releaseHandedOff(warm, graceful: true)
                         }
+                        try Task.checkCancellation()
                         let initialETA = TranscriptionSpeedStore.initialETA(
                             for: warm.engine,
                             hasDiarization: warm.token?.diarization != nil,

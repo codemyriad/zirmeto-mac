@@ -609,4 +609,141 @@ private final class GatedWorker: WarmWorkerManaging, @unchecked Sendable {
         await coordinator.terminateAndWait()
         #expect(tracker.snapshot.live == 0)
     }
+
+    @Test @MainActor func inFlightWarmStartupSurvivesSavingAndSavedAndHandsOff() async {
+        let tracker = ConcurrencyTracker()
+        let coordinator = WarmWorkerCoordinator<GatedWorker, Int>()
+        let folder = URL(fileURLWithPath: "/tmp/meeting-inflight-startup")
+        let otherFolder = URL(fileURLWithPath: "/tmp/meeting-unrelated")
+
+        var transcribeWhileRecording = true
+        var closing = false
+        var paused = false
+        var trashing = false
+        var stopping = false
+        var activeJobPath: String?
+        var nextPendingJobPath: String?
+
+        let canContinue: @MainActor () -> Bool = {
+            WarmWorkerCoordinator<GatedWorker, Int>.canContinueStartup(
+                for: folder.path,
+                transcribeWhileRecording: transcribeWhileRecording,
+                closing: closing,
+                paused: paused,
+                trashing: trashing,
+                stopping: stopping,
+                activeJobPath: activeJobPath,
+                nextPendingJobPath: nextPendingJobPath
+            )
+        }
+
+        let startEntered = Gate()
+        let startRelease = Gate()
+        var startedWorker: GatedWorker?
+
+        // 1. Recording begins; warm worker starts but is held mid-startup across Stop.
+        coordinator.ensureFollowing(folder: folder, canContinue: canContinue) { _ in
+            let worker = GatedWorker(id: "inflight-w1", tracker: tracker)
+            startedWorker = worker
+            startEntered.open()
+            await startRelease.waitAsync()
+            return .init(worker: worker, engine: "parakeet", token: 1, followingFolder: folder)
+        }
+        await startEntered.waitAsync()
+        #expect(coordinator.activeLease == nil)
+        #expect(coordinator.hasActiveOrStartingWorker)
+
+        // 2. Stop clicked -> `.saving`: startup is still in flight; disposition preserves it.
+        #expect(coordinator.followerDisposition(
+            transcribeWhileRecording: true,
+            speechReady: true,
+            hasActiveOrPendingJob: false,
+            recordingFolder: nil,
+            savingFolderPaths: [folder.path]
+        ) == .preserveForHandoff)
+        #expect(canContinue())
+
+        // 3. Save completes -> `.saved` and meeting is enqueued into `pending`.
+        nextPendingJobPath = folder.path
+        #expect(canContinue())
+        #expect(coordinator.followerDisposition(
+            transcribeWhileRecording: true,
+            speechReady: true,
+            hasActiveOrPendingJob: true,
+            recordingFolder: nil,
+            savingFolderPaths: []
+        ) == .preserveForHandoff)
+
+        // 4. `startNext()` promotes `folder` to `active` and awaits in-flight startup to claim.
+        activeJobPath = folder.path
+        nextPendingJobPath = nil
+        #expect(canContinue())
+
+        // Unrelated folder must NOT claim or block on `folder`'s in-flight startup.
+        let unrelatedClaim = await coordinator.awaitAndClaimForHandoff(folder: otherFolder, desiredEngine: "parakeet")
+        #expect(unrelatedClaim == nil)
+
+        let claimTask = Task { @MainActor in
+            await coordinator.awaitAndClaimForHandoff(folder: folder, desiredEngine: "parakeet")
+        }
+        await Task.yield()
+        #expect(coordinator.activeLease == nil)
+
+        // Release startup -> worker finishes starting and hands off directly to `claimTask`.
+        startRelease.open()
+        let claimed = try! #require(await claimTask.value)
+        let warmWorker = try! #require(startedWorker)
+        #expect(claimed.worker === warmWorker)
+        #expect(claimed.worker.isAlive)
+        #expect(tracker.snapshot.maxLive == 1)
+
+        // Verify negative startup-continuation checks for unrelated jobs and invalid states.
+        #expect(!WarmWorkerCoordinator<GatedWorker, Int>.canContinueStartup(
+            for: folder.path,
+            transcribeWhileRecording: true,
+            closing: false,
+            paused: false,
+            trashing: false,
+            stopping: false,
+            activeJobPath: nil,
+            nextPendingJobPath: otherFolder.path
+        ))
+        #expect(!WarmWorkerCoordinator<GatedWorker, Int>.canContinueStartup(
+            for: folder.path,
+            transcribeWhileRecording: true,
+            closing: false,
+            paused: false,
+            trashing: false,
+            stopping: false,
+            activeJobPath: otherFolder.path,
+            nextPendingJobPath: nil
+        ))
+        #expect(!WarmWorkerCoordinator<GatedWorker, Int>.canContinueStartup(
+            for: folder.path,
+            transcribeWhileRecording: false,
+            closing: false,
+            paused: false,
+            trashing: false,
+            stopping: false,
+            activeJobPath: folder.path,
+            nextPendingJobPath: nil
+        ))
+        #expect(!WarmWorkerCoordinator<GatedWorker, Int>.canContinueStartup(
+            for: folder.path,
+            transcribeWhileRecording: true,
+            closing: false,
+            paused: false,
+            trashing: true,
+            stopping: false,
+            activeJobPath: folder.path,
+            nextPendingJobPath: nil
+        ))
+
+        // Clean up.
+        transcribeWhileRecording = false; closing = true; paused = true; trashing = true; stopping = true
+        claimed.worker.teardownRelease.open()
+        coordinator.releaseHandedOff(claimed, graceful: true)
+        await coordinator.waitForTeardown()
+        #expect(tracker.snapshot.live == 0)
+    }
 }

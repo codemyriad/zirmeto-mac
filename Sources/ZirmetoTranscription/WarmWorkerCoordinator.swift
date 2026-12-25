@@ -116,6 +116,35 @@ public final class WarmWorkerCoordinator<Worker: WarmWorkerManaging, Token: Send
     public var hasPendingTeardown: Bool { teardownTask != nil }
     public var followedFolder: URL? { activeLease?.followingFolder ?? following }
 
+    /// Returns whether an in-flight warm-worker startup for `folderPath` should be allowed to
+    /// finish. Startup continues while idle, while `folderPath` is next in the pending queue,
+    /// or while `folderPath` is the active handoff job awaiting this startup; unrelated jobs
+    /// and invalid lifecycle states still cancel startup.
+    public static func canContinueStartup(
+        for folderPath: String,
+        transcribeWhileRecording: Bool,
+        closing: Bool,
+        paused: Bool,
+        trashing: Bool,
+        stopping: Bool,
+        activeJobPath: String?,
+        nextPendingJobPath: String?
+    ) -> Bool {
+        guard transcribeWhileRecording, !closing, !paused, !trashing, !stopping else {
+            return false
+        }
+        if activeJobPath == nil && nextPendingJobPath == nil {
+            return true
+        }
+        if activeJobPath == folderPath {
+            return true
+        }
+        if activeJobPath == nil && nextPendingJobPath == folderPath {
+            return true
+        }
+        return false
+    }
+
     /// Decides whether the warm follower should monitor a recording, stay alive for an
     /// imminent handoff (including while the followed meeting transitions through `.saving`),
     /// or be preempted.
@@ -250,6 +279,21 @@ public final class WarmWorkerCoordinator<Worker: WarmWorkerManaging, Token: Send
         activeLease = nil
         following = nil
         return lease
+    }
+
+    /// Claims the warm worker for `folder` and `desiredEngine`, awaiting an in-flight
+    /// startup for that exact folder so a worker still starting across `.saving` -> `.saved`
+    /// completes and hands off instead of being torn down and respawned cold.
+    public func awaitAndClaimForHandoff(folder: URL, desiredEngine: String) async -> Lease? {
+        if let lease = claimForHandoff(folder: folder, desiredEngine: desiredEngine) {
+            return lease
+        }
+        if let startTask = followStartTask, following?.path == folder.path {
+            await startTask.value
+            guard !Task.isCancelled else { return nil }
+            return claimForHandoff(folder: folder, desiredEngine: desiredEngine)
+        }
+        return nil
     }
 
     /// Releases a previously handed-off warm worker onto the shared teardown barrier
