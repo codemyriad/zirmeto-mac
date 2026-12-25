@@ -270,17 +270,24 @@ struct MeetingView: View {
             MeetingTranscriptRows(model: model, expandedBackgroundRuns: $expandedBackgroundRuns)
         }
     }
+    private func scrollToTail(_ tail: ActiveTranscriptTail, animated: Bool) {
+        switch tail {
+        case .liveSegment:
+            scrollToLiveID("live-transcript-tail", anchor: .bottom, animated: animated)
+        case .publishedEntry(let entryID, _):
+            scrollToEntryID(entryID, anchor: .bottom, animated: animated)
+        }
+    }
     private var followLivePill: some View {
         Button {
-            followingLive = true
+            var findVisible = model.find.visible
+            ActiveTranscriptTail.activateFollowLive(findVisible: &findVisible, followingLive: &followingLive)
+            if !findVisible, model.find.visible {
+                model.find.close()
+            }
             model.handScrolledTranscript()
-            switch observedTranscriptTail {
-            case .liveSegment:
-                scrollToLiveID("live-transcript-tail", anchor: .bottom, animated: !reduceMotion)
-            case .publishedEntry(let entryID, _):
-                scrollToEntryID(entryID, anchor: .bottom, animated: !reduceMotion)
-            case nil:
-                break
+            if let tail = observedTranscriptTail {
+                scrollToTail(tail, animated: !reduceMotion)
             }
         } label: {
             HStack(spacing: 6) {
@@ -521,6 +528,21 @@ struct MeetingView: View {
 
     private var transcriptScrollLiveObserved: some View {
         transcriptScrollBase
+            .task(id: meeting.libraryKey) {
+                // Reopening an ongoing recording with an already-populated transcript must scroll
+                // to the live tail on mount instead of stranding the reader at the oldest speech.
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                let hasPendingReveal = model.revealTurnID != nil || model.revealPositionMs != nil
+                if ActiveTranscriptTail.shouldScrollOnInitialMount(
+                    tail: observedTranscriptTail,
+                    followingLive: followingLive,
+                    findVisible: model.find.visible,
+                    hasPendingReveal: hasPendingReveal
+                ), let tail = observedTranscriptTail {
+                    scrollToTail(tail, animated: false)
+                }
+            }
             .onChange(of: observedTranscriptTail) { previousTail, tail in
                 guard ActiveTranscriptTail.shouldAutoScroll(
                     from: previousTail,
@@ -528,12 +550,7 @@ struct MeetingView: View {
                     followingLive: followingLive,
                     findVisible: model.find.visible
                 ), let tail else { return }
-                switch tail {
-                case .liveSegment:
-                    scrollToLiveID("live-transcript-tail", anchor: .bottom, animated: !reduceMotion)
-                case .publishedEntry(let entryID, _):
-                    scrollToEntryID(entryID, anchor: .bottom, animated: !reduceMotion)
-                }
+                scrollToTail(tail, animated: !reduceMotion)
             }
             .onChange(of: liveFeedRevisionForMeeting) { _, _ in
                 syncLiveTransition()
@@ -746,6 +763,9 @@ struct MeetingView: View {
             canonicalFolderKey = resolved
             syncLiveTransition()
         }
+        .task(id: "\(meeting.libraryKey)#\(LibraryStore.shared.revision)#\(LibraryLocationModel.shared.roots.first?.path ?? "")") {
+            await LibraryLocationModel.shared.refreshAvailability()
+        }
         // D52: the live source line comes from session.json only (GNOME live_problem).
         .task(id: "\(meeting.libraryKey)#\(LibraryStore.shared.revision)#\(meeting.state.lifecycle)") {
             guard isRecordingOrSaving else { sourceProblem = false; return }
@@ -940,7 +960,7 @@ struct MeetingView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meeting-moments-card")
     }
-    private func markedMomentRowContent(position: String, preview: MeetingDetailModel.MomentPreview?) -> some View {
+    private func markedMomentRowContent(position: String, preview: MeetingDetailModel.MomentPreview?, canMark: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(position)
                 .font(.system(size: 11.5))
@@ -969,7 +989,7 @@ struct MeetingView: View {
         }
         .padding(.vertical, 8)
         .padding(.leading, 14)
-        .padding(.trailing, model.canMarkMoment ? 4 : 14)
+        .padding(.trailing, canMark ? 4 : 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
@@ -980,6 +1000,7 @@ struct MeetingView: View {
             locale: UXText.locale
         )
         let preview = model.momentPreviews[moment.id]
+        let canMark = model.canMarkMoment
         // D130: expose playback seek (`moments.seek.a11y`) only when playback is available.
         // During Recording/Saving (no playback), scroll to the matching live segment if one
         // covers `atMs`, otherwise render a non-interactive row (keeping only Remove interactive).
@@ -1001,7 +1022,7 @@ struct MeetingView: View {
                         }
                     }
                 } label: {
-                    markedMomentRowContent(position: position, preview: preview)
+                    markedMomentRowContent(position: position, preview: preview, canMark: canMark)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(UXText.text("moments.seek.a11y", ["position": position]))
@@ -1012,18 +1033,18 @@ struct MeetingView: View {
                     liveTransition.recordReadingAnchor(timestampMs: liveTargetSegment.startMs)
                     scrollToLiveID(liveTargetSegment.id, anchor: .center, animated: !reduceMotion)
                 } label: {
-                    markedMomentRowContent(position: position, preview: preview)
+                    markedMomentRowContent(position: position, preview: preview, canMark: canMark)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(preview.map { "\(position), \($0.text)" } ?? position)
                 .accessibilityIdentifier("meeting-moment-" + moment.id)
             } else {
-                markedMomentRowContent(position: position, preview: preview)
+                markedMomentRowContent(position: position, preview: preview, canMark: canMark)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("meeting-moment-" + moment.id)
             }
 
-            if model.canMarkMoment {
+            if canMark {
                 Button {
                     model.removeMoment(id: moment.id)
                 } label: {

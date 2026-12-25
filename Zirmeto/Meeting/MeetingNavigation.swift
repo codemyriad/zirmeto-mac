@@ -337,8 +337,15 @@ import Observation
     func speaker(for id: String) -> MeetingSpeaker? {
         speakerLookup.speaker(for: id)
     }
+    var canListenToSpeakers: Bool {
+        TranscribingPresentation.canListenToSpeakers(
+            state: meeting.state,
+            canPlay: canPlay,
+            isQueuedOrActive: TranscriptionQueue.shared.isQueuedOrActive(meeting.folder)
+        )
+    }
     @discardableResult func listenTo(_ speaker: String, turnIndex: Int? = nil) -> Bool {
-        guard !frozen else { return false }
+        guard !frozen, canListenToSpeakers else { return false }
         speakerSample.cancel()
         PlayerController.pauseActive()
         let accepted = listen.start(speaker,in:playbackMeeting,turnIndex:turnIndex)
@@ -508,7 +515,7 @@ import Observation
     var canMarkMoment: Bool {
         !frozen && fileURL == nil && !meeting.metadataReadOnly &&
         (meeting.state.lifecycle == .saved || meeting.state.lifecycle == .recording) &&
-        !LibraryMoveCoordinator.shared.busy && !LibraryStore.shared.offline && LibraryLocationModel.shared.available
+        !LibraryMoveCoordinator.shared.busy && !LibraryStore.shared.offline && LibraryLocationModel.shared.cachedAvailable
     }
     func refreshMomentPreviews(
         liveSnapshot: LiveTranscriptSnapshot = .empty,

@@ -148,7 +148,7 @@ struct MeetingPaneHeader: View {
         )
         let unnamed = ZirmetoTheme.speakerSlot(speaker) == 0
         let listening = model.listen.speaker.map { meeting.mergedInto[$0] ?? $0 } == speaker.id
-        let canListen = model.canPlay && (listening || !turns.isEmpty)
+        let canListen = model.canListenToSpeakers && (listening || !turns.isEmpty)
         let labelView = HStack(spacing: 6) {
             Circle()
                 .fill(ZirmetoTheme.speakerInk(speaker))

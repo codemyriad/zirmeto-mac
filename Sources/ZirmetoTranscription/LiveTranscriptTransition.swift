@@ -305,6 +305,30 @@ public enum ActiveTranscriptTail: Equatable, Hashable, Sendable {
     ) -> Bool {
         !(tail != nil && followingLive)
     }
+
+    /// Whether an already-populated transcript tail should scroll to the bottom on initial mount
+    /// (e.g., reopening an ongoing recording with cached live segments before another segment arrives).
+    public static func shouldScrollOnInitialMount(
+        tail: ActiveTranscriptTail?,
+        followingLive: Bool,
+        findVisible: Bool,
+        hasPendingReveal: Bool
+    ) -> Bool {
+        guard tail != nil else { return false }
+        return followingLive && !findVisible && !hasPendingReveal
+    }
+
+    /// Explicit Follow live activation closes Find (if open) so subsequent live updates are
+    /// not suppressed by Find visibility, and re-enables live following (D130 review).
+    public static func activateFollowLive(
+        findVisible: inout Bool,
+        followingLive: inout Bool
+    ) {
+        if findVisible {
+            findVisible = false
+        }
+        followingLive = true
+    }
 }
 
 /// Pure Find-in-live-transcript engine using stable `LiveTranscriptSegment.id` identity so

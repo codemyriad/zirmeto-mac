@@ -2190,4 +2190,84 @@ struct LiveTranscriptionTests {
             hasLiveSegments: !liveSnapshot.segments.isEmpty
         ) == .published)
     }
+
+    @Test func reopeningPopulatedRecordingScrollsToInitialTailWithoutNewSegment() {
+        // Reopening an ongoing recording whose live transcript already has cached segments:
+        // no new segment arrives after mount, so initial-mount handling must scroll to the tail.
+        let cachedTail = ActiveTranscriptTail.current(
+            hasLiveTranscriptContent: true,
+            lastLiveRowID: "mic:s42",
+            isTranscribing: false,
+            lastPublishedEntryID: nil
+        )
+        #expect(cachedTail == .liveSegment("mic:s42"))
+        #expect(ActiveTranscriptTail.shouldScrollOnInitialMount(
+            tail: cachedTail,
+            followingLive: true,
+            findVisible: false,
+            hasPendingReveal: false
+        ))
+        // Do not override an explicit pending reveal or open Find bar.
+        #expect(!ActiveTranscriptTail.shouldScrollOnInitialMount(
+            tail: cachedTail,
+            followingLive: true,
+            findVisible: true,
+            hasPendingReveal: false
+        ))
+        #expect(!ActiveTranscriptTail.shouldScrollOnInitialMount(
+            tail: cachedTail,
+            followingLive: true,
+            findVisible: false,
+            hasPendingReveal: true
+        ))
+        #expect(!ActiveTranscriptTail.shouldScrollOnInitialMount(
+            tail: nil,
+            followingLive: true,
+            findVisible: false,
+            hasPendingReveal: false
+        ))
+    }
+
+    @Test func activatingFollowLiveWhileFindIsOpenClosesFindAndFollowsNextSegment() {
+        let seg1 = ActiveTranscriptTail.liveSegment("mic:s1")
+        let seg2 = ActiveTranscriptTail.liveSegment("mic:s2")
+        let seg3 = ActiveTranscriptTail.liveSegment("mic:s3")
+
+        // User scrolled up with Find open: pill is shown and updates do not auto-scroll.
+        var findVisible = true
+        var followingLive = false
+        #expect(ActiveTranscriptTail.shouldShowFollowPill(tail: seg1, followingLive: followingLive))
+        #expect(!ActiveTranscriptTail.shouldAutoScroll(
+            from: seg1,
+            to: seg2,
+            followingLive: followingLive,
+            findVisible: findVisible
+        ))
+
+        // Clicking Follow live closes Find and re-enables live following.
+        ActiveTranscriptTail.activateFollowLive(findVisible: &findVisible, followingLive: &followingLive)
+        #expect(!findVisible)
+        #expect(followingLive)
+        #expect(!ActiveTranscriptTail.shouldShowFollowPill(tail: seg2, followingLive: followingLive))
+
+        // Next segment arrival now auto-scrolls smoothly into view!
+        #expect(ActiveTranscriptTail.shouldAutoScroll(
+            from: seg2,
+            to: seg3,
+            followingLive: followingLive,
+            findVisible: findVisible
+        ))
+    }
+
+    @Test func speakerListeningDisabledDuringTranscriptionAndEnabledWhenDone() {
+        let transcribing = MeetingState(transcript: .running, etaMinutes: 2)
+        let queued = MeetingState(transcript: .queued)
+        let done = MeetingState(transcript: .done)
+
+        #expect(!TranscribingPresentation.canListenToSpeakers(state: transcribing, canPlay: true, isQueuedOrActive: true))
+        #expect(!TranscribingPresentation.canListenToSpeakers(state: queued, canPlay: true, isQueuedOrActive: false))
+        #expect(!TranscribingPresentation.canListenToSpeakers(state: done, canPlay: true, isQueuedOrActive: true))
+        #expect(TranscribingPresentation.canListenToSpeakers(state: done, canPlay: true, isQueuedOrActive: false))
+        #expect(!TranscribingPresentation.canListenToSpeakers(state: done, canPlay: false, isQueuedOrActive: false))
+    }
 }
