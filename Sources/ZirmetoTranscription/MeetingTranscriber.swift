@@ -163,7 +163,7 @@ public enum MeetingTranscriber {
     /// Maximum total bytes of decoded 16 kHz float32 track scratch retained across planning -> ASR -> Step 3b.
     /// Holds ~4.6 hours of mono float32 audio so normal multi-track meetings decode each track once,
     /// while bounding temporary disk usage on extreme multi-hour many-track sessions.
-    static let defaultMaxRetainedScratchBytes = 1 << 30
+    public static let defaultMaxRetainedScratchBytes = 1 << 30
 
     private enum GroupDiarizationOutcome: Sendable {
         case success(turns: [D24Diarization.Turn], reusedLive: Bool, inputSHA256: String?)
@@ -286,16 +286,15 @@ public enum MeetingTranscriber {
                             self.recordProgress(baseMs + partialMs)
                         }
                     )
-                    let emitAfterGroup: Int64? = self.lock.withLock {
+                    self.lock.withLock {
                         self.results[job.groupId] = outcome
                         self.completedBaseMs = baseMs + job.groupSpanMs
                         if self.completedBaseMs > self.latestReportedMs {
                             self.latestReportedMs = self.completedBaseMs
                         }
-                        return self.inSpeakerStage ? self.latestReportedMs : nil
-                    }
-                    if let emitAfterGroup {
-                        self.onSpeakerProgress(emitAfterGroup)
+                        if self.inSpeakerStage {
+                            self.onSpeakerProgress(self.latestReportedMs)
+                        }
                     }
                 }
             }
@@ -306,21 +305,20 @@ public enum MeetingTranscriber {
         }
 
         private func recordProgress(_ ms: Int64) {
-            let emitMs: Int64? = lock.withLock {
+            lock.withLock {
                 if ms > latestReportedMs {
                     latestReportedMs = ms
                 }
-                return inSpeakerStage ? latestReportedMs : nil
-            }
-            if let emitMs {
-                onSpeakerProgress(emitMs)
+                if inSpeakerStage {
+                    onSpeakerProgress(latestReportedMs)
+                }
             }
         }
 
-        func enterSpeakerStage() -> Int64 {
+        func enterSpeakerStage() {
             lock.withLock {
                 inSpeakerStage = true
-                return latestReportedMs
+                onSpeakerProgress(latestReportedMs)
             }
         }
 
@@ -780,6 +778,7 @@ public enum MeetingTranscriber {
                            precomputedPrefixes: [String: PrecomputedTrackPrefix] = [:],
                            diarization: FinalDiarizationContext? = nil,
                            diarizationConcurrency: DiarizationConcurrency = .automatic,
+                           maxRetainedScratchBytes: Int = defaultMaxRetainedScratchBytes,
                            cohereProfile: CohereFinalProfile? = nil,
                            cohereLanguageModelURL: URL? = nil,
                            runningPublishThrottle: RunningPublishThrottle = .init(),
@@ -856,57 +855,51 @@ public enum MeetingTranscriber {
                 }
 
                 func emitCurrent() {
-                    lock.lock()
-                    let snap = tracker.snapshot()
-                    lock.unlock()
-                    emit(snap)
+                    lock.withLock {
+                        emit(tracker.snapshot())
+                    }
                 }
 
                 func markResuming() {
-                    lock.lock()
-                    tracker.markResuming()
-                    lock.unlock()
+                    lock.withLock {
+                        tracker.markResuming()
+                    }
                 }
 
                 func updatePreparing(completedTracks: Int, totalTracks: Int) {
-                    lock.lock()
-                    let snap = tracker.updatePreparing(completedTracks: completedTracks, totalTracks: totalTracks)
-                    lock.unlock()
-                    emit(snap)
+                    lock.withLock {
+                        emit(tracker.updatePreparing(completedTracks: completedTracks, totalTracks: totalTracks))
+                    }
                 }
 
                 func configureAfterPlanning(meetingDurationMs: Int64, hasSpeakerStage: Bool, speakersTotalMs: Int64) {
-                    lock.lock()
-                    tracker.configureAfterPlanning(meetingDurationMs: meetingDurationMs, hasSpeakerStage: hasSpeakerStage, speakersTotalMs: speakersTotalMs)
-                    lock.unlock()
+                    lock.withLock {
+                        tracker.configureAfterPlanning(meetingDurationMs: meetingDurationMs, hasSpeakerStage: hasSpeakerStage, speakersTotalMs: speakersTotalMs)
+                    }
                 }
 
                 func updateWords(processedSeconds: Double, totalSpeechSeconds: Double) {
-                    lock.lock()
-                    let snap = tracker.updateWords(processedSeconds: processedSeconds, totalSpeechSeconds: totalSpeechSeconds)
-                    lock.unlock()
-                    emit(snap)
+                    lock.withLock {
+                        emit(tracker.updateWords(processedSeconds: processedSeconds, totalSpeechSeconds: totalSpeechSeconds))
+                    }
                 }
 
                 func updateSpeakers(doneMs: Int64) {
-                    lock.lock()
-                    let snap = tracker.updateSpeakers(doneMs: doneMs)
-                    lock.unlock()
-                    emit(snap)
+                    lock.withLock {
+                        emit(tracker.updateSpeakers(doneMs: doneMs))
+                    }
                 }
 
                 func enterSaving() {
-                    lock.lock()
-                    let snap = tracker.enterSaving()
-                    lock.unlock()
-                    emit(snap)
+                    lock.withLock {
+                        emit(tracker.enterSaving())
+                    }
                 }
 
                 func finish() {
-                    lock.lock()
-                    let snap = tracker.finish()
-                    lock.unlock()
-                    emit(snap)
+                    lock.withLock {
+                        emit(tracker.finish())
+                    }
                 }
             }
 
@@ -1035,7 +1028,7 @@ public enum MeetingTranscriber {
                 let plannedTrack = Track(url: url, sampleCount: audio.sampleCount, speaker: speaker, startSample: startSample, segments: segments, id: id, kept: kept, active: active)
                 tracks.append(plannedTrack)
                 let audioBytes = audio.sampleCount * MemoryLayout<Float>.stride
-                if retainedAudio.isEmpty || retainedScratchBytes + audioBytes <= Self.defaultMaxRetainedScratchBytes {
+                if (sources.count == 1 && startSample == 0) || retainedScratchBytes + audioBytes <= maxRetainedScratchBytes {
                     retainedAudio[trackIndex] = audio
                     retainedScratchBytes += audioBytes
                 }
@@ -1234,10 +1227,16 @@ public enum MeetingTranscriber {
                     guard shouldBuildBuffer else { continue }
                     let maxSample = memberIndices.map { tracks[$0].startSample + tracks[$0].sampleCount }.max() ?? 0
                     let canRunOfflineDiarization = isDiarizationEligible && maxSample >= D24Diarization.minSamplesForModel
-                    if overlapDiarization && canRunOfflineDiarization {
+                    let reusesSingleRetained = memberIndices.count == 1
+                        && tracks[memberIndices[0]].startSample == 0
+                        && retainedAudio[memberIndices[0]] != nil
+                    let additionalGroupBytes = reusesSingleRetained ? 0 : (maxSample * MemoryLayout<Float>.stride)
+                    let fitsScratchBudget = reusesSingleRetained || (retainedScratchBytes + additionalGroupBytes <= maxRetainedScratchBytes)
+                    if overlapDiarization && canRunOfflineDiarization && fitsScratchBudget {
                         do {
                             let buffer = try makeGroupBuffer(for: memberIndices)
                             prebuiltGroupBuffers[groupId] = buffer
+                            retainedScratchBytes += additionalGroupBytes
                             let snapshot: LiveDiarizationSnapshot? = diarization.liveSnapshots[groupId]
                                 ?? (memberIndices.count == 1 ? diarization.liveSnapshots[tracks[memberIndices[0]].id] : nil)
                             concurrentJobs.append(.init(
@@ -1438,8 +1437,11 @@ public enum MeetingTranscriber {
                 itemIndicesByGroup[items[idx].word.speaker, default: []].append(idx)
             }
             if hasSpeakerStage {
-                let initialSpeakersDoneMs = backgroundDiarization?.enterSpeakerStage() ?? Int64(0)
-                progressEmitter.updateSpeakers(doneMs: initialSpeakersDoneMs)
+                if let backgroundDiarization {
+                    backgroundDiarization.enterSpeakerStage()
+                } else {
+                    progressEmitter.updateSpeakers(doneMs: Int64(0))
+                }
             }
             let backgroundDiarizationResults = backgroundDiarization?.waitAndCollect() ?? [:]
             backgroundDiarization = nil
