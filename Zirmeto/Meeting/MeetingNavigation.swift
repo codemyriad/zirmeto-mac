@@ -2,6 +2,7 @@
 import AppKit
 import ZirmetoLibrary
 import ZirmetoPlayback
+import ZirmetoTranscription
 import Observation
 
 @MainActor @Observable final class MeetingNavigation {
@@ -60,19 +61,17 @@ import Observation
         guard let detail, detail.fileURL == nil else { return }
         // An outage only stops playback: the page stays, and so does its transcript (#118 r2).
         guard !offline, let meeting = meetings.first(where: { $0.libraryKey == detail.meeting.libraryKey }) else { detail.suspend(); return }
-        // A live pane becoming saved returns to the selected Library preview.
-        if detail.meeting.state.lifecycle != .saved && meeting.state.lifecycle == .saved {
-            back(); return
-        }
+        // D130 (D-1694): keep the same MeetingDetailModel across Recording -> Saving -> Transcribing -> Completed
+        // with no hard swap or scroll reset when audio files finalize.
         if meeting.audioFiles != detail.meeting.audioFiles {
-            detail.close(); self.detail = MeetingDetailModel(meeting: meeting); return
+            detail.resetAudioForUpdatedFiles()
         }
         detail.meeting = meeting
         detail.resumePreparation()
         detail.reconcile(offline:offline)
     }
     func captureBeganSaving(at folder: URL) {
-        if let detail, detail.fileURL == nil, detail.meeting.folder.standardizedFileURL.path == folder.standardizedFileURL.path { back() }
+        // D130 (D-1694): keep the unified Meeting screen mounted as Recording transitions to Saving.
     }
     func back() { readTask?.cancel(); readTask = nil; loading = false; detail?.close(); detail = nil }
 }
@@ -112,6 +111,8 @@ import Observation
     var compactHeaderProgress: CGFloat = 0
     private(set) var turnsRevision = 0
     private(set) var turnsDisplayRevision = 0
+    private(set) var seekRevision = 0
+    private(set) var preparingTurns = false
     var revealPositionMs: Int64?
     var revealTurnID: Int?
     private(set) var turns: [MeetingPresentation.Turn] = []
@@ -255,9 +256,11 @@ import Observation
             #endif
             if preparation == nil { preparation = TurnPreparation { [weak self] in self?.acceptTurns($0) } }
         }
+        preparingTurns = !meeting.transcriptItems.isEmpty
         preparation?.request(meeting.transcriptItems,gaps:meeting.speakerGaps,endsBoundedByAudio:meeting.wordEndsBoundedByAudio,displayInputs:inputs)
     }
     private func acceptTurns(_ turns: [MeetingPresentation.Turn]) {
+        preparingTurns = false
         self.turns = turns
         let inputs = currentTurnDisplayInputs()
         activeDisplayInputs = inputs
@@ -334,8 +337,15 @@ import Observation
     func speaker(for id: String) -> MeetingSpeaker? {
         speakerLookup.speaker(for: id)
     }
+    var canListenToSpeakers: Bool {
+        TranscribingPresentation.canListenToSpeakers(
+            state: meeting.state,
+            canPlay: canPlay,
+            isQueuedOrActive: TranscriptionQueue.shared.isQueuedOrActive(meeting.folder)
+        )
+    }
     @discardableResult func listenTo(_ speaker: String, turnIndex: Int? = nil) -> Bool {
-        guard !frozen else { return false }
+        guard !frozen, canListenToSpeakers else { return false }
         speakerSample.cancel()
         PlayerController.pauseActive()
         let accepted = listen.start(speaker,in:playbackMeeting,turnIndex:turnIndex)
@@ -472,12 +482,14 @@ import Observation
     }
     func seek(_ ms: Int) {
         speakerSample.cancel()
+        seekRevision &+= 1
         let ms = max(0, min(durationMs, ms))
         if frozen { fixturePosition = ms; return }
         audio.seek(playbackMeeting,toMs:Double(ms))
     }
     func playFrom(_ ms: Int) {
         speakerSample.cancel()
+        seekRevision &+= 1
         let ms = max(0,min(durationMs,ms))
         if frozen { fixturePosition = ms; fixturePlaying = true; return }
         PlayerController.pauseActive()
@@ -501,10 +513,14 @@ import Observation
     private(set) var momentPreviews: [String: MomentPreview] = [:]
     var isFrozen: Bool { frozen }
     var canMarkMoment: Bool {
-        !frozen && fileURL == nil && !meeting.metadataReadOnly && meeting.state.lifecycle == .saved &&
-        !LibraryMoveCoordinator.shared.busy && !LibraryStore.shared.offline && LibraryLocationModel.shared.available
+        !frozen && fileURL == nil && !meeting.metadataReadOnly &&
+        (meeting.state.lifecycle == .saved || meeting.state.lifecycle == .recording) &&
+        !LibraryMoveCoordinator.shared.busy && !LibraryStore.shared.offline && LibraryLocationModel.shared.cachedAvailable
     }
-    func refreshMomentPreviews() async {
+    func refreshMomentPreviews(
+        liveSnapshot: LiveTranscriptSnapshot = .empty,
+        usePublishedTurns: Bool = true
+    ) async {
         let moments = meeting.moments
         guard !moments.isEmpty else {
             momentPreviews = [:]
@@ -515,19 +531,47 @@ import Observation
         let names = Dictionary(uniqueKeysWithValues: meeting.speakers.map {
             ($0.id, $0.displayName(language: UXText.language, locale: UXText.locale))
         })
+        let searchSource = LiveTranscriptFind.searchSource(
+            publishedTurnsReady: usePublishedTurns,
+            hasPublishedTurns: !turns.isEmpty,
+            hasLiveSegments: !liveSnapshot.segments.isEmpty
+        )
+        let effectiveTurns = usePublishedTurns ? turns : []
         let built = await Task.detached(priority: .userInitiated) {
-            let index = MeetingMoments.PreviewIndex(turns: turns, names: names, excluding: background)
+            if searchSource == .published && !effectiveTurns.isEmpty {
+                let index = MeetingMoments.PreviewIndex(turns: effectiveTurns, names: names, excluding: background)
+                var result: [String: MomentPreview] = [:]
+                result.reserveCapacity(moments.count)
+                for moment in moments {
+                    if let preview = index.preview(for: moment) {
+                        result[moment.id] = MomentPreview(speaker: preview.speaker, text: preview.text)
+                    }
+                }
+                return result
+            }
             var result: [String: MomentPreview] = [:]
             result.reserveCapacity(moments.count)
             for moment in moments {
-                if let preview = index.preview(for: moment) {
-                    result[moment.id] = MomentPreview(speaker: preview.speaker, text: preview.text)
+                if let label = MeetingMoments.normalizedLabel(moment.label) {
+                    result[moment.id] = MomentPreview(speaker: nil, text: label)
+                } else if let seg = liveSnapshot.coveringSegment(at: moment.atMs) {
+                    let speaker = liveSnapshot.resolvedSpeaker(for: seg)?.name
+                    result[moment.id] = MomentPreview(speaker: speaker, text: seg.text)
                 }
             }
             return result
         }.value
         guard !Task.isCancelled else { return }
         momentPreviews = built
+    }
+    /// Interval-aware lookup in start-sorted live segments for the segment covering `atMs` (D130, BUG-CLASSES #1, #4).
+    nonisolated static func liveSegmentIndex(covering atMs: Int64, in segments: [LiveTranscriptSegment]) -> Int? {
+        LiveTranscriptCoverageIndex.coveringIndex(at: atMs, in: segments)
+    }
+    func resetAudioForUpdatedFiles() {
+        speakerSample.cancel()
+        resetListeningAnnouncement()
+        listen.pageChanged()
     }
     func markCurrentMoment() {
         markMoment(atMs: Int64(positionMs))
@@ -584,6 +628,6 @@ import Observation
     }
     func reconcile(offline: Bool) { audio.reconcile(playbackMeeting,offline:offline) }
     /// A Library outage: playback stops and any preparation pauses, to resume on recovery.
-    func suspend() { speakerSample.cancel(); resetListeningAnnouncement(); preparation?.cancel(); displayRefreshTask?.cancel(); displayRefreshTask = nil; listen.pageChanged() }
-    func close() { speakerSample.cancel(); resetListeningAnnouncement(); preparation?.cancel(); preparation = nil; displayRefreshTask?.cancel(); displayRefreshTask = nil; listen.pageChanged() }
+    func suspend() { preparingTurns = false; speakerSample.cancel(); resetListeningAnnouncement(); preparation?.cancel(); displayRefreshTask?.cancel(); displayRefreshTask = nil; listen.pageChanged() }
+    func close() { preparingTurns = false; speakerSample.cancel(); resetListeningAnnouncement(); preparation?.cancel(); preparation = nil; displayRefreshTask?.cancel(); displayRefreshTask = nil; listen.pageChanged() }
 }

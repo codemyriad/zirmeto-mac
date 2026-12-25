@@ -238,7 +238,7 @@ struct SpeakerEditorView:View {
     private func footer(_ meeting:LibraryMeeting,_ speaker:MeetingSpeaker)->some View {
         HStack {
             SpeakerMergeMenu(speakers:meeting.speakers.filter {$0.id != speaker.id},
-                             enabled:!edit.working && !edit.isBackgroundVoice && meeting.speakers.count>1,
+                             enabled:!edit.working && !edit.isBackgroundVoice && edit.canMergeSpeakers(meeting) && meeting.speakers.count>1,
                              merge:{edit.mergeSpeaker(into:$0)})
                 .fixedSize()
             Spacer(minLength:0)

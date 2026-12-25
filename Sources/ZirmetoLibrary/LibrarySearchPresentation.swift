@@ -39,13 +39,17 @@ public enum LibraryDetailToolbarTarget: Sendable {
     }
 
     public var showsCompactHeader: Bool {
-        if case .savedDetail = self { return true }
-        return false
+        switch self {
+        case .savedDetail, .recording: return true
+        case .searchPreview, .none: return false
+        }
     }
 
     public var showsFindAction: Bool {
-        if case .savedDetail = self { return true }
-        return false
+        switch self {
+        case .savedDetail, .recording: return true
+        case .searchPreview, .none: return false
+        }
     }
 
     public var showsTrashAction: Bool {

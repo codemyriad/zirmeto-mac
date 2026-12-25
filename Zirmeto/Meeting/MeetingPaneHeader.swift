@@ -16,20 +16,25 @@ struct MeetingPaneHeader: View {
     private var meeting: LibraryMeeting { model.meeting }
 
     var body: some View {
-        let title = meeting.title ?? UXText.text("library.untitled")
+        let isLive = meeting.state.lifecycle != .saved
+        let recordingModel = isLive ? RecordingPageModel.editor(for: meeting) : nil
+        let title = recordingModel?.displayTitle ?? (meeting.title ?? UXText.text("library.untitled"))
         let subtitleParts = format.previewSubtitleParts(
             meeting.meetingTime,
-            durationMs: meeting.durationMs,
+            durationMs: isLive ? nil : meeting.durationMs,
             received: meeting.state.origin == .received,
             transcribedOnAnotherDevice: meeting.transcribedOnAnotherDevice
         )
-        let canSetDate = dateTime.canSetDateTime(meeting)
+        let canSetDate = !isLive && dateTime.canSetDateTime(meeting)
         let visibleSpeakers = meeting.visibleSpeakers
-        let showSpeakers = !TranscribingPresentation.isActive(meeting.state) && !visibleSpeakers.isEmpty
+        let showSpeakers = !isLive && !visibleSpeakers.isEmpty
 
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 6) {
                 let canInlineRename: Bool = {
+                    if let recordingModel {
+                        return !meeting.metadataReadOnly && !recordingModel.frozen
+                    }
                     if rename.canRename(meeting) { return true }
                     #if DEBUG
                     if ProcessInfo.processInfo.environment["ZIRMETO_HOSTED_SCREENSHOTS"] == "1",
@@ -45,10 +50,19 @@ struct MeetingPaneHeader: View {
                     weight: .bold,
                     singleLine: false,
                     canRename: canInlineRename,
-                    identifier: "meeting-inline-title",
-                    editorIdentifier: "meeting-inline-title-editor",
+                    identifier: isLive ? "recording-title" : "meeting-inline-title",
+                    editorIdentifier: isLive ? "recording-title-editor" : "meeting-inline-title-editor",
                     editing: $editingTitle,
-                    onCommit: { newTitle in rename.renameInline(meeting, to: newTitle) }
+                    onCommit: { newTitle in
+                        if let recordingModel {
+                            guard newTitle != recordingModel.displayTitle else { return }
+                            recordingModel.title = newTitle
+                            recordingModel.changeTitle()
+                            recordingModel.flush()
+                        } else {
+                            rename.renameInline(meeting, to: newTitle)
+                        }
+                    }
                 )
                 HStack(spacing: 0) {
                     if canSetDate {
@@ -74,7 +88,7 @@ struct MeetingPaneHeader: View {
                     } else {
                         Text(subtitleParts.date)
                             .foregroundStyle(ZirmetoTheme.ink2)
-                            .accessibilityIdentifier("meeting-inline-date")
+                            .accessibilityIdentifier(isLive ? "recording-date" : "meeting-inline-date")
                     }
                     if !subtitleParts.suffix.isEmpty {
                         Text(subtitleParts.suffix)
@@ -92,9 +106,10 @@ struct MeetingPaneHeader: View {
                     .accessibilityIdentifier("meeting-status-badge")
             }
             if showSpeakers {
+                let canEditSpeakers = rename.canEditSpeakers(meeting)
                 SpeakerFlowLayout(horizontalSpacing: 18, verticalSpacing: 8) {
                     ForEach(visibleSpeakers, id: \.id) { speaker in
-                        inlineSpeaker(speaker)
+                        inlineSpeaker(speaker, canEdit: canEditSpeakers)
                     }
                 }
                 .padding(.top, 2)
@@ -110,9 +125,19 @@ struct MeetingPaneHeader: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meeting-heading")
         .onChange(of: meeting.libraryKey) { _, _ in editingTitle = false }
+        .task(id: "\(meeting.folder.standardizedFileURL.path)#\(LibraryLocationModel.shared.roots.map { $0.standardizedFileURL.path }.joined(separator: "|"))") {
+            await rename.resolveLibraryMembership(for: meeting.folder)
+        }
+        .onChange(of: editingTitle) { _, focused in
+            if !focused, meeting.state.lifecycle != .saved {
+                let editor = RecordingPageModel.editor(for: meeting)
+                editor.flush()
+                editor.update(meeting, isEditing: false)
+            }
+        }
     }
 
-    private func inlineSpeaker(_ speaker: MeetingSpeaker) -> some View {
+    private func inlineSpeaker(_ speaker: MeetingSpeaker, canEdit: Bool) -> some View {
         let turns = model.listen.turns(of: speaker.id)
         let row = SpeakerRowPresentation(
             speaker: speaker,
@@ -123,7 +148,7 @@ struct MeetingPaneHeader: View {
         )
         let unnamed = ZirmetoTheme.speakerSlot(speaker) == 0
         let listening = model.listen.speaker.map { meeting.mergedInto[$0] ?? $0 } == speaker.id
-        let canListen = model.canPlay && (listening || !turns.isEmpty)
+        let canListen = model.canListenToSpeakers && (listening || !turns.isEmpty)
         let labelView = HStack(spacing: 6) {
             Circle()
                 .fill(ZirmetoTheme.speakerInk(speaker))
@@ -136,7 +161,7 @@ struct MeetingPaneHeader: View {
         }
 
         return Group {
-            if rename.canEditSpeakers(meeting) {
+            if canEdit {
                 Button { rename.showSpeaker(meeting, id: speaker.id) } label: { labelView }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("speaker-name-" + speaker.id)
@@ -153,7 +178,7 @@ struct MeetingPaneHeader: View {
         .help(row.accessibilityLabel)
         .contextMenu {
             Button(UXText.text("meeting.renameEllipsis")) { rename.showSpeaker(meeting, id: speaker.id) }
-                .disabled(!rename.canEditSpeakers(meeting))
+                .disabled(!canEdit)
             Button(UXText.text(listening ? "common.stop" : "speakers.listen")) { model.toggleSpeakerListening(speaker.id) }
                 .disabled(!canListen)
                 .accessibilityIdentifier("speaker-listen-menu-" + speaker.id)
