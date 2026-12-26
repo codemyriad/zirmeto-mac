@@ -85,9 +85,27 @@ private final class NativeActivity: CaptureActivityProviding, @unchecked Sendabl
 }
 @MainActor @Observable
 final class LibraryStore {
+    private struct GroupsCacheKey: Equatable {
+        let snapshotGeneration: UInt64
+        let filter: LibraryPreferences.Filter
+        let starredKeys: Set<String>
+        let fixedNow: Date?
+        let currentDayStart: Date
+        let timeZone: TimeZone
+        let locale: Locale
+        let language: ZirmetoLanguage
+    }
+    private struct GroupsCache {
+        let key: GroupsCacheKey
+        let groups: [LibraryDayGroup]
+    }
     static let shared = LibraryStore()
     private(set) var context: LibraryLaunchContext
-    private(set) var snapshot: LibraryScan?
+    private(set) var snapshot: LibraryScan? {
+        didSet { snapshotGeneration &+= 1 }
+    }
+    @ObservationIgnored private var snapshotGeneration: UInt64 = 0
+    @ObservationIgnored private var cachedGroups: GroupsCache?
     var selectedKeys: Set<String> = [] {
         didSet {
             importedSelectionRequest.selectionChanged(to: selectedKeys,
@@ -150,7 +168,36 @@ final class LibraryStore {
         preferences.filter == .all ? meetings : meetings.filter { isStarred($0) }
     }
     var meetings: [LibraryMeeting] { snapshot?.meetings ?? [] }
-    var groups: [LibraryDayGroup] { LibraryScan(meetings:visibleMeetings,issues:[]).groups(format:format) }
+    var groups: [LibraryDayGroup] {
+        let currentSnapshot = snapshot
+        let prefs = preferences
+        let currentContext = context
+        let now = currentContext.now ?? Date()
+        let timeZone = currentContext.timeZone == .autoupdatingCurrent ? TimeZone.current : currentContext.timeZone
+        let language = UXText.language
+        let locale = currentContext.screenshot && language == .en ? Locale(identifier: "en_GB") : Locale.current
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let key = GroupsCacheKey(
+            snapshotGeneration: snapshotGeneration,
+            filter: prefs.filter,
+            starredKeys: prefs.filter == .starred ? prefs.starredKeys : [],
+            fixedNow: currentContext.now,
+            currentDayStart: calendar.startOfDay(for: now),
+            timeZone: timeZone,
+            locale: locale,
+            language: language
+        )
+        if let cached = cachedGroups, cached.key == key {
+            return cached.groups
+        }
+        let currentMeetings = currentSnapshot?.meetings ?? []
+        let visible = prefs.filter == .all ? currentMeetings : currentMeetings.filter { prefs.starredKeys.contains($0.libraryKey) }
+        let currentFormat = LibraryFormat(timeZone: timeZone, now: now, locale: locale, language: language)
+        let built = LibraryScan(meetings: visible, issues: []).groups(format: currentFormat)
+        cachedGroups = GroupsCache(key: key, groups: built)
+        return built
+    }
     var selected: LibraryMeeting? { meetings.first { $0.libraryKey == selectedKey } }
     var format: LibraryFormat { .init(timeZone: context.timeZone, now: context.now ?? Date(),locale:context.screenshot && UXText.language == .en ? Locale(identifier:"en_GB") : .current) }
     init(context: LibraryLaunchContext = .current) {

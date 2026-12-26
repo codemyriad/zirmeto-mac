@@ -166,6 +166,9 @@ public protocol LiveVoiceEmbeddingBackend: Sendable {
 
 /// Configuration for streaming Sortformer windows and opportunistic live CAM++ matching.
 public struct LiveDiarizationConfig: Codable, Equatable, Sendable {
+    /// Maximum input length (27.19 s at 16 kHz) that stays within a single Sortformer model chunk.
+    public static let maxSingleChunkSamples = 435_040
+
     public var sampleRate: Int
     public var windowSamples: Int
     public var stepSamples: Int
@@ -176,7 +179,7 @@ public struct LiveDiarizationConfig: Codable, Equatable, Sendable {
 
     public init(
         sampleRate: Int = 16_000,
-        windowSamples: Int = 28 * 16_000,
+        windowSamples: Int = LiveDiarizationConfig.maxSingleChunkSamples,
         stepSamples: Int = 14 * 16_000,
         minCleanSpeechSamplesForVoiceMatch: Int = 4 * 16_000,
         maxVoiceClipSamples: Int = 45 * 16_000,
@@ -184,7 +187,7 @@ public struct LiveDiarizationConfig: Codable, Equatable, Sendable {
         minDurationOffSeconds: Float = 0.0
     ) {
         self.sampleRate = max(8_000, sampleRate)
-        self.windowSamples = max(16_000, windowSamples)
+        self.windowSamples = min(Self.maxSingleChunkSamples, max(16_000, windowSamples))
         self.stepSamples = max(8_000, min(stepSamples, self.windowSamples))
         self.minCleanSpeechSamplesForVoiceMatch = max(16_000, minCleanSpeechSamplesForVoiceMatch)
         self.maxVoiceClipSamples = max(self.minCleanSpeechSamplesForVoiceMatch, maxVoiceClipSamples)
@@ -475,6 +478,14 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         var totalSamples: Int = 0
         var pcmHasher = SHA256()
         var processedUpToSample: Int = 0
+        var continuousFromSample: Int = 0
+        func finishedWindow(start: Int, end: Int) {
+            if start > processedUpToSample {
+                continuousFromSample = start
+                wasInterrupted = true
+            }
+            processedUpToSample = end
+        }
         var nextWindowEndSample: Int
         var wasShed = false
         var wasInterrupted = false
@@ -586,7 +597,13 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         guard let state = tracks[trackId], !state.pendingMerges.isEmpty else { return [] }
         let merges = state.pendingMerges
         state.pendingMerges.removeAll(keepingCapacity: true)
-        return merges
+        // A voice can change while an assignment is waiting for resume.
+        return merges.map { merge in
+            guard let current = state.speakersByCluster.values.first(where: { $0.id == merge.to.id }) else {
+                return merge
+            }
+            return LiveSpeakerMerge(fromSpeakerId: merge.fromSpeakerId, to: current)
+        }
     }
 
     /// Returns the current live speaker (possibly `.auto` matched via CAM++) for a
@@ -649,25 +666,26 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
             return updated
         }
 
-        let retryDelta = config.minCleanSpeechSamplesForVoiceMatch
-        if state.voiceClip.count >= config.minCleanSpeechSamplesForVoiceMatch {
-            let lastTried = state.lastVoiceMatchClipCount
-            if lastTried == 0 || state.voiceClip.count - lastTried >= retryDelta {
-                state.lastVoiceMatchClipCount = state.voiceClip.count
-                let bounded = state.voiceClip.count <= config.maxVoiceClipSamples
-                    ? state.voiceClip
-                    : Array(state.voiceClip.prefix(config.maxVoiceClipSamples))
-                if let rawEmbedding = try? voiceBackend.computeEmbedding(samples: bounded),
-                   let embedding = Voiceprint.normalized(rawEmbedding) {
-                    state.embedding = embedding
-                }
-            }
-        }
-
+        _ = matchSingleVoiceLocked(state, voiceBackend: voiceBackend)
         if !savedVoices.isEmpty {
             updated.append(contentsOf: recomputeGlobalVoiceAssignmentsLocked())
         }
         return updated
+    }
+
+    private func matchSingleVoiceLocked(
+        _ state: SingleSpeakerVoiceState,
+        voiceBackend: any LiveVoiceEmbeddingBackend
+    ) -> Bool {
+        let minimum = config.minCleanSpeechSamplesForVoiceMatch
+        guard state.voiceClip.count >= minimum, state.lastVoiceMatchClipCount == 0
+            || state.voiceClip.count - state.lastVoiceMatchClipCount >= minimum else { return false }
+        state.lastVoiceMatchClipCount = state.voiceClip.count
+        if let raw = try? voiceBackend.computeEmbedding(samples: state.voiceClip),
+           let embedding = Voiceprint.normalized(raw) {
+            state.embedding = embedding
+        }
+        return true
     }
 
     /// Checks `voicesDirectory` for saved-voice renames, forgets, or additions and
@@ -677,6 +695,20 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return refreshSavedVoicesLocked()
+    }
+
+    /// Read the current names for a deferred result without another model
+    /// call. The assignment can span tracks, some of which may have changed.
+    func resumedUpdates(for deferred: [LiveSpeakerInfo]) -> [LiveSpeakerInfo] {
+        lock.lock()
+        defer { lock.unlock() }
+        let changed = refreshSavedVoicesLocked()
+        var current: [String: LiveSpeakerInfo] = [:]
+        for state in tracks.values {
+            for speaker in state.speakersByCluster.values { current[speaker.id] = speaker }
+        }
+        for state in singleSpeakerStates.values { current[state.currentSpeaker.id] = state.currentSpeaker }
+        return (deferred + changed).compactMap { current.removeValue(forKey: $0.id) }
     }
 
     /// Appends newly resampled 16 kHz mono samples for a mixed track, running rolling
@@ -691,7 +723,26 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard let diarizer else { return [] }
+        let state = ingestLocked(samples, for: trackId)
+        guard sheddingLevel.allowsDiarization else {
+            state.wasShed = true
+            trimPCMBufferLocked(state)
+            return []
+        }
+        var updatedSpeakers = runWindowsLocked(state, diarizer: diarizer, sheddingLevel: sheddingLevel, oneWindow: false)
+        trimPCMBufferLocked(state)
+        if sheddingLevel.allowsVoiceMatching, let voiceBackend {
+            updateClusterEmbeddingsLocked(state: state, voiceBackend: voiceBackend)
+            reconcileReturningClustersLocked(state: state)
+            if !savedVoices.isEmpty {
+                updatedSpeakers.append(contentsOf: recomputeGlobalVoiceAssignmentsLocked())
+            }
+        }
 
+        return updatedSpeakers
+    }
+
+    private func ingestLocked(_ samples: [Float], for trackId: String) -> TrackDiarizationState {
         let state = tracks[trackId] ?? {
             let created = TrackDiarizationState(trackId: trackId, windowSamples: config.windowSamples)
             tracks[trackId] = created
@@ -702,14 +753,60 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         state.pcmBuffer.append(contentsOf: samples)
         state.totalSamples += samples.count
 
-        // Shedding ladder: if diarization is shed, record it and drop rolling window work
-        // without degrading audio capture or live ASR.
-        guard sheddingLevel.allowsDiarization else {
-            state.wasShed = true
-            trimPCMBufferLocked(state)
-            return []
-        }
+        return state
+    }
 
+    /// No later window can reach audio before this sample.
+    func earliestRetainedSample(for trackId: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return tracks[trackId]?.pcmBufferStartSample ?? 0
+    }
+
+    /// Keep a full window and one extra stride while speech catches up, or the
+    /// whole pending window when the track holds at most two windows after it starts.
+    func stageSamples(_ samples: [Float], for trackId: String, resource: LiveSheddingLevel) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard diarizer != nil, !samples.isEmpty else { return }
+        let state = ingestLocked(samples, for: trackId)
+        trimPCMBufferLocked(state, extra: config.stepSamples)
+        // A short wait can leave every window available. Mark an explicit
+        // resource restriction or an actual gap, even if Stop arrives now.
+        if !resource.allowsDiarization || state.pcmBufferStartSample > state.nextWindowEndSample - config.windowSamples {
+            state.wasShed = true
+        }
+    }
+
+    /// nil means no work. A non-nil result consumes the entire poll's optional
+    /// budget, including a failed call or a call that found no new speakers.
+    func serviceOneCall(for trackId: String, level: LiveSheddingLevel) -> [LiveSpeakerInfo]? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard level.allowsDiarization else { return nil }
+        if let state = tracks[trackId], let diarizer, state.totalSamples >= state.nextWindowEndSample {
+            // Inline returning-speaker probes would run multiple embeddings here.
+            // Reconcile those identities later, one bounded clip per poll.
+            let updates = runWindowsLocked(state, diarizer: diarizer, sheddingLevel: .noVoiceMatch, oneWindow: true)
+            trimPCMBufferLocked(state, extra: config.stepSamples)
+            return updates
+        }
+        guard level.allowsVoiceMatching, let voiceBackend else { return nil }
+        if let state = tracks[trackId] {
+            guard updateClusterEmbeddingsLocked(state: state, voiceBackend: voiceBackend, maxCalls: 1) else { return nil }
+            reconcileReturningClustersLocked(state: state)
+        } else if let speaker = singleSpeakerIdByTrackId[trackId], let single = singleSpeakerStates[speaker] {
+            guard matchSingleVoiceLocked(single, voiceBackend: voiceBackend) else { return nil }
+        } else {
+            return nil
+        }
+        return savedVoices.isEmpty ? [] : recomputeGlobalVoiceAssignmentsLocked()
+    }
+
+    private func runWindowsLocked(
+        _ state: TrackDiarizationState, diarizer: any LiveDiarizerBackend,
+        sheddingLevel: LiveSheddingLevel, oneWindow: Bool
+    ) -> [LiveSpeakerInfo] {
         var updatedSpeakers: [LiveSpeakerInfo] = refreshSavedVoicesLocked()
         while state.totalSamples >= state.nextWindowEndSample {
             let windowEnd = state.nextWindowEndSample
@@ -727,6 +824,7 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
             let localEnd = windowEnd - state.pcmBufferStartSample
             guard localStart >= 0, localEnd <= state.pcmBuffer.count, localEnd > localStart else {
                 state.wasInterrupted = true
+                if oneWindow { state.nextWindowEndSample = windowEnd + config.stepSamples }
                 break
             }
             let slice = Array(state.pcmBuffer[localStart..<localEnd])
@@ -740,24 +838,14 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
                     sheddingLevel: sheddingLevel
                 )
                 updatedSpeakers.append(contentsOf: created)
-                state.processedUpToSample = windowEnd
+                state.finishedWindow(start: windowStart, end: windowEnd)
                 state.nextWindowEndSample = windowEnd + config.stepSamples
+                if oneWindow { break }
             } catch {
                 // Capture isolation: diarizer failure never propagates to capture or ASR.
                 state.wasInterrupted = true
+                if oneWindow { state.nextWindowEndSample = windowEnd + config.stepSamples }
                 break
-            }
-        }
-
-        trimPCMBufferLocked(state)
-
-        // Update retained speaker embeddings & reconcile returning speakers across windows
-        // whenever CAM++ is available and not shed (even when savedVoices is empty).
-        if sheddingLevel.allowsVoiceMatching, let voiceBackend {
-            updateClusterEmbeddingsLocked(state: state, voiceBackend: voiceBackend)
-            reconcileReturningClustersLocked(state: state)
-            if !savedVoices.isEmpty {
-                updatedSpeakers.append(contentsOf: recomputeGlobalVoiceAssignmentsLocked())
             }
         }
 
@@ -794,7 +882,7 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
                 state: state,
                 sheddingLevel: sheddingLevel
             ))
-            state.processedUpToSample = windowEnd
+            state.finishedWindow(start: windowStart, end: windowEnd)
         } catch {
             state.wasInterrupted = true
             return []
@@ -821,12 +909,14 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
     }
 
     /// Returns the best-matching diarized speaker for `[startSample, endSample)` on `trackId`,
-    /// or `nil` when no diarization spans cover that range.
+    /// or `nil` until the entire line has been examined. One window may
+    /// contain only the first speaker of a longer line.
     public func speakerForSegment(trackId: String, startSample: Int, endSample: Int) -> LiveSpeakerInfo? {
         guard endSample > startSample else { return nil }
         lock.lock()
         defer { lock.unlock() }
-        guard let state = tracks[trackId], !state.spans.isEmpty else { return nil }
+        guard let state = tracks[trackId], !state.spans.isEmpty,
+              state.continuousFromSample <= startSample, state.processedUpToSample >= endSample else { return nil }
 
         var overlapByCluster: [Int32: Int] = [:]
         for span in state.spans {
@@ -961,9 +1051,15 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         return updated
     }
 
-    private func trimPCMBufferLocked(_ state: TrackDiarizationState) {
-        // Retain at most one full window of recent audio for the next overlapping window.
-        let keepFrom = max(0, state.totalSamples - config.windowSamples)
+    private func trimPCMBufferLocked(_ state: TrackDiarizationState, extra: Int = 0) {
+        // Deferred polls can retain one additional stride.
+        var keepFrom = max(0, state.totalSamples - config.windowSamples - extra)
+        // Speech goes first, so a short catch-up can finish reading before the next
+        // window gets its turn. Keep that window whole, up to two windows of audio.
+        let pendingStart = max(0, state.nextWindowEndSample - config.windowSamples)
+        if extra > 0, state.totalSamples - pendingStart <= 2 * config.windowSamples {
+            keepFrom = min(keepFrom, pendingStart)
+        }
         let dropCount = keepFrom - state.pcmBufferStartSample
         if dropCount > 0 && dropCount <= state.pcmBuffer.count {
             state.pcmBuffer.removeFirst(dropCount)
@@ -979,83 +1075,136 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         state: TrackDiarizationState,
         sheddingLevel: LiveSheddingLevel
     ) throws -> [LiveSpeakerInfo] {
-        // Identify global clusters already present in the temporal overlap region
-        // [windowStart, processedUpToSample). Any previously seen speaker absent from
-        // that overlap gets a bounded reference anchor prepended to the diarizer input
-        // so Sortformer preserves returning-speaker identities even without CAM++ or
-        // when voice matching is shed at `.noVoiceMatch`.
+        // Identify global clusters already present in the retained temporal overlap region
+        // [effectiveWindowStart, processedUpToSample). Any previously seen speaker absent from
+        // that overlap gets a bounded reference anchor prepended to the diarizer input so
+        // Sortformer preserves returning-speaker identities even without CAM++ or when voice
+        // matching is shed at `.noVoiceMatch`.
+        //
+        // When prepending anchors would exceed one Sortformer model chunk (<= 27.19 s / 435_040
+        // samples), we trim from the oldest edge of the overlap while preserving the full
+        // uncommitted tail and re-check which speakers remain in the retained overlap so an
+        // evicted overlap speaker is promoted into the rebalanced anchor set instead of losing
+        // both overlap and anchor evidence.
         let overlapEnd = state.processedUpToSample
-        var presentInOverlap = Set<Int32>()
-        if overlapEnd > windowStart && !state.spans.isEmpty {
-            for span in state.spans.reversed() {
-                if span.endSample <= windowStart { break }
-                if span.startSample < overlapEnd {
-                    presentInOverlap.insert(span.speakerCluster)
-                }
-            }
-        }
-
         let minAnchorSamples = max(1, min(config.sampleRate / 2, config.windowSamples / 8))
         let anchorSamplesPerSpeaker = min(4 * config.sampleRate, max(config.sampleRate, config.windowSamples / 4))
-        let maxAnchors = max(0, Self.maxConcurrentDiarizerSpeakers - presentInOverlap.count)
+        let maxSingleChunk = LiveDiarizationConfig.maxSingleChunkSamples
+        let uncommittedCount = max(0, min(windowPCM.count, windowEnd - overlapEnd))
+        let overlapCount = max(0, windowPCM.count - uncommittedCount)
+        let minOverlapToKeep = min(overlapCount, 4 * config.sampleRate)
+        let maxTotalAnchorSamples = max(0, maxSingleChunk - uncommittedCount - minOverlapToKeep)
+
+        func speakersPresent(from startSample: Int) -> Set<Int32> {
+            var present = Set<Int32>()
+            if overlapEnd > startSample && !state.spans.isEmpty {
+                for span in state.spans.reversed() {
+                    if span.endSample <= startSample { break }
+                    if span.startSample < overlapEnd {
+                        present.insert(span.speakerCluster)
+                    }
+                }
+            }
+            return present
+        }
+
+        var retainedWindowStart = windowStart
+        var plannedAnchors: [(global: Int32, length: Int)] = []
+        for _ in 0...(Self.maxConcurrentDiarizerSpeakers + 1) {
+            let presentInRetainedOverlap = speakersPresent(from: retainedWindowStart)
+            let maxAnchors = max(0, Self.maxConcurrentDiarizerSpeakers - presentInRetainedOverlap.count)
+            let absentCandidates: [Int32]
+            if maxAnchors > 0 {
+                absentCandidates = Array(state.speakersByCluster.keys
+                    .filter { global in
+                        !presentInRetainedOverlap.contains(global)
+                            && (state.voiceClipsByCluster[global]?.count ?? 0) >= minAnchorSamples
+                    }
+                    .sorted { lhs, rhs in
+                        let lhsLast = state.lastActiveSampleByCluster[lhs] ?? 0
+                        let rhsLast = state.lastActiveSampleByCluster[rhs] ?? 0
+                        if lhsLast != rhsLast { return lhsLast > rhsLast }
+                        return lhs < rhs
+                    }
+                    .prefix(maxAnchors)
+                    .sorted())
+            } else {
+                absentCandidates = []
+            }
+
+            if absentCandidates.isEmpty {
+                plannedAnchors = []
+                break
+            }
+
+            let perSpeakerBudget = min(anchorSamplesPerSpeaker, maxTotalAnchorSamples / absentCandidates.count)
+            var candidateAnchors: [(global: Int32, length: Int)] = []
+            var totalAnchorSamples = 0
+            if perSpeakerBudget >= minAnchorSamples {
+                for global in absentCandidates {
+                    guard let clip = state.voiceClipsByCluster[global] else { continue }
+                    let remainingAnchorBudget = maxTotalAnchorSamples - totalAnchorSamples
+                    let take = min(clip.count, min(perSpeakerBudget, remainingAnchorBudget))
+                    guard take >= minAnchorSamples else { continue }
+                    candidateAnchors.append((global: global, length: take))
+                    totalAnchorSamples += take
+                }
+            }
+            plannedAnchors = candidateAnchors
+
+            let requiredTrim = min(overlapCount, max(0, (totalAnchorSamples + windowPCM.count) - maxSingleChunk))
+            let nextRetainedStart = max(retainedWindowStart, windowStart + requiredTrim)
+            let nextPresent = speakersPresent(from: nextRetainedStart)
+            retainedWindowStart = nextRetainedStart
+            if nextPresent == presentInRetainedOverlap {
+                break
+            }
+        }
 
         var anchors: [DiarizerAnchor] = []
         let diarizerInput: [Float]
         let windowOffset: Int
+        var effectiveWindowStart = windowStart
+        var effectiveWindowPCM = windowPCM
 
-        if maxAnchors > 0 {
-            let absentCandidates = state.speakersByCluster.keys
-                .filter { global in
-                    !presentInOverlap.contains(global)
-                        && (state.voiceClipsByCluster[global]?.count ?? 0) >= minAnchorSamples
-                }
-                .sorted { lhs, rhs in
-                    let lhsLast = state.lastActiveSampleByCluster[lhs] ?? 0
-                    let rhsLast = state.lastActiveSampleByCluster[rhs] ?? 0
-                    if lhsLast != rhsLast { return lhsLast > rhsLast }
-                    return lhs < rhs
-                }
-                .prefix(maxAnchors)
-                .sorted()
-
-            if absentCandidates.isEmpty {
-                diarizerInput = windowPCM
-                windowOffset = 0
-            } else {
-                var combined: [Float] = []
-                let estimatedAnchorSamples = absentCandidates.reduce(0) { acc, global in
-                    acc + min(state.voiceClipsByCluster[global]?.count ?? 0, anchorSamplesPerSpeaker)
-                }
-                combined.reserveCapacity(estimatedAnchorSamples + windowPCM.count)
-                for global in absentCandidates {
-                    guard let clip = state.voiceClipsByCluster[global] else { continue }
-                    let take = min(clip.count, anchorSamplesPerSpeaker)
-                    guard take >= minAnchorSamples else { continue }
-                    let anchorStart = combined.count
-                    combined.append(contentsOf: clip.prefix(take))
-                    anchors.append(DiarizerAnchor(
-                        globalCluster: global,
-                        startSample: anchorStart,
-                        endSample: anchorStart + take
-                    ))
-                }
-                windowOffset = combined.count
-                combined.append(contentsOf: windowPCM)
-                diarizerInput = combined
-            }
-        } else {
-            diarizerInput = windowPCM
+        if plannedAnchors.isEmpty {
+            diarizerInput = effectiveWindowPCM
             windowOffset = 0
+        } else {
+            let totalAnchorSamples = plannedAnchors.reduce(0) { $0 + $1.length }
+            let trimFromStart = min(
+                overlapCount,
+                max(retainedWindowStart - windowStart, max(0, (totalAnchorSamples + effectiveWindowPCM.count) - maxSingleChunk))
+            )
+            if trimFromStart > 0 {
+                effectiveWindowStart += trimFromStart
+                effectiveWindowPCM = Array(effectiveWindowPCM.dropFirst(trimFromStart))
+            }
+            var combined: [Float] = []
+            combined.reserveCapacity(totalAnchorSamples + effectiveWindowPCM.count)
+            for item in plannedAnchors {
+                guard let clip = state.voiceClipsByCluster[item.global] else { continue }
+                let anchorStart = combined.count
+                combined.append(contentsOf: clip.prefix(item.length))
+                anchors.append(DiarizerAnchor(
+                    globalCluster: item.global,
+                    startSample: anchorStart,
+                    endSample: anchorStart + item.length
+                ))
+            }
+            windowOffset = combined.count
+            combined.append(contentsOf: effectiveWindowPCM)
+            diarizerInput = combined
         }
 
         let rawSpans = try diarizer.diarize(samples: diarizerInput)
         return integrateWindowSpansLocked(
             rawSpans,
-            windowStart: windowStart,
+            windowStart: effectiveWindowStart,
             windowEnd: windowEnd,
             windowOffset: windowOffset,
             anchors: anchors,
-            windowPCM: windowPCM,
+            windowPCM: effectiveWindowPCM,
             state: state,
             sheddingLevel: sheddingLevel
         )
@@ -1336,16 +1485,20 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
         return result
     }
 
+    @discardableResult
     private func updateClusterEmbeddingsLocked(
         state: TrackDiarizationState,
-        voiceBackend: any LiveVoiceEmbeddingBackend
-    ) {
+        voiceBackend: any LiveVoiceEmbeddingBackend, maxCalls: Int = .max
+    ) -> Bool {
+        var calls = 0
         let retryDelta = config.minCleanSpeechSamplesForVoiceMatch
         for cluster in state.speakersByCluster.keys.sorted() {
+            if calls >= maxCalls { break }
             guard let clip = state.voiceClipsByCluster[cluster],
                   clip.count >= config.minCleanSpeechSamplesForVoiceMatch else { continue }
             let lastTried = state.lastVoiceMatchClipCount[cluster] ?? 0
             if lastTried > 0 && clip.count - lastTried < retryDelta { continue }
+            calls += 1
             state.lastVoiceMatchClipCount[cluster] = clip.count
 
             let bounded = clip.count <= config.maxVoiceClipSamples
@@ -1355,6 +1508,7 @@ public final class LiveDiarizationCoordinator: @unchecked Sendable {
                   let embedding = Voiceprint.normalized(rawEmbedding) else { continue }
             state.embeddingsByCluster[cluster] = embedding
         }
+        return calls > 0
     }
 
     private func clustersOverlapInTime(_ a: Int32, _ b: Int32, spans: [LiveDiarizationSpan]) -> Bool {

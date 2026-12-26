@@ -199,8 +199,8 @@ def verify(root: Path = ROOT) -> int:
             else:
                 forbidden_tokens.add(token_id)
 
-    if base_active_count != 54:
-        raise ValueError(f'Expected 54 active colours in tokens block, got {base_active_count}')
+    if base_active_count != 55:
+        raise ValueError(f'Expected 55 active colours in tokens block, got {base_active_count}')
 
     parsed_entries: dict[str, tuple[str, str, str, str]] = {}
     for prop_prefix, token_id, swift_name, light, dark in ENTRY_RE.findall(swift_text):

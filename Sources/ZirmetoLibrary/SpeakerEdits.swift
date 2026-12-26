@@ -37,6 +37,17 @@ public enum SpeakerEdits {
             $0.properties.generalCategory == .control || $0.properties.generalCategory == .format
         }
     }
+    /// Published speakers can be renamed/marked background during Transcribing and Completed
+    /// (D130 / HARMONY §3.1), while provisional recording labels stay read-only.
+    public static func canEdit(_ meeting: LibraryMeeting) -> Bool {
+        meeting.metadataRevision != nil && !meeting.metadataReadOnly &&
+        meeting.state.lifecycle == .saved && !meeting.speakers.isEmpty
+    }
+    /// Speaker merges and undo-merge remain disabled while transcription is queued or running
+    /// so speaker IDs are never mutated underneath an active transcription pass.
+    public static func canMerge(_ meeting: LibraryMeeting) -> Bool {
+        canEdit(meeting) && ![.queued, .running].contains(meeting.state.transcript)
+    }
     /// Fresh validation runs inside the metadata transaction's directory lock.
     /// The UI supplies security-scoped Library roots and serializes against move/Trash/Quit.
     public static func apply(_ edit:Edit,to meeting:LibraryMeeting,roots:[URL],scanner:LibraryScanner? = nil) throws {
@@ -52,8 +63,14 @@ public enum SpeakerEdits {
         var snapshot: BatchSnapshot?
         try MeetingMetadataWriter(directory:directory,id:meeting.id).transaction(skippingUnchanged:true) { document in
             guard let fresh=scanner.meeting(at:directory),fresh.id==meeting.id,
-                  fresh.metadataRevision != nil,!fresh.metadataReadOnly,fresh.state.lifecycle == .saved,
-                  ![.queued,.running].contains(fresh.state.transcript) else {throw POSIXError(.EPERM)}
+                  fresh.metadataRevision != nil,!fresh.metadataReadOnly,fresh.state.lifecycle == .saved else {throw POSIXError(.EPERM)}
+            let activeTranscription = [.queued,.running].contains(fresh.state.transcript)
+            switch edit {
+            case .merge, .undoMerge:
+                if activeTranscription { throw POSIXError(.EPERM) }
+            case .name, .batch, .restore:
+                break
+            }
             switch edit {
             case .name(let id,let value):
                 guard validName(value),let speaker=fresh.speakers.first(where:{$0.id==id}) else {throw POSIXError(.EINVAL)}

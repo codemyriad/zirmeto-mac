@@ -55,11 +55,26 @@ public enum ParakeetWords {
 public final class ParakeetEngine {
     private let handle: OpaquePointer
     private let operations = NSLock()
+    /// One thread for each performance core, from 2 to 4. Two is the count of every earlier version; on an M4, four
+    /// were over 50% faster with the same words and times, and more than four were no faster.
+    public static func threads(performanceCores: Int) -> Int32 { Int32(min(4,max(2,performanceCores))) }
+    /// Intel Macs have no `perflevel0`: all of their cores count.
+    public static func performanceCores() -> Int {
+        for name in ["hw.perflevel0.physicalcpu","hw.physicalcpu"] {
+            var count: Int32 = 0; var size = MemoryLayout<Int32>.size
+            if sysctlbyname(name,&count,&size,nil,0) == 0, count > 0 { return Int(count) }
+        }
+        return 0
+    }
+    public static func defaultThreads() -> Int32 {
+        threads(performanceCores: performanceCores())
+    }
     public init(assets: ParakeetAssets) throws {
         guard let value = getenv("ORT_DISABLE_TELEMETRY"), String(cString:value) == "1" else { throw ParakeetFailure.privacy }
         var error = [CChar](repeating:0,count:4096)
+        let threads = Self.threads(performanceCores:Self.performanceCores())
         let handle = assets.library.path.withCString { library in assets.ort.path.withCString { ort in assets.model.path.withCString { model in
-            zirmeto_sherpa_create(library,ort,model,&error,error.count)
+            zirmeto_sherpa_create(library,ort,model,threads,&error,error.count)
         } } }
         guard let handle else { throw ParakeetFailure.runtime(String(decoding:error.prefix { $0 != 0 }.map { UInt8(bitPattern:$0) },as:UTF8.self)) }
         self.handle = handle
@@ -112,9 +127,13 @@ public final class NemotronDiarizationEngine: LiveDiarizerBackend, @unchecked Se
     private let operations = NSLock()
     public let modelIdentity: String
 
+    public static func defaultNumThreads(performanceCores: Int = ParakeetEngine.performanceCores()) -> Int32 {
+        ParakeetEngine.threads(performanceCores: performanceCores)
+    }
+
     public init(
         assets: ParakeetAssets,
-        numThreads: Int32 = 2,
+        numThreads: Int32 = NemotronDiarizationEngine.defaultNumThreads(),
         minDurationOn: Float = 0.0,
         minDurationOff: Float = 0.0,
         modelIdentity: String = NemotronDiarizationPin.modelIdentity
@@ -250,7 +269,11 @@ public final class VoiceEmbeddingSession: LiveVoiceEmbeddingBackend, @unchecked 
     private let handle: OpaquePointer
     private let operations = NSLock()
 
-    public init(assets: ParakeetAssets, numThreads: Int32 = 2) throws {
+    public static func defaultNumThreads(performanceCores: Int = ParakeetEngine.performanceCores()) -> Int32 {
+        ParakeetEngine.threads(performanceCores: performanceCores)
+    }
+
+    public init(assets: ParakeetAssets, numThreads: Int32 = VoiceEmbeddingSession.defaultNumThreads()) throws {
         guard let value = getenv("ORT_DISABLE_TELEMETRY"), String(cString: value) == "1" else {
             throw ParakeetFailure.privacy
         }
@@ -377,7 +400,8 @@ public enum WorkerDiarizationSupport {
             guard let verified = try? ParakeetAssets.bundledDiarizationModel(in: diarURL) else { return nil }
             diarAssets = verified
         }
-        guard let diarEngine = try? NemotronDiarizationEngine(assets: diarAssets) else { return nil }
+        let threads = ParakeetEngine.defaultThreads()
+        guard let diarEngine = try? NemotronDiarizationEngine(assets: diarAssets, numThreads: threads) else { return nil }
 
         var voiceSession: VoiceEmbeddingSession?
         var voicesDirURL: URL?
@@ -400,7 +424,7 @@ public enum WorkerDiarizationSupport {
             } else {
                 voiceAssets = try? ParakeetAssets.bundledVoiceModel(in: voiceURL)
             }
-            if let voiceAssets, let session = try? VoiceEmbeddingSession(assets: voiceAssets) {
+            if let voiceAssets, let session = try? VoiceEmbeddingSession(assets: voiceAssets, numThreads: threads) {
                 voiceSession = session
             }
         }

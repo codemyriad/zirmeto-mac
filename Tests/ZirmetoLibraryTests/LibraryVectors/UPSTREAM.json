@@ -1,7 +1,7 @@
 {
   "repository": "cassini-ux",
   "path": "vectors/library-vectors",
-  "commit": "aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7",
+  "commit": "48e2bf696b2e8b578a3b8ae76c759ab1de260651",
   "sha256": {
     "README.md": "3b403f382f5ba8afd96d9ec2d2acf7fe104850650a5b129bb8907ec823f77c1e",
     "assets/001-minimal-v1.opus": "d0ad2b147822c9edc39203b1e7ee51ca38c9b41835b857a42cc639ed30743662",

@@ -70,7 +70,8 @@ public enum CoherePin {
         let runtimePart = clean(runtimeIdentity, lowercase: false)
         let archPart = clean(architecture, lowercase: true)
         let backendPart = clean(backend, lowercase: true)
-        return "\(modelPart);runtime=\(runtimePart);arch=\(archPart);backend=\(backendPart)"
+        // Earlier sessions cached partial output and skipped unreadable word rows.
+        return "\(modelPart);runtime=\(runtimePart);arch=\(archPart);backend=\(backendPart);words=2"
     }
 
     /// Normalize a BCP-47 tag (e.g. "en-US", "pt-BR") to one of Cohere Nano's 14 ISO codes, or nil.

@@ -56,6 +56,25 @@ Release tags must have a successful push-to-main CI run on the identical commit.
 The release workflow retains its version-stamped release build and publication.
 This change does not create a tag or publish a release.
 
+## Sharing a Mac with iOS
+
+The kit job checks the downloaded product metadata and hashes before
+waiting for the shared Mac lock. An incomplete transfer still gets one
+retry. The job then takes the lock once for both product restores and all
+kit tests. Each restore rechecks identity, contents and archive safety.
+Any extraction or local Swift rebuild stays under the lock.
+
+The test step allows 105 minutes for the host queue, caps work on
+the shared Mac at 30 minutes after admission and reserves a minute for
+cleanup. The job allows nine more minutes for setup,
+downloads and reports. The longer queue budget applies only to the kit
+batch on a shared host.
+
+The native log, browser capture and Library checks still have individual
+limits of three, eight and five minutes once they start. Their output is
+included with the unit test logs. The model and general Swift partitions
+retain their progress watchdog and collect stacks when output stops.
+
 ## Measuring
 
 Run `python3 scripts/ci-metrics.py --sha COMMIT --output evidence.json` for a PR

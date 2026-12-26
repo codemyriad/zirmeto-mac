@@ -128,8 +128,34 @@ struct SpeakerEditsTests {
             var transcript=$0["transcript"] as! [String:Any];transcript["status"]="queued";$0["transcript"]=transcript
         }
         let before=try document(m)
-        #expect(throws:(any Error).self) {try SpeakerEdits.apply(.name(speaker:"a",value:"Alice"),to:m,roots:[root])}
+        let queued = try #require(LibraryScanner(root:root).meeting(at:m.folder))
+        #expect(SpeakerEdits.canEdit(queued))
+        #expect(!SpeakerEdits.canMerge(queued))
+        // Merging speaker IDs while queued/running is disabled and refused; renaming published speakers is allowed (D130).
+        #expect(throws:(any Error).self) {try SpeakerEdits.apply(.merge(from:"b",into:"a"),to:queued,roots:[root])}
+        #expect(throws:(any Error).self) {try SpeakerEdits.apply(.undoMerge,to:queued,roots:[root])}
         #expect(try document(m)==before)
+        try SpeakerEdits.apply(.name(speaker:"a",value:"Alice"),to:queued,roots:[root])
+        let updated = try #require(LibraryScanner(root:root).meeting(at:m.folder))
+        #expect(updated.speaker(for:"a")?.name == "Alice")
+        #expect(updated.speaker(for:"a")?.provenance == .user)
+
+        // Running state likewise allows renaming while keeping Merge / Undo Merge disabled.
+        try MeetingMetadataWriter(directory:m.folder,id:m.id).transaction {
+            var transcript=$0["transcript"] as! [String:Any];transcript["status"]="running";$0["transcript"]=transcript
+        }
+        let running = try #require(LibraryScanner(root:root).meeting(at:m.folder))
+        #expect(SpeakerEdits.canEdit(running))
+        #expect(!SpeakerEdits.canMerge(running))
+        #expect(throws:(any Error).self) {try SpeakerEdits.apply(.merge(from:"b",into:"a"),to:running,roots:[root])}
+
+        // Once completed, both editing and merging are enabled.
+        try MeetingMetadataWriter(directory:m.folder,id:m.id).transaction {
+            var transcript=$0["transcript"] as! [String:Any];transcript["status"]="done";$0["transcript"]=transcript
+        }
+        let completed = try #require(LibraryScanner(root:root).meeting(at:m.folder))
+        #expect(SpeakerEdits.canEdit(completed))
+        #expect(SpeakerEdits.canMerge(completed))
     }
     @Test func chipOnlySpeakerCanBeNamedAndMerged() throws {
         let (root,m)=try fixture();defer {try? FileManager.default.removeItem(at:root)}

@@ -15,16 +15,20 @@ restore compiled Swift objects from a different source fingerprint.
   an architecture do not need a compiler slot. Installing Rosetta still does.
   The producer groups SwiftPM compilation, path verification and packaging
   into one step. The ARM app build reacquires the lock after cache restores.
-  The worker and macOS 27 acceptance jobs each restore products and then run
-  their selected checks or build in a second step. The universal Release job
-  also restores products first, then holds one lock for tool setup, Sparkle
-  verification, generation, compilation, bundle checks, packing and ZIP creation.
-  If ZIP creation fails, CI still uploads the verified product and fails the job.
-  Cancellation or an earlier failure prevents both product and ZIP uploads.
-  On provisioned runners these four jobs allow two one-hour waits for serial
-  iPhone and iPad test phases.
-  The dedicated GUI runner serializes display setup, tests of the prebuilt app
-  and screenshot export.
+  The worker, macOS 27 acceptance, spectrogram and standalone Whistle jobs each
+  restore products and then run their selected checks or build in a single
+  grouped locked step. The universal Release job also restores products first,
+  then holds one lock for tool setup, Sparkle verification, generation,
+  compilation, bundle checks, packing and ZIP creation. If ZIP creation fails,
+  CI still uploads the verified product and fails the job. Cancellation or an
+  earlier failure prevents both product and ZIP uploads. On provisioned runners
+  these jobs allow two one-hour waits for serial iPhone and iPad test phases
+  (`ZIRMETO_CI_LOCK_SECONDS=3600`). The dedicated GUI runner serializes display
+  setup, tests of the prebuilt app (including `ux-shot.yml` window captures)
+  and screenshot export without reacquiring the compiler lock; `ux-shot.yml`
+  budgets one one-hour wait for `ci-products` restore. The Mac nightly `ci.yml`
+  schedule runs at `13 0 * * *` UTC so it finishes before `screenshot-refresh.yml`
+  (02:17 UTC) and the iOS nightly gates (02:53 / 03:23 UTC).
 - Release builds and macOS 27 acceptance restore only `assets` and `runtime`.
   Their verified extraction writes to the job's own `build/Whistle`, `build/Opus`,
   `build/Parakeet` and `build/Cohere`. It cannot compile. For each attempt,
@@ -37,8 +41,7 @@ restore compiled Swift objects from a different source fingerprint.
   new download. The subsequent builds still acquire the shared lock.
 - The wrapper uses the **same blocking flock** as iOS `scripts/test-events.py`.
   It prints the current holder and time spent waiting. The default acquisition
-  deadline is 45 minutes. The four jobs above set `ZIRMETO_CI_LOCK_SECONDS`
-  to 3600. The fleet shares `/Users/m1` across accounts, including the GUI
+  deadline is 45 minutes. The jobs above set `ZIRMETO_CI_LOCK_SECONDS` to 3600. The fleet shares `/Users/m1` across accounts, including the GUI
   account. Other hosts use the current home directory.
   `ZIRMETO_HEAVY_LOCK` or `ZIRMETO_HEAVY_LOCK_ROOT` can override this. The GUI
   account may lock the owner's existing 0644 file read-only. Provision that file

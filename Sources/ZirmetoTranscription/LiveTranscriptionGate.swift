@@ -377,7 +377,7 @@ public final class LiveSystemResourceProbe: @unchecked Sendable {
         return CPUTicks(active: active, total: total)
     }
 
-    private static func readAvailableMemoryBytes() -> UInt64 {
+    package static func readAvailableMemoryBytes() -> UInt64 {
         var stat = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
         let result = withUnsafeMutablePointer(to: &stat) { ptr in

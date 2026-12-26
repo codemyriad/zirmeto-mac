@@ -149,6 +149,7 @@ public final class LiveTranscriptStore: @unchecked Sendable {
         var speakers: [String: LiveSpeakerInfo] = [:]
         var segmentSpeakerOverrides: [String: String] = [:]
         var touchOrder: UInt64 = 0
+        var revision: UInt64 = 0
     }
 
     private let lock = NSLock()
@@ -209,6 +210,7 @@ public final class LiveTranscriptStore: @unchecked Sendable {
             bucket.segments.insert(normalized, at: low)
         }
 
+        bucket.revision &+= 1
         buckets[folderPath] = bucket
         evictIfNeededLocked()
         return true
@@ -226,6 +228,7 @@ public final class LiveTranscriptStore: @unchecked Sendable {
         let changed = mergeSpeakerLocked(info, into: &bucket, allowOverwrite: true)
         guard changed else { return false }
         bucket.touchOrder = touchCounter
+        bucket.revision &+= 1
         buckets[folderPath] = bucket
         evictIfNeededLocked()
         return true
@@ -254,6 +257,7 @@ public final class LiveTranscriptStore: @unchecked Sendable {
         }
         guard changed else { return false }
         bucket.touchOrder = touchCounter
+        bucket.revision &+= 1
         buckets[folderPath] = bucket
         evictIfNeededLocked()
         return true
@@ -263,15 +267,65 @@ public final class LiveTranscriptStore: @unchecked Sendable {
     /// with any retroactive segment-to-speaker reassignments applied while preserving IDs.
     public func snapshot(for folderPath: String, limit: Int = defaultSnapshotLimit) -> [LiveTranscriptSegment] {
         guard limit > 0 else { return [] }
+        return resolveSegments(for: folderPath, limit: limit)
+    }
+
+    /// Returns all segments for `folderPath` in session-time order with retroactive speaker
+    /// reassignments applied (D130 / D-1694: full-page lazy transcript without a 300-row cap).
+    public func allSegments(for folderPath: String) -> [LiveTranscriptSegment] {
+        resolveSegments(for: folderPath, limit: nil)
+    }
+
+    /// Builds an immutable `LiveTranscriptSnapshot` (resolved segments, precomputed speaker headers,
+    /// and interval coverage index) while holding the store lock only for O(1) handle copies.
+    /// Intended to be called off the main actor.
+    public func buildSnapshot(for folderPath: String) -> LiveTranscriptSnapshot {
+        let copied: (segments: [LiveTranscriptSegment], overrides: [String: String], speakers: [String: LiveSpeakerInfo], revision: UInt64)?
         lock.lock()
-        defer { lock.unlock() }
-        guard let bucket = buckets[folderPath], !bucket.segments.isEmpty else { return [] }
-        let slice = bucket.segments.count <= limit
-            ? bucket.segments
-            : Array(bucket.segments.suffix(limit))
-        guard !bucket.segmentSpeakerOverrides.isEmpty else { return slice }
-        return slice.map { segment in
-            guard let overriddenId = bucket.segmentSpeakerOverrides[segment.id],
+        if let bucket = buckets[folderPath], !bucket.segments.isEmpty {
+            copied = (bucket.segments, bucket.segmentSpeakerOverrides, bucket.speakers, bucket.revision)
+        } else {
+            copied = nil
+        }
+        lock.unlock()
+
+        guard let copied else { return .empty }
+        let resolved = Self.applyOverrides(
+            to: copied.segments,
+            overrides: copied.overrides,
+            speakers: copied.speakers
+        )
+        return LiveTranscriptSnapshot(revision: copied.revision, segments: resolved, speakers: copied.speakers)
+    }
+
+    private func resolveSegments(for folderPath: String, limit: Int?) -> [LiveTranscriptSegment] {
+        let copied: (segments: [LiveTranscriptSegment], overrides: [String: String], speakers: [String: LiveSpeakerInfo])?
+        lock.lock()
+        if let bucket = buckets[folderPath], !bucket.segments.isEmpty {
+            copied = (bucket.segments, bucket.segmentSpeakerOverrides, bucket.speakers)
+        } else {
+            copied = nil
+        }
+        lock.unlock()
+
+        guard let copied else { return [] }
+        let slice: [LiveTranscriptSegment]
+        if let limit, copied.segments.count > limit {
+            slice = Array(copied.segments.suffix(limit))
+        } else {
+            slice = copied.segments
+        }
+        return Self.applyOverrides(to: slice, overrides: copied.overrides, speakers: copied.speakers)
+    }
+
+    private static func applyOverrides(
+        to segments: [LiveTranscriptSegment],
+        overrides: [String: String],
+        speakers: [String: LiveSpeakerInfo]
+    ) -> [LiveTranscriptSegment] {
+        guard !overrides.isEmpty else { return segments }
+        return segments.map { segment in
+            guard let overriddenId = overrides[segment.id],
                   overriddenId != segment.speakerId else {
                 return segment
             }
@@ -282,7 +336,7 @@ public final class LiveTranscriptStore: @unchecked Sendable {
                 endMs: segment.endMs,
                 text: segment.text,
                 speakerId: overriddenId,
-                speaker: bucket.speakers[overriddenId] ?? segment.speaker
+                speaker: speakers[overriddenId] ?? segment.speaker
             )
         }
     }
@@ -360,6 +414,312 @@ public final class LiveTranscriptStore: @unchecked Sendable {
                 buckets.removeValue(forKey: oldest)
             } else {
                 break
+            }
+        }
+    }
+}
+
+/// Precomputed row for lazy live transcript rendering with stable identity (`segment.id`),
+/// off-main resolved speaker metadata, and speaker-header visibility (D130, BUG-CLASSES #1, #2).
+public struct LiveTranscriptRow: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let segment: LiveTranscriptSegment
+    public let resolvedSpeaker: LiveSpeakerInfo?
+    public let showSpeakerHeader: Bool
+    public let rowIndex: Int
+
+    public init(
+        segment: LiveTranscriptSegment,
+        resolvedSpeaker: LiveSpeakerInfo?,
+        showSpeakerHeader: Bool,
+        rowIndex: Int
+    ) {
+        self.id = segment.id
+        self.segment = segment
+        self.resolvedSpeaker = resolvedSpeaker
+        self.showSpeakerHeader = showSpeakerHeader
+        self.rowIndex = rowIndex
+    }
+}
+
+/// Interval-aware coverage index for start-sorted live segments, supporting overlapping
+/// tracks and rejecting uncovered gaps or trailing silence (D130, BUG-CLASSES #1, #4).
+public struct LiveTranscriptCoverageIndex: Equatable, Sendable {
+    public let prefixMaxEndMs: [Int64]
+
+    public static let empty = LiveTranscriptCoverageIndex(segments: [])
+
+    public init(segments: [LiveTranscriptSegment]) {
+        var maxEnds: [Int64] = []
+        maxEnds.reserveCapacity(segments.count)
+        var runningMax: Int64 = Int64.min
+        for segment in segments {
+            if segment.endMs > runningMax { runningMax = segment.endMs }
+            maxEnds.append(runningMax)
+        }
+        self.prefixMaxEndMs = maxEnds
+    }
+
+    /// Returns the index of the latest-starting segment whose interval `[startMs, endMs]`
+    /// actually covers `atMs`, or `nil` if `atMs` falls in a gap, before speech, or in trailing silence.
+    public func coveringIndex(at atMs: Int64, in segments: [LiveTranscriptSegment]) -> Int? {
+        guard !segments.isEmpty, prefixMaxEndMs.count == segments.count else { return nil }
+        var low = 0
+        var high = segments.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if segments[mid].startMs <= atMs { low = mid + 1 } else { high = mid }
+        }
+        var idx = low - 1
+        while idx >= 0 && prefixMaxEndMs[idx] >= atMs {
+            let seg = segments[idx]
+            if seg.startMs <= atMs && atMs <= seg.endMs {
+                return idx
+            }
+            idx -= 1
+        }
+        return nil
+    }
+
+    /// Standalone interval-aware lookup over start-sorted `segments` without a prebuilt index.
+    public static func coveringIndex(at atMs: Int64, in segments: [LiveTranscriptSegment]) -> Int? {
+        guard !segments.isEmpty else { return nil }
+        var low = 0
+        var high = segments.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if segments[mid].startMs <= atMs { low = mid + 1 } else { high = mid }
+        }
+        var idx = low - 1
+        while idx >= 0 {
+            let seg = segments[idx]
+            if seg.startMs <= atMs && atMs <= seg.endMs {
+                return idx
+            }
+            idx -= 1
+        }
+        return nil
+    }
+}
+
+/// Immutable snapshot of a recording's live transcript built off the main actor.
+public struct LiveTranscriptSnapshot: Equatable, Sendable {
+    public let revision: UInt64
+    public let segments: [LiveTranscriptSegment]
+    public let rows: [LiveTranscriptRow]
+    public let speakers: [String: LiveSpeakerInfo]
+    public let coverageIndex: LiveTranscriptCoverageIndex
+
+    public static let empty = LiveTranscriptSnapshot(revision: 0, segments: [], speakers: [:])
+
+    public init(revision: UInt64, segments: [LiveTranscriptSegment], speakers: [String: LiveSpeakerInfo]) {
+        self.revision = revision
+        self.segments = segments
+        self.speakers = speakers
+        self.coverageIndex = LiveTranscriptCoverageIndex(segments: segments)
+        var builtRows: [LiveTranscriptRow] = []
+        builtRows.reserveCapacity(segments.count)
+        var previousSpeakerID: String?
+        for (index, segment) in segments.enumerated() {
+            let speaker: LiveSpeakerInfo?
+            if let speakerId = segment.speakerId, let updated = speakers[speakerId] {
+                speaker = updated
+            } else {
+                speaker = segment.speaker
+            }
+            let showHeader: Bool
+            if let speaker {
+                showHeader = (index == 0) || (previousSpeakerID != speaker.id)
+                previousSpeakerID = speaker.id
+            } else {
+                showHeader = false
+                previousSpeakerID = nil
+            }
+            builtRows.append(
+                LiveTranscriptRow(
+                    segment: segment,
+                    resolvedSpeaker: speaker,
+                    showSpeakerHeader: showHeader,
+                    rowIndex: index
+                )
+            )
+        }
+        self.rows = builtRows
+    }
+
+    public var isEmpty: Bool { segments.isEmpty }
+
+    public func resolvedSpeaker(for segment: LiveTranscriptSegment) -> LiveSpeakerInfo? {
+        if let speakerId = segment.speakerId, let updated = speakers[speakerId] {
+            return updated
+        }
+        return segment.speaker
+    }
+
+    public func coveringSegment(at atMs: Int64) -> LiveTranscriptSegment? {
+        coverageIndex.coveringIndex(at: atMs, in: segments).map { segments[$0] }
+    }
+}
+
+/// Off-main coalescing publisher that builds immutable `LiveTranscriptSnapshot`s outside
+/// the main actor and guards delivery with monotonic per-folder and global generations.
+public final class LiveTranscriptPublisher: @unchecked Sendable {
+    public struct Publication: Sendable {
+        public let folderPath: String
+        public let snapshot: LiveTranscriptSnapshot
+        public let folderGeneration: UInt64
+        public let globalGeneration: UInt64
+    }
+
+    private let store: LiveTranscriptStore
+    private let lock = NSLock()
+    private var dirtyFolders: Set<String> = []
+    private var folderGenerations: [String: UInt64] = [:]
+    private var globalGeneration: UInt64 = 0
+    private var workerRunning = false
+    private let deliver: @Sendable ([Publication]) async -> Void
+
+    public init(
+        store: LiveTranscriptStore = LiveTranscriptStore(),
+        deliver: @escaping @Sendable ([Publication]) async -> Void
+    ) {
+        self.store = store
+        self.deliver = deliver
+    }
+
+    /// Parses and ingests an event line off-main, scheduling coalesced off-main snapshot assembly.
+    @discardableResult
+    public func ingest(eventData: Data, for canonicalFolderPath: String) -> Bool {
+        struct EventKind: Decodable { let event: String }
+        guard let kind = try? JSONDecoder().decode(EventKind.self, from: eventData) else { return false }
+
+        var changed = false
+        if kind.event == LiveSegmentEvent.eventName,
+           let envelope = try? JSONDecoder().decode(LiveSegmentEvent.self, from: eventData) {
+            changed = store.append(envelope.segment, for: canonicalFolderPath)
+        } else if kind.event == LiveSpeakerUpdateEvent.eventName,
+                  let envelope = try? JSONDecoder().decode(LiveSpeakerUpdateEvent.self, from: eventData) {
+            changed = store.updateSpeaker(envelope.speaker, for: canonicalFolderPath)
+        } else if kind.event == LiveSegmentSpeakerReassignmentEvent.eventName,
+                  let envelope = try? JSONDecoder().decode(LiveSegmentSpeakerReassignmentEvent.self, from: eventData) {
+            changed = store.reassignSegmentSpeakers(envelope.assignments, for: canonicalFolderPath)
+        }
+        guard changed else { return false }
+        schedulePublish(for: canonicalFolderPath)
+        return true
+    }
+
+    @discardableResult
+    public func append(_ segment: LiveTranscriptSegment, for canonicalFolderPath: String) -> Bool {
+        guard store.append(segment, for: canonicalFolderPath) else { return false }
+        schedulePublish(for: canonicalFolderPath)
+        return true
+    }
+
+    @discardableResult
+    public func updateSpeaker(_ info: LiveSpeakerInfo, for canonicalFolderPath: String) -> Bool {
+        guard store.updateSpeaker(info, for: canonicalFolderPath) else { return false }
+        schedulePublish(for: canonicalFolderPath)
+        return true
+    }
+
+    @discardableResult
+    public func reassignSegmentSpeakers(_ assignments: [LiveSegmentSpeakerAssignment], for canonicalFolderPath: String) -> Bool {
+        guard store.reassignSegmentSpeakers(assignments, for: canonicalFolderPath) else { return false }
+        schedulePublish(for: canonicalFolderPath)
+        return true
+    }
+
+    /// Clears a single recording and invalidates any in-flight off-main snapshot builds for it.
+    public func clear(folderPath: String) {
+        store.clear(folderPath: folderPath)
+        lock.lock()
+        dirtyFolders.remove(folderPath)
+        folderGenerations[folderPath, default: 0] &+= 1
+        lock.unlock()
+    }
+
+    /// Clears all recordings and invalidates all in-flight off-main snapshot builds.
+    public func clearAll() {
+        store.clearAll()
+        lock.lock()
+        dirtyFolders.removeAll()
+        folderGenerations.removeAll()
+        globalGeneration &+= 1
+        lock.unlock()
+    }
+
+    /// Returns true iff the given publication's generations are still current (no newer
+    /// mutation or clear has occurred for that folder or globally).
+    public func isCurrent(_ publication: Publication) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard globalGeneration == publication.globalGeneration else { return false }
+        return (folderGenerations[publication.folderPath] ?? 0) == publication.folderGeneration
+    }
+
+    /// Seeds a folder synchronously (DEBUG screenshot fixtures only) and returns its built snapshot.
+    public func seed(folderPath: String, segments: [LiveTranscriptSegment], speakers: [LiveSpeakerInfo]) -> LiveTranscriptSnapshot {
+        clear(folderPath: folderPath)
+        for speaker in speakers {
+            store.updateSpeaker(speaker, for: folderPath)
+        }
+        for segment in segments {
+            store.append(segment, for: folderPath)
+        }
+        lock.lock()
+        folderGenerations[folderPath, default: 0] &+= 1
+        lock.unlock()
+        return store.buildSnapshot(for: folderPath)
+    }
+
+    private func schedulePublish(for folderPath: String) {
+        lock.lock()
+        folderGenerations[folderPath, default: 0] &+= 1
+        dirtyFolders.insert(folderPath)
+        let shouldStart = !workerRunning
+        if shouldStart { workerRunning = true }
+        lock.unlock()
+
+        guard shouldStart else { return }
+        Task.detached(priority: .userInitiated) { [weak self] in
+            await self?.runPublishLoop()
+        }
+    }
+
+    private func drainNextBatch() -> [(path: String, folderGen: UInt64, globalGen: UInt64)]? {
+        lock.lock()
+        defer { lock.unlock() }
+        if dirtyFolders.isEmpty {
+            workerRunning = false
+            return nil
+        }
+        let currentGlobal = globalGeneration
+        let batch = dirtyFolders.map { path in
+            (path: path, folderGen: folderGenerations[path] ?? 0, globalGen: currentGlobal)
+        }
+        dirtyFolders.removeAll()
+        return batch
+    }
+
+    private func runPublishLoop() async {
+        while let batch = drainNextBatch() {
+            var publications: [Publication] = []
+            publications.reserveCapacity(batch.count)
+            for item in batch {
+                let snapshot = store.buildSnapshot(for: item.path)
+                let pub = Publication(
+                    folderPath: item.path,
+                    snapshot: snapshot,
+                    folderGeneration: item.folderGen,
+                    globalGeneration: item.globalGen
+                )
+                if isCurrent(pub) {
+                    publications.append(pub)
+                }
+            }
+            if !publications.isEmpty {
+                await deliver(publications)
             }
         }
     }

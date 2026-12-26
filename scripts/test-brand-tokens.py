@@ -37,9 +37,9 @@ class BrandTokenSyncTests(unittest.TestCase):
         return base
 
     def test_real_repository_passes(self) -> None:
-        self.assertEqual(checker.verify(ROOT), 54)
+        self.assertEqual(checker.verify(ROOT), 55)
         doc = json.loads((ROOT / 'Zirmeto/Resources/Brand/tokens.json').read_text(encoding='utf-8'))
-        self.assertEqual(len(doc['tokens']), 54)
+        self.assertEqual(len(doc['tokens']), 55)
         for mode in ('light', 'dark'):
             roles = {key: value[mode] for key, value in doc['tokens'].items()}
             for role in ('accent', 'accent-strong', 'accent-ink', 'highlight-ink'):
@@ -116,7 +116,7 @@ class BrandTokenSyncTests(unittest.TestCase):
         upstream_path.write_text(json.dumps(pin, indent=2) + '\n', encoding='utf-8')
         swift = base / 'Zirmeto/Theme/ZirmetoTokens.swift'
         swift.write_text(checker.render_swift(base), encoding='utf-8')
-        self.assertEqual(checker.verify(base), 54)
+        self.assertEqual(checker.verify(base), 55)
         injected = swift.read_text(encoding='utf-8').replace(
             '    static let entries: [Entry] = [',
             '    static let futureRoleEntry = Entry(id: "future-role", swiftName: "futureRole", light: "#112233", dark: "#445566")\n'

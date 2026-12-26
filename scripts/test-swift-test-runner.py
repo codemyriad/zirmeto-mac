@@ -41,6 +41,31 @@ class TestRunner(unittest.TestCase):
             root=Path(temporary)
             code=runner.run([sys.executable,'-c',"print('complete',flush=True);raise SystemExit(7)"],root,forward=False)
             self.assertEqual(code,7);self.assertEqual((root/'tests.log').read_text(),'complete\n')
+    def test_deadline_includes_time_spent_producing_output(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            now = 0
+
+            def wait(selector, remaining):
+                nonlocal now
+                if not now:
+                    self.assertEqual(remaining, 180)
+                    ready = selector.select(10)
+                    self.assertTrue(ready)
+                    now = 150
+                    return ready
+                self.assertEqual(remaining, 30)
+                now += remaining
+                return []
+
+            code = runner.run([sys.executable, '-u', '-c',
+                               'import os, signal; print(os.getpid()); signal.pause()'],
+                              root, forward=False, deadline_seconds=180,
+                              clock=lambda: now, wait_for_output=wait)
+            self.assertEqual(code, 124)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((root/'tests.log').read_text()), 0)
+
     def test_signals_reap_the_detached_child(self):
         for sig in (signal.SIGINT, signal.SIGTERM):
             with self.subTest(signal=sig), tempfile.TemporaryDirectory() as temporary:

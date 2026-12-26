@@ -15,6 +15,9 @@ import AppKit
         let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:300,height:350),styleMask:[.titled,.closable],backing:.buffered,defer:false)
         panel.title = UXText.text("app.name")
         panel.setAccessibilityIdentifier("zirmeto-about-window")
+        panel.backgroundColor = ZirmetoTokens.ns.ground
+        panel.titlebarAppearsTransparent = true
+        panel.titlebarSeparatorStyle = .none
         panel.contentView = NSHostingView(rootView:AboutView())
         panel.isReleasedWhenClosed = false
         self.panel = panel

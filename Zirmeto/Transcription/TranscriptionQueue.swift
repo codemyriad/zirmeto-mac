@@ -278,9 +278,16 @@ private final class OffMainModelBox: @unchecked Sendable {
         let path = folder.path
         let canContinue: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
-            return self.transcriptionMode == .transcribeWhileRecording &&
-                !self.closing && !self.paused && self.task == nil && self.pending.isEmpty &&
-                !self.trashing.contains(path) && !self.stoppingFolders.contains(path)
+            return WarmWorkerCoordinator<WarmSpeechWorker, WarmWorkerModels?>.canContinueStartup(
+                for: path,
+                transcribeWhileRecording: self.transcriptionMode == .transcribeWhileRecording,
+                closing: self.closing,
+                paused: self.paused,
+                trashing: self.trashing.contains(path),
+                stopping: self.stoppingFolders.contains(path),
+                activeJobPath: self.active?.path,
+                nextPendingJobPath: self.pending.first?.folder.path
+            )
         }
         warmCoordinator.ensureFollowing(folder: folder, canContinue: canContinue) { [weak self] _ in
             guard self != nil else { return nil }
@@ -550,15 +557,32 @@ private final class OffMainModelBox: @unchecked Sendable {
         #endif
     }
 
+    private func desiredSpeechModelName() -> String {
+        if SpeechModelController.shared.usesCohereNano && SpeechModelController.shared.cohereDownloaded {
+            return "cohere-nano"
+        } else if SpeechModelController.shared.usesParakeet && SpeechModelController.shared.downloaded {
+            return "parakeet"
+        } else {
+            return "none"
+        }
+    }
+
     func consider(_ meetings: [LibraryMeeting], automatic: Bool) {
         attemptTracker.reconcile(activePaths: Set(meetings.compactMap { TranscribingPresentation.isActive($0.state) ? $0.folder.path : nil }))
         guard !closing, !paused else { return }
         let recordingMeeting = meetings.first {
             $0.state.lifecycle == .recording && !trashing.contains($0.folder.path) && !stoppingFolders.contains($0.folder.path)
         }
+        let savingFolderPaths = Set(meetings.compactMap { meeting -> String? in
+            guard meeting.state.lifecycle == .saving,
+                  !trashing.contains(meeting.folder.path),
+                  !stoppingFolders.contains(meeting.folder.path) else { return nil }
+            return meeting.folder.path
+        })
         activeRecordingFolder = recordingMeeting?.folder
         defer { updateRefinementIdle() }
-        if recordingMeeting != nil { refinements.setIdle(false) }
+        let followedIsSaving = warmCoordinator.followedFolder.map { savingFolderPaths.contains($0.path) } ?? false
+        if recordingMeeting != nil || followedIsSaving { refinements.setIdle(false) }
         guard automatic else { return }
         let mode = transcriptionMode
         let byPath = Dictionary(uniqueKeysWithValues:meetings.map { ($0.folder.path,$0) })
@@ -607,20 +631,22 @@ private final class OffMainModelBox: @unchecked Sendable {
                 refinements.consider(meeting)
             }
         }
-        if mode == .transcribeWhileRecording, speechReady {
-            if task == nil, pending.isEmpty, let recording = recordingMeeting {
-                ensureResourceMonitor(for: recording.folder)
-            } else {
-                stopResourceMonitor()
-                if recordingMeeting == nil, task == nil, pending.isEmpty, warmCoordinator.activeLease != nil {
-                    preemptFollower()
-                }
-            }
-        } else {
+        switch warmCoordinator.followerDisposition(
+            transcribeWhileRecording: mode == .transcribeWhileRecording,
+            speechReady: speechReady,
+            hasActiveOrPendingJob: task != nil || !pending.isEmpty,
+            recordingFolder: recordingMeeting?.folder,
+            savingFolderPaths: savingFolderPaths
+        ) {
+        case .monitorRecording(let folder):
+            ensureResourceMonitor(for: folder)
+        case .preserveForHandoff:
             stopResourceMonitor()
-            if warmCoordinator.hasActiveOrStartingWorker {
-                preemptFollower()
-            }
+        case .preempt:
+            stopResourceMonitor()
+            preemptFollower()
+        case .none:
+            stopResourceMonitor()
         }
     }
     func enqueue(_ meeting: LibraryMeeting, retry: Bool = false, automatic: Bool = false) {
@@ -682,8 +708,29 @@ private final class OffMainModelBox: @unchecked Sendable {
                     defer { preparing = nil }
                     var stillEligible = true
                     if ![.queued,.running].contains(meeting.state.transcript) || isExplicitRetry {
+                        let desiredModel = desiredSpeechModelName()
+                        let initialETAMinutes: Int64?
+                        if desiredModel != "none" {
+                            let speed = TranscriptionSpeedStore.initialETA(
+                                for: desiredModel,
+                                hasDiarization: DiarizationModelController.shared.modelReady,
+                                defaults: RecordingPreferences.defaults
+                            )
+                            initialETAMinutes = TranscriptionSpeedStore.estimatedMinutes(
+                                durationMs: meeting.durationMs,
+                                secondsPerAudioSecond: speed
+                            )
+                        } else {
+                            initialETAMinutes = nil
+                        }
                         let work = Task.detached(priority:.userInitiated) {
-                            guard try MeetingTranscriber.queueIfEligible(directory:meeting.folder,id:meeting.id,automatic:isAutomatic,explicitRetry:isExplicitRetry) else {
+                            guard try MeetingTranscriber.queueIfEligible(
+                                directory: meeting.folder,
+                                id: meeting.id,
+                                automatic: isAutomatic,
+                                explicitRetry: isExplicitRetry,
+                                initialETAMinutes: initialETAMinutes
+                            ) else {
                                 throw CancellationError()
                             }
                         }
@@ -760,13 +807,14 @@ private final class OffMainModelBox: @unchecked Sendable {
                         let me: String
                         let others: String
                         let uiLanguage: String
+                        let initialETA: Double?
                         let diarizationModel: String?
                         let voiceModel: String?
                         let voicesDirectory: String?
                         let progressEvents: Bool
                     }
                     let voicesDir = SpeechModelController.appData.appendingPathComponent("voices", isDirectory: true)
-                    func encodeTranscribeRequest(diarization: NemotronDiarizationModelLease?, voice: SavedVoiceModelLease?) throws -> Data {
+                    func encodeTranscribeRequest(diarization: NemotronDiarizationModelLease?, voice: SavedVoiceModelLease?, initialETA: Double?) throws -> Data {
                         try JSONEncoder().encode(Request(
                             id: UUID().uuidString,
                             action: "transcribeMeeting",
@@ -774,6 +822,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                             me: UXText.text("common.me"),
                             others: UXText.text("common.theOthers"),
                             uiLanguage: UXText.language.rawValue,
+                            initialETA: initialETA,
                             diarizationModel: diarization?.directory.path,
                             voiceModel: voice?.directory.path,
                             voicesDirectory: diarization != nil ? voicesDir.path : nil,
@@ -788,14 +837,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                             self.attemptTracker.ingestProgress(progress, for: meetingFolder.path)
                         }
                     }
-                    let desiredEngine: String
-                    if SpeechModelController.shared.usesCohereNano && SpeechModelController.shared.cohereDownloaded {
-                        desiredEngine = "cohere-nano"
-                    } else if SpeechModelController.shared.usesParakeet && SpeechModelController.shared.downloaded {
-                        desiredEngine = "parakeet"
-                    } else {
-                        desiredEngine = "none"
-                    }
+                    let desiredEngine = desiredSpeechModelName()
                     var fixtureOverridesWorker = false
                     #if DEBUG
                     if RecordingFixture.transcribes {
@@ -808,7 +850,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                     try Task.checkCancellation()
                     let handedOffWarm: WarmWorkerLease?
                     if !fixtureOverridesWorker,
-                       let lease = warmCoordinator.claimForHandoff(folder: meeting.folder, desiredEngine: desiredEngine) {
+                       let lease = await warmCoordinator.awaitAndClaimForHandoff(folder: meeting.folder, desiredEngine: desiredEngine) {
                         handedOffWarm = lease
                     } else {
                         handedOffWarm = nil
@@ -820,13 +862,24 @@ private final class OffMainModelBox: @unchecked Sendable {
                         defer {
                             warmCoordinator.releaseHandedOff(warm, graceful: true)
                         }
-                        let warmInput = try encodeTranscribeRequest(diarization: warm.token?.diarization, voice: warm.token?.voice)
+                        try Task.checkCancellation()
+                        let initialETA = TranscriptionSpeedStore.initialETA(
+                            for: warm.engine,
+                            hasDiarization: warm.token?.diarization != nil,
+                            defaults: RecordingPreferences.defaults
+                        )
+                        let warmInput = try encodeTranscribeRequest(
+                            diarization: warm.token?.diarization,
+                            voice: warm.token?.voice,
+                            initialETA: initialETA
+                        )
                         activeModel = warm.engine
                         #if DEBUG
                         if SettingsFixture.id != nil, let acceptance = fixtureAcceptance {
                             await acceptance(meeting.folder, activeModel ?? "")
                         }
                         #endif
+                        let jobStarted = ProcessInfo.processInfo.systemUptime
                         let reply = try await warm.worker.send(warmInput, timeout: 24 * 60 * 60)
                         let response = try? JSONDecoder().decode(Response.self, from: reply.line)
                         if let model = warm.token?.asr, reply.exited, response?.code == "invalid-model" {
@@ -848,6 +901,14 @@ private final class OffMainModelBox: @unchecked Sendable {
                                 #if DEBUG
                                 debugOutcome = .completed
                                 #endif
+                                if let durationMs = meeting.durationMs, durationMs > Int64(0) {
+                                    TranscriptionSpeedStore.recordJob(
+                                        model: warm.engine,
+                                        audioDurationSeconds: Double(durationMs) / 1000.0,
+                                        wallElapsedSeconds: max(0, ProcessInfo.processInfo.systemUptime - jobStarted),
+                                        defaults: RecordingPreferences.defaults
+                                    )
+                                }
                             }
                         }
                         SpeechModelController.shared.transcriptionFinished(engine: activeModel ?? "", succeeded: completedSuccessfully)
@@ -856,7 +917,18 @@ private final class OffMainModelBox: @unchecked Sendable {
                         let diarizationLease = await DiarizationModelController.shared.leaseForJob()
                         let voiceLease = await SavedVoicesController.shared.leaseForJob()
                         defer { withExtendedLifetime((model, diarizationLease, voiceLease)) {} }
-                        let input = try encodeTranscribeRequest(diarization: diarizationLease, voice: voiceLease)
+                        let initialETA = model.map {
+                            TranscriptionSpeedStore.initialETA(
+                                for: $0.engineName,
+                                hasDiarization: diarizationLease != nil,
+                                defaults: RecordingPreferences.defaults
+                            )
+                        }
+                        let input = try encodeTranscribeRequest(
+                            diarization: diarizationLease,
+                            voice: voiceLease,
+                            initialETA: initialETA
+                        )
                         var worker: URL?
                         var arguments: [String] = []
                         if let model {
@@ -890,6 +962,7 @@ private final class OffMainModelBox: @unchecked Sendable {
                                 arguments = ["--fixture-wait-for-cancellation"]
                             }
                             #endif
+                            let jobStarted = ProcessInfo.processInfo.systemUptime
                             let result = try await WhistleSubprocess.run(executable: worker, arguments: arguments, environment: WhistleEnvironment.worker(), input: input, timeout: 24 * 60 * 60, onEvent: onProgressEvent)
                             // Startup model checks fail before the worker can read or edit the meeting.
                             // Never silently fall back to Whistle or switch models; preserve recording for retry.
@@ -914,6 +987,14 @@ private final class OffMainModelBox: @unchecked Sendable {
                                 #if DEBUG
                                 debugOutcome = .completed
                                 #endif
+                                if let model, let durationMs = meeting.durationMs, durationMs > Int64(0) {
+                                    TranscriptionSpeedStore.recordJob(
+                                        model: model.engineName,
+                                        audioDurationSeconds: Double(durationMs) / 1000.0,
+                                        wallElapsedSeconds: max(0, ProcessInfo.processInfo.systemUptime - jobStarted),
+                                        defaults: RecordingPreferences.defaults
+                                    )
+                                }
                             }
                             SpeechModelController.shared.transcriptionFinished(engine:activeModel ?? "",succeeded:completedSuccessfully)
                         }

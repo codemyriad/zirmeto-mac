@@ -198,7 +198,11 @@ ZirmetoCohereResult *zirmeto_cohere_decode(
             struct transcribe_word w;
             e->word_init(&w);
             if (e->get_word(e->session, i, &w) != TRANSCRIBE_OK || !w.text) {
-                continue;
+                // Skipping a row silently publishes a transcript with missing words.
+                out->count = written;
+                zirmeto_cohere_result_destroy(out);
+                error_text(error, capacity, "Cannot read a timed word");
+                return NULL;
             }
             out->words[written].text = strdup(w.text);
             if (!out->words[written].text) {

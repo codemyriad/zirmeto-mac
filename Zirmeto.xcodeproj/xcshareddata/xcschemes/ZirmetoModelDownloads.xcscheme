@@ -15,7 +15,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "35AE0DF87E673BB5F6A1123B"
+               BlueprintIdentifier = "C9F02AF2FAFD50FF237D40C5"
                BuildableName = "ZirmetoModelDownloads.xpc"
                BlueprintName = "ZirmetoModelDownloads"
                ReferencedContainer = "container:Zirmeto.xcodeproj">
@@ -32,7 +32,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "35AE0DF87E673BB5F6A1123B"
+            BlueprintIdentifier = "C9F02AF2FAFD50FF237D40C5"
             BuildableName = "ZirmetoModelDownloads.xpc"
             BlueprintName = "ZirmetoModelDownloads"
             ReferencedContainer = "container:Zirmeto.xcodeproj">
@@ -54,7 +54,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "35AE0DF87E673BB5F6A1123B"
+            BlueprintIdentifier = "C9F02AF2FAFD50FF237D40C5"
             BuildableName = "ZirmetoModelDownloads.xpc"
             BlueprintName = "ZirmetoModelDownloads"
             ReferencedContainer = "container:Zirmeto.xcodeproj">
@@ -70,7 +70,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "35AE0DF87E673BB5F6A1123B"
+            BlueprintIdentifier = "C9F02AF2FAFD50FF237D40C5"
             BuildableName = "ZirmetoModelDownloads.xpc"
             BlueprintName = "ZirmetoModelDownloads"
             ReferencedContainer = "container:Zirmeto.xcodeproj">

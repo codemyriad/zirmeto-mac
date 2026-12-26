@@ -232,6 +232,290 @@ public enum MeetingPresentation {
         }
         return (sounding ?? upcoming ?? previous)?.id
     }
+
+    public struct SpeakerLookup: Equatable, Sendable {
+        public struct Entry: Equatable, Sendable {
+            public let speaker: MeetingSpeaker
+            public let displayName: String
+            public let tooltip: String
+        }
+        private let entriesByID: [String: Entry]
+        public let mergedInto: [String: String]
+        public let unnamedFallback: String
+        public let unnamedTooltip: String
+        public let language: ZirmetoLanguage
+        public let locale: Locale
+
+        public init(speakers: [MeetingSpeaker], mergedInto: [String: String], language: ZirmetoLanguage, locale: Locale) {
+            let resolved = locale == .autoupdatingCurrent ? Locale.current : locale
+            var map: [String: Entry] = [:]
+            map.reserveCapacity(speakers.count)
+            for speaker in speakers where map[speaker.id] == nil {
+                let name = speaker.displayName(language: language, locale: resolved)
+                let tooltip = LibraryLocalization.shared.text("listen.speakerName.tooltip", ["name": name], language: language, locale: resolved)
+                map[speaker.id] = Entry(speaker: speaker, displayName: name, tooltip: tooltip)
+            }
+            self.entriesByID = map
+            self.mergedInto = mergedInto
+            let fallback = LibraryLocalization.shared.text("common.speaker.unnamed", ["n": "1"], language: language, locale: resolved)
+            self.unnamedFallback = fallback
+            self.unnamedTooltip = LibraryLocalization.shared.text("listen.speakerName.tooltip", ["name": fallback], language: language, locale: resolved)
+            self.language = language
+            self.locale = resolved
+        }
+
+        public func entry(for id: String) -> Entry? {
+            entriesByID[mergedInto[id] ?? id]
+        }
+
+        public func speaker(for id: String) -> MeetingSpeaker? {
+            entry(for: id)?.speaker
+        }
+
+        public func displayName(for id: String) -> String {
+            entry(for: id)?.displayName ?? unnamedFallback
+        }
+
+        public func tooltip(for id: String) -> String {
+            entry(for: id)?.tooltip ?? unnamedTooltip
+        }
+
+        public func overlappingSpeakerIDs(_ ids: [String], excluding speaker: String) -> [String] {
+            var seen: Set<String> = [mergedInto[speaker] ?? speaker]
+            return ids.compactMap { id in
+                let resolved = mergedInto[id] ?? id
+                return seen.insert(resolved).inserted ? resolved : nil
+            }
+        }
+    }
+
+    public struct TurnDisplay: Sendable {
+        public let speakerName: String
+        public let speakerTooltip: String
+        public let time: String
+        public let playFromHereAccessibilityLabel: String
+        public let over: String?
+        public let accessibilityLabel: String
+    }
+
+    public struct TurnDisplayInputs: Equatable, Sendable {
+        public let durationMs: Int64?
+        public let speakers: [MeetingSpeaker]
+        public let mergedInto: [String: String]
+        public let backgroundSpeakers: Set<String>
+        public let language: ZirmetoLanguage
+        public let locale: Locale
+
+        public init(durationMs: Int64?, speakers: [MeetingSpeaker], mergedInto: [String: String], backgroundSpeakers: Set<String>, language: ZirmetoLanguage, locale: Locale) {
+            self.durationMs = durationMs
+            self.speakers = speakers
+            self.mergedInto = mergedInto
+            self.backgroundSpeakers = backgroundSpeakers
+            self.language = language
+            self.locale = locale == .autoupdatingCurrent ? .current : locale
+        }
+
+        public func makeSpeakerLookup() -> SpeakerLookup {
+            SpeakerLookup(speakers: speakers, mergedInto: mergedInto, language: language, locale: locale)
+        }
+    }
+
+    private static func spokenText(
+        for turn: Turn,
+        in turns: [Turn],
+        speakerLookup: SpeakerLookup,
+        inputs: TurnDisplayInputs
+    ) -> String {
+        if turn.asides.isEmpty {
+            return turn.items.map(\.text).joined(separator: " ")
+        }
+        var asideLabelsByAfter: [Int: [String]] = [:]
+        for aside in turn.asides where turns.indices.contains(aside.turn) {
+            let asideTurn = turns[aside.turn]
+            guard !inputs.backgroundSpeakers.contains(asideTurn.speaker) else { continue }
+            let asideName = speakerLookup.displayName(for: asideTurn.speaker)
+            let asideText = LibraryLocalization.shared.text(
+                "meeting.turn.aside",
+                ["name": asideName, "text": asideTurn.items.map(\.text).joined(separator: " ")],
+                language: inputs.language,
+                locale: inputs.locale
+            )
+            asideLabelsByAfter[aside.after, default: []].append("(" + asideText + ")")
+        }
+        if asideLabelsByAfter.isEmpty {
+            return turn.items.map(\.text).joined(separator: " ")
+        }
+        var parts: [String] = []
+        parts.reserveCapacity(turn.items.count + asideLabelsByAfter.count)
+        for (index, item) in turn.items.enumerated() {
+            parts.append(item.text)
+            if let labels = asideLabelsByAfter[index] {
+                parts.append(contentsOf: labels)
+            }
+        }
+        return parts.joined(separator: " ")
+    }
+
+    public static func turnDisplay(
+        for turn: Turn,
+        in turns: [Turn],
+        inputs: TurnDisplayInputs,
+        speakerLookup: SpeakerLookup? = nil,
+        format: LibraryFormat? = nil,
+        playFromHere: String? = nil
+    ) -> TurnDisplay {
+        let lookup = speakerLookup ?? inputs.makeSpeakerLookup()
+        let fmt = format ?? LibraryFormat(locale: inputs.locale, language: inputs.language)
+        let playLabel = playFromHere ?? LibraryLocalization.shared.text("player.playFromHere", language: inputs.language, locale: inputs.locale)
+        let speakerName = lookup.displayName(for: turn.speaker)
+        let speakerTooltip = lookup.tooltip(for: turn.speaker)
+        let time = LibraryFormat.compactPosition(turn.startMs, durationMs: inputs.durationMs, locale: inputs.locale)
+        let playFromHereAccessibilityLabel = playLabel + ", " + time
+        let over: String?
+        if turn.over.isEmpty {
+            over = nil
+        } else {
+            let overNames = lookup.overlappingSpeakerIDs(turn.over, excluding: turn.speaker).map { lookup.displayName(for: $0) }
+            over = overNames.isEmpty ? nil : LibraryLocalization.shared.text("meeting.turn.over", ["names": fmt.list(overNames)], language: inputs.language, locale: inputs.locale)
+        }
+        let spoken = spokenText(for: turn, in: turns, speakerLookup: lookup, inputs: inputs)
+        var labelParts: [String] = [speakerName, time]
+        if let over { labelParts.append(over) }
+        labelParts.append(spoken)
+        return TurnDisplay(
+            speakerName: speakerName,
+            speakerTooltip: speakerTooltip,
+            time: time,
+            playFromHereAccessibilityLabel: playFromHereAccessibilityLabel,
+            over: over,
+            accessibilityLabel: labelParts.joined(separator: ", ")
+        )
+    }
+
+    public static func turnDisplays(for turns: [Turn], inputs: TurnDisplayInputs, cancellable: Bool = false) throws -> [TurnDisplay] {
+        let lookup = inputs.makeSpeakerLookup()
+        let format = LibraryFormat(locale: inputs.locale, language: inputs.language)
+        let playFromHere = LibraryLocalization.shared.text("player.playFromHere", language: inputs.language, locale: inputs.locale)
+        var displays: [TurnDisplay] = []
+        displays.reserveCapacity(turns.count)
+        for (index, turn) in turns.enumerated() {
+            if cancellable && index & 255 == 0 {
+                try Task.checkCancellation()
+            }
+            displays.append(turnDisplay(for: turn, in: turns, inputs: inputs, speakerLookup: lookup, format: format, playFromHere: playFromHere))
+        }
+        return displays
+    }
+
+    /// Exact O(log K) playback-position lookup matching `visibleTurns.last { hasSoundingWord(at:) }?.id`.
+    public struct TurnPlaybackIndex: Sendable {
+        public struct Entry: Equatable, Sendable {
+            public let atMs: Int64
+            public let turnID: Int?
+        }
+        private struct Event {
+            let atMs: Int64
+            let priority: Int
+            let isStart: Bool
+        }
+        public let entries: [Entry]
+
+        public init() {
+            self.entries = []
+        }
+
+        public init(visibleTurns: [Turn], allTurns: [Turn], background: Set<String> = []) {
+            let built = try? Self(visibleTurns: visibleTurns, allTurns: allTurns, background: background, cancellable: false)
+            self.entries = built?.entries ?? []
+        }
+
+        public init(visibleTurns: [Turn], allTurns: [Turn], background: Set<String> = [], cancellable: Bool) throws {
+            var wordEstimate = 0
+            for turn in visibleTurns {
+                wordEstimate += turn.items.count
+            }
+            var events: [Event] = []
+            events.reserveCapacity(wordEstimate * 2)
+            for (priority, turn) in visibleTurns.enumerated() {
+                if cancellable && priority & 255 == 0 {
+                    try Task.checkCancellation()
+                }
+                for item in turn.items where item.endMs > item.startMs {
+                    events.append(Event(atMs: item.startMs, priority: priority, isStart: true))
+                    events.append(Event(atMs: item.endMs, priority: priority, isStart: false))
+                }
+                for aside in turn.asides where allTurns.indices.contains(aside.turn) {
+                    let asideTurn = allTurns[aside.turn]
+                    guard !background.contains(asideTurn.speaker) else { continue }
+                    for item in asideTurn.items where item.endMs > item.startMs {
+                        events.append(Event(atMs: item.startMs, priority: priority, isStart: true))
+                        events.append(Event(atMs: item.endMs, priority: priority, isStart: false))
+                    }
+                }
+            }
+            guard !events.isEmpty else {
+                self.entries = []
+                return
+            }
+            if cancellable { try Task.checkCancellation() }
+            events.sort { $0.atMs < $1.atMs }
+            if cancellable { try Task.checkCancellation() }
+
+            var result: [Entry] = []
+            result.reserveCapacity(visibleTurns.count * 2)
+            var activeCounts: [Int: Int] = [:]
+            var maxPriority: Int?
+            var i = 0
+            while i < events.count {
+                if cancellable && i & 2047 == 0 {
+                    try Task.checkCancellation()
+                }
+                let t = events[i].atMs
+                while i < events.count && events[i].atMs == t {
+                    let event = events[i]
+                    if event.isStart {
+                        activeCounts[event.priority, default: 0] += 1
+                        if maxPriority == nil || event.priority > maxPriority! {
+                            maxPriority = event.priority
+                        }
+                    } else if let current = activeCounts[event.priority] {
+                        if current <= 1 {
+                            activeCounts.removeValue(forKey: event.priority)
+                            if maxPriority == event.priority {
+                                maxPriority = activeCounts.keys.max()
+                            }
+                        } else {
+                            activeCounts[event.priority] = current - 1
+                        }
+                    }
+                    i += 1
+                }
+                let winnerID = maxPriority.map { visibleTurns[$0].id }
+                if let last = result.last {
+                    if last.turnID != winnerID {
+                        result.append(Entry(atMs: t, turnID: winnerID))
+                    }
+                } else if winnerID != nil {
+                    result.append(Entry(atMs: t, turnID: winnerID))
+                }
+            }
+            self.entries = result
+        }
+
+        public func turnID(at positionMs: Int64) -> Int? {
+            var low = 0
+            var high = entries.count
+            while low < high {
+                let mid = low + (high - low) / 2
+                if entries[mid].atMs <= positionMs {
+                    low = mid + 1
+                } else {
+                    high = mid
+                }
+            }
+            return low > 0 ? entries[low - 1].turnID : nil
+        }
+    }
     public struct Prose: Sendable {
         public struct Seek: Sendable { public let range: Range<Int>; public let item: LibraryTranscriptItem; public let turnID: Int }
         public let text: String

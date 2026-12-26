@@ -89,7 +89,7 @@ for name in [
     'ownedEditorUsesFolderIdentity',
     'ownedSilenceMatchesMenuAndPage',
     'micDCDoesNotMaskSilence',
-    'ownedStopReturnsToLibraryBeforeFlush',
+    'ownedStopKeepsMeetingOpenDuringFlush',
     'deniedMicIsNotSilent',
     'ownedDiskWarningUsesOverview',
     'deferredMovePreservesUnrelatedViewAndExport',

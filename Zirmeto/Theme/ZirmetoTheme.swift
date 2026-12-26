@@ -172,6 +172,7 @@ enum ZirmetoTheme {
     static let nsFieldLine: NSColor = ZirmetoTokens.ns.fieldLine
     /// Mock/test reference values only (HARMONY 10.14: live Mac sidebars use `NativeSidebarMaterial`).
     static let sidebarReference = ZirmetoTokens.sidebar
+    static let sidebarGnomeReference = ZirmetoTokens.sidebarGnome
     static let sidebarMacReference = ZirmetoTokens.sidebarMac
     /// Tunable opacity for the macOS 15 sidebar tint over `NativeSidebarMaterial` (D-1199, Alex 4 Dec).
     static let legacySidebarTintOpacity: Double = 0.60

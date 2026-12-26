@@ -9,7 +9,7 @@ name: UX Library boards
       mode:
         type: string
         default: all
-        description: Slice to execute (all, boards, or spectrogram)
+        description: Slice to execute (all, boards, spectrogram, or acceptance)
   workflow_dispatch:
     inputs:
       mode:
@@ -19,6 +19,7 @@ name: UX Library boards
         - all
         - boards
         - spectrogram
+        - acceptance
         description: Slice to execute
 permissions:
   contents: read
@@ -126,7 +127,6 @@ jobs:
           build/b19-acceptance.log
     - name: Record D-1199 Step 1 Option E transitions via Xcode screen recording (macOS 15)
       if: ${{ !cancelled() }}
-      continue-on-error: true
       shell: bash
       env:
         TEST_RUNNER_ZIRMETO_HOSTED_SCREENSHOTS: '1'
@@ -154,15 +154,17 @@ jobs:
             plistlib.dump(data, f)
         PYEOF
         rm -rf build/Step1Recordings.xcresult build/d1199-step1-recordings-macos15
+        step1_status=0
         xcodebuild test-without-building -xctestrun "$PATCHED_XCTESTRUN" \
           -destination 'platform=macOS' -parallel-testing-enabled NO \
           -only-testing:ZirmetoWindowScreenshots/D1199SidebarAndToolbarTests/testStep1SidebarTransitionRecordings \
           -resultBundlePath build/Step1Recordings.xcresult \
-          2>&1 | tee build/d1199-step1-macos15.log || true
+          2>&1 | tee build/d1199-step1-macos15.log || step1_status=$?
         if [ -d build/Step1Recordings.xcresult ]; then
           xcrun xcresulttool export attachments --path build/Step1Recordings.xcresult \
             --output-path build/d1199-step1-recordings-macos15 || true
         fi
+        exit "$step1_status"
     - uses: actions/upload-artifact@v7
       if: always()
       continue-on-error: true
@@ -349,7 +351,11 @@ jobs:
     needs: [build, release]
     if: ${{ always() && !cancelled() && (inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'spectrogram') && (inputs.products_ready || needs.build.result == 'success' && needs.release.result == 'success') }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_GUI_RUNNER || 'macos-15' }}
-    timeout-minutes: 61
+    # Allow one hour for an iOS simulator phase before each of restore and the
+    # grouped budget/profiling step, plus 21 minutes for the work itself (D-1656).
+    timeout-minutes: 141
+    env:
+      ZIRMETO_CI_LOCK_SECONDS: '3600'
     defaults:
       run:
         shell: python3 "${{ github.workspace }}/scripts/ci-heavy.py" /bin/bash --noprofile --norc -eo pipefail {0}
@@ -382,8 +388,8 @@ jobs:
       run: python3 scripts/hosted-display.py
     - name: Production spectrogram A–E budgets and native views without devices
       # Compile the D36.2 policy check and measure the native app under one host lock.
-      # Includes 45 minutes for the host lock and one minute for cancellation.
-      timeout-minutes: 58
+      # Includes 60 minutes for the host lock and one minute for cancellation.
+      timeout-minutes: 73
       run: |
         swiftc Spikes/Spectrogram/Budget.swift Spikes/Spectrogram/CheckBudget.swift -o "$RUNNER_TEMP/spectrogram-budget"
         "$RUNNER_TEMP/spectrogram-budget"
@@ -443,15 +449,17 @@ jobs:
     - name: Clean profiling DerivedData after artifact upload
       if: always()
       run: rm -rf -- "$RUNNER_TEMP/zirmeto-native-profiling-derived-data"
-  # D-1203: Run the Beta 19 acceptance suites (UITests/Acceptance/) on the
-  # self-hosted GUI runner (macOS 27) built with the same Xcode as the nightly
+  # D-1203 / D-1650: Run the Beta 19 acceptance suites (UITests/Acceptance/) on
+  # the self-hosted GUI runner (macOS 27) built with the same Xcode as the nightly
   # (Xcode 27), keeping the macOS 15 run in `boards` alongside it so both OS/SDK
-  # paths stay verified. Fork PRs fall back to hosted `macos-26`; artifact names
-  # and summaries record `sw_vers` directly so they cannot drift.
+  # paths stay verified. Decoupled into `mode: acceptance` so main pushes do not
+  # queue on the single GUI runner while nightly, full-ci, and PRs touching Beta
+  # 19 paths keep full coverage. Fork PRs fall back to hosted `macos-26`; artifact
+  # names and summaries record `sw_vers` directly so they cannot drift.
   acceptance_macos27:
     name: Beta 19 acceptance (macOS 27, Xcode 27)
     needs: [build]
-    if: ${{ always() && !cancelled() && (inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'boards') && (inputs.products_ready || needs.build.result == 'success') }}
+    if: ${{ always() && !cancelled() && (inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'acceptance') && (inputs.products_ready || needs.build.result == 'success') }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CM_MAC_GUI_RUNNER || 'macos-26' }}
     # Allow an hour for an iOS simulator phase before each of restore and build,
     # in addition to the 36 minutes for the work itself.
@@ -617,7 +625,6 @@ jobs:
           build/b19-macos27-build.log
     - name: Record D-1199 Step 1 Option E transitions via Xcode screen recording (macOS 27)
       if: ${{ !cancelled() }}
-      continue-on-error: true
       # Use the same prebuilt UI suite as acceptance, on the serialized GUI runner.
       timeout-minutes: 10
       shell: bash
@@ -647,15 +654,17 @@ jobs:
             plistlib.dump(data, f)
         PYEOF
         rm -rf build/Step1RecordingsMacOS27.xcresult build/d1199-step1-recordings-macos27
+        step1_status=0
         "$DEVELOPER_DIR/usr/bin/xcodebuild" test-without-building -xctestrun "$PATCHED_XCTESTRUN" \
           -destination 'platform=macOS' -parallel-testing-enabled NO \
           -only-testing:ZirmetoWindowScreenshots/D1199SidebarAndToolbarTests/testStep1SidebarTransitionRecordings \
           -resultBundlePath build/Step1RecordingsMacOS27.xcresult \
-          2>&1 | tee build/d1199-step1-macos27.log || true
+          2>&1 | tee build/d1199-step1-macos27.log || step1_status=$?
         if [ -d build/Step1RecordingsMacOS27.xcresult ]; then
           xcrun xcresulttool export attachments --path build/Step1RecordingsMacOS27.xcresult \
             --output-path build/d1199-step1-recordings-macos27 || true
         fi
+        exit "$step1_status"
     - uses: actions/upload-artifact@v7
       if: always()
       continue-on-error: true

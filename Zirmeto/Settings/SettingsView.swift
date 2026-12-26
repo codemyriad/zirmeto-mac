@@ -389,8 +389,8 @@ private struct SettingsTranscriptionView: View {
                         .font(.system(size:11.5)).foregroundStyle(ZirmetoTheme.ink3)
                         .fixedSize(horizontal:false,vertical:true)
                 }.padding(.horizontal,4).padding(.bottom,10)
-                DefaultSpeechSetupView(inSettings:true)
-                ParakeetDefaultNotice()
+                DefaultSpeechSetupView(inSettings:true, bottomPadding:12)
+                ParakeetDefaultNotice(bottomPadding:12)
                 VStack(spacing:0) {
                     HStack(alignment:.top,spacing:12) {
                         SpeechRadio(selected:models.usesCohereNano,label:UXText.text("models.cohereNano.name")) { models.choose(.cohereNano) }
