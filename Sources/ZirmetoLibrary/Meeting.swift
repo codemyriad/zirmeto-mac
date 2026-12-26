@@ -147,7 +147,16 @@ public struct LibraryMeeting: Sendable {
     /// Only a retained Move original that collides with a destination folder
     /// needs a local collection identity. UUIDs and on-disk names stay intact.
     var retainedKey: String? = nil
-    public var state: MeetingState { didSet { if state.origin != oldValue.origin { transcriptTurns = [] } } }
+    public var state: MeetingState {
+        didSet {
+            if state.origin != oldValue.origin {
+                transcriptTurns = []
+                resolvedTranscriptDigest = nil
+            } else if state.transcript != oldValue.transcript {
+                resolvedTranscriptDigest = nil
+            }
+        }
+    }
     public var title: String?
     /// R6 display fallbacks may come from unverifiable tags. Received exports
     /// use this independently trusted local/verified title or filename instead.
@@ -173,7 +182,7 @@ public struct LibraryMeeting: Sendable {
     }
     /// Display duration only; D3 substitutes zero for unknown source starts. Never playback alignment.
     public var durationMs: Int64?
-    public var speakers: [MeetingSpeaker] { didSet { transcriptTurns = [] } }
+    public var speakers: [MeetingSpeaker] { didSet { transcriptTurns = []; resolvedTranscriptDigest = nil } }
     public var quote: MeetingQuote?
     public var notes: [MeetingNote]
     /// D116 (D-1289): portable marked moments, sorted ascending by atMs.
@@ -185,6 +194,8 @@ public struct LibraryMeeting: Sendable {
     public var publicSummaryMarkdown: String? = nil
     /// Digest-verified D123 local summary from `meeting.json` or `x["codemyriad.io"].meeting.summary`.
     public var summaryRecord: MeetingSummaryRecord? = nil
+    /// Off-main precomputed D123 transcript digest for this snapshot, invalidated on any transcript/speaker/timing mutation.
+    public internal(set) var resolvedTranscriptDigest: String? = nil
     /// Title provenance from `meeting.json` (`"meeting-window"` or `"user"`).
     public var titleSource: String = "meeting-window"
     public var audioFiles: [URL]
@@ -211,7 +222,7 @@ public struct LibraryMeeting: Sendable {
     public var hasZirmetoFile = false
     /// The words as displayed: each speaker id is the final target of meeting.json's
     /// speakerMerges (D24), so every view, Search and Markdown group merged speakers together.
-    public var transcriptItems: [LibraryTranscriptItem] = [] { didSet { transcriptTurns = [] } }
+    public var transcriptItems: [LibraryTranscriptItem] = [] { didSet { transcriptTurns = []; resolvedTranscriptDigest = nil } }
     /// The words with the speaker ids they were written with. Writers (resume, export bodies)
     /// use these: a merge never rewrites a transcript body. Defaults to `transcriptItems`.
     public var writtenTranscriptItems: [LibraryTranscriptItem] {
@@ -221,7 +232,7 @@ public struct LibraryMeeting: Sendable {
     private var writtenItems: [LibraryTranscriptItem]? = nil
     /// D24: each merged-away speaker id mapped to its final target (empty without merges).
     public var speakerMergeCount = 0
-    public var mergedInto: [String: String] = [:] { didSet { transcriptTurns = [] } }
+    public var mergedInto: [String: String] = [:] { didSet { transcriptTurns = []; resolvedTranscriptDigest = nil } }
     /// Prepared snapshots can outlive a metadata merge (including a suspended
     /// preparation). Resolve against the current metadata when rendering them.
     public func speaker(for id: String) -> MeetingSpeaker? {
@@ -265,7 +276,7 @@ public struct LibraryMeeting: Sendable {
     public var isStoppedPartialTranscript: Bool {
         state.transcript == .none && hasPartialTranscriptProgress
     }
-    public var wordEndsBoundedByAudio = false { didSet { transcriptTurns = [] } }
+    public var wordEndsBoundedByAudio = false { didSet { transcriptTurns = []; resolvedTranscriptDigest = nil } }
     /// Original capture source; never infer browser capture from a live badge.
     public var captureSource: String? = nil
     public var captureEvents: [CaptureEvent] = []
@@ -292,7 +303,7 @@ public struct LibraryMeeting: Sendable {
     public var speakerGaps: SpeakerGapRanges.Ranges {
         SpeakerMerges.gaps(SpeakerGapRanges.of(audioTracks,received:state.origin == .received),mergedInto)
     }
-    public var audioTracks: [LibraryAudioTrack] = [] { didSet { transcriptTurns = [] } }
+    public var audioTracks: [LibraryAudioTrack] = [] { didSet { transcriptTurns = []; resolvedTranscriptDigest = nil } }
     public var canPlaySession: Bool {
         let nonempty = audioTracks.filter { $0.frameCount != 0 }
         return state.origin == .own && state.lifecycle == .saved && !nonempty.isEmpty && nonempty.allSatisfy { $0.startOffsetMs != nil }

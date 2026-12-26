@@ -604,4 +604,63 @@ struct MeetingSummaryStoreTests {
         #expect(try MeetingSummaryStore.read(in: folder) == freshRecord)
         #expect(try #require(LibraryScanner(root: root).meeting(at: folder)).summaryRecord == freshRecord)
     }
+
+    @Test("Schema-valid long modelId/promptVersion scan and edit cleanly; unusable summary does not reject meeting")
+    func longSummaryIdentifiersAndIsolatedUnusableSummaryValidation() throws {
+        let (root, folder, id, initial) = try makeRecordingMeeting(
+            metadataTitle: "Architecture Review",
+            titleSource: "user"
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let digest = try #require(MeetingSummaryStore.transcriptDigest(for: initial))
+
+        let longModelID = "custom-platform-model-" + String(repeating: "m", count: 300)
+        let longPromptVersion = "custom-prompt-version-" + String(repeating: "p", count: 90)
+        let longRecord = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nCross-platform summary.",
+            modelId: longModelID,
+            promptVersion: longPromptVersion,
+            generatedAtUtc: "2026-12-16T15:00:00Z",
+            transcriptDigest: digest
+        )
+        #expect(longRecord.isValid == true)
+
+        let saveResult = try MeetingSummaryStore.save(longRecord, for: initial)
+        #expect(saveResult.saved == true)
+
+        let scanned = try #require(LibraryScanner(root: root).meeting(at: folder))
+        #expect(!scanned.issues.contains(.invalidMetadata))
+        #expect(scanned.summaryRecord == longRecord)
+        #expect(scanned.summaryMarkdown == longRecord.markdown)
+
+        // Editing unrelated metadata (e.g. speaker name) succeeds with long valid summary identifiers present.
+        try SpeakerEdits.apply(.name(speaker: "spk-1", value: "Alice"), to: scanned, roots: [root])
+        let afterEdit = try #require(LibraryScanner(root: root).meeting(at: folder))
+        #expect(!afterEdit.issues.contains(.invalidMetadata))
+        #expect(afterEdit.speaker(for: "spk-1")?.name == "Alice")
+
+        // Unusable summary that passes JSON schema regex (e.g., invalid calendar day Feb 31)
+        // must be isolated rather than rejecting the entire meeting or blocking metadata edits.
+        try MeetingMetadataWriter(directory: folder, id: id).transaction { doc in
+            doc["summary"] = [
+                "markdown": "# Meeting Summary\n\n## Overview\nBad date.",
+                "modelId": longModelID,
+                "promptVersion": longPromptVersion,
+                "generatedAtUtc": "2026-02-31T00:00:00Z",
+                "transcriptDigest": digest,
+            ] as [String: Any]
+        }
+        let withBadSummary = try #require(LibraryScanner(root: root).meeting(at: folder))
+        #expect(!withBadSummary.issues.contains(.invalidMetadata))
+        #expect(withBadSummary.title == "Architecture Review")
+        #expect(withBadSummary.speaker(for: "spk-1")?.name == "Alice")
+        #expect(withBadSummary.summaryRecord == nil)
+
+        // Metadata edits still work on a meeting containing an unusable summary.
+        try SpeakerEdits.apply(.name(speaker: "spk-2", value: "Bob"), to: withBadSummary, roots: [root])
+        let afterSecondEdit = try #require(LibraryScanner(root: root).meeting(at: folder))
+        #expect(!afterSecondEdit.issues.contains(.invalidMetadata))
+        #expect(afterSecondEdit.speaker(for: "spk-2")?.name == "Bob")
+    }
 }

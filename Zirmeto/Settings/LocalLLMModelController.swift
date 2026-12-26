@@ -75,7 +75,7 @@ import UniformTypeIdentifiers
               let installed = installedByTier[tierID],
               let catalog,
               installed.isVerifiedPin,
-              catalog.isEligibleSummaryModel(id: installed.modelID),
+              catalog.isEligibleSummaryModel(id: installed.modelID, forTier: tierID),
               allowedPins.contains(ModelPin(id: installed.modelID, sourceSHA256: installed.sha256)) else {
             return nil
         }

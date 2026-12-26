@@ -623,10 +623,15 @@ public enum MeetingPresentation {
         if trusted,
            let candidate = MeetingSummaryStore.read(from: file.manifest?.raw["x"]?["codemyriad.io"]),
            candidate.isValid,
-           let currentDigest = MeetingSummaryStore.transcriptDigest(for: result),
-           candidate.transcriptDigest == currentDigest {
-            result.summaryRecord = candidate
-            result.summaryMarkdown = candidate.markdown
+           let currentDigest = MeetingSummaryStore.transcriptDigest(for: result) {
+            result.resolvedTranscriptDigest = currentDigest
+            if candidate.transcriptDigest == currentDigest {
+                result.summaryRecord = candidate
+                result.summaryMarkdown = candidate.markdown
+            } else {
+                result.summaryRecord = nil
+                result.summaryMarkdown = result.publicSummaryMarkdown
+            }
         } else {
             result.summaryRecord = nil
             result.summaryMarkdown = result.publicSummaryMarkdown

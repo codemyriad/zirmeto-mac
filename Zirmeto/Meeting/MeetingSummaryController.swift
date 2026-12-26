@@ -12,6 +12,7 @@ import Observation
     static let shared = MeetingSummaryController()
 
     private let runController = MeetingSummaryRunController()
+    private let digestCache = MeetingTranscriptDigestCache()
     var phases: [UUID: MeetingSummaryPhase] { runController.phases }
     @ObservationIgnored private var thermalObserver: NSObjectProtocol?
     @ObservationIgnored private var memoryPressureSource: DispatchSourceMemoryPressure?
@@ -111,13 +112,7 @@ import Observation
     }
 
     func phase(for meeting: LibraryMeeting) -> MeetingSummaryPhase {
-        let currentDigest = MeetingSummaryStore.transcriptDigest(for: meeting)
-        let persisted = Self.existingSummary(for: meeting, currentDigest: currentDigest)
-        return runController.phase(
-            for: meeting.id,
-            persisted: persisted,
-            currentDigest: currentDigest ?? ""
-        )
+        digestCache.resolvePhase(for: meeting, runController: runController)
     }
 
     func isRunning(for meetingID: UUID) -> Bool {
@@ -125,12 +120,20 @@ import Observation
     }
 
     func cancel(meetingID: UUID, restoreExisting meeting: LibraryMeeting? = nil) {
-        let currentDigest = meeting.flatMap {
-            MeetingSummaryStore.transcriptDigest(for: $0)
+        let restored: PersistedMeetingSummary?
+        if let meeting {
+            switch digestCache.cachedDigest(for: meeting) {
+            case .resolved(let digest):
+                restored = MeetingTranscriptDigestCache.existingSummary(for: meeting, currentDigest: digest)
+            case .pending:
+                restored = MeetingTranscriptDigestCache.publicFallbackSummary(for: meeting)
+            }
+        } else {
+            restored = nil
         }
         runController.cancel(
             meetingID: meetingID,
-            restoreExisting: meeting.flatMap { Self.existingSummary(for: $0, currentDigest: currentDigest) }
+            restoreExisting: restored
         )
     }
 
@@ -141,8 +144,13 @@ import Observation
         }
 
         let meetingID = meeting.id
-        let initialDigest = MeetingSummaryStore.transcriptDigest(for: meeting)
-        let existingSummary = Self.existingSummary(for: meeting, currentDigest: initialDigest)
+        let existingSummary: PersistedMeetingSummary?
+        switch digestCache.cachedDigest(for: meeting) {
+        case .resolved(let digest):
+            existingSummary = MeetingTranscriptDigestCache.existingSummary(for: meeting, currentDigest: digest)
+        case .pending:
+            existingSummary = MeetingTranscriptDigestCache.publicFallbackSummary(for: meeting)
+        }
         let lifecycle = self.lifecycle
         let holder = self.backendBox
 

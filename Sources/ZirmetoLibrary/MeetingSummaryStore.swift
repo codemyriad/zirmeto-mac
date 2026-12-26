@@ -30,9 +30,7 @@ public struct MeetingSummaryRecord: Codable, Equatable, Sendable {
     public var isValid: Bool {
         !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !modelId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && modelId.unicodeScalars.count <= 256
             && !promptVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && promptVersion.unicodeScalars.count <= 64
             && Self.isValidUtcSecondsTimestamp(generatedAtUtc)
             && transcriptDigest.utf8.count == 64
             && transcriptDigest.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
@@ -57,16 +55,26 @@ public struct MeetingSummaryRecord: Codable, Equatable, Sendable {
               bytes[19] == 90 else { // 'Z'
             return false
         }
+        let year = Int(bytes[0] - 48) * 1000 + Int(bytes[1] - 48) * 100 + Int(bytes[2] - 48) * 10 + Int(bytes[3] - 48)
         let month = Int(bytes[5] - 48) * 10 + Int(bytes[6] - 48)
         let day = Int(bytes[8] - 48) * 10 + Int(bytes[9] - 48)
         let hour = Int(bytes[11] - 48) * 10 + Int(bytes[12] - 48)
         let minute = Int(bytes[14] - 48) * 10 + Int(bytes[15] - 48)
         let second = Int(bytes[17] - 48) * 10 + Int(bytes[18] - 48)
-        return (1...12).contains(month)
-            && (1...31).contains(day)
-            && (0...23).contains(hour)
-            && (0...59).contains(minute)
-            && (0...59).contains(second)
+        guard (1...12).contains(month),
+              (0...23).contains(hour),
+              (0...59).contains(minute),
+              (0...59).contains(second) else {
+            return false
+        }
+        let isLeap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+        let maxDay: Int
+        switch month {
+        case 2: maxDay = isLeap ? 29 : 28
+        case 4, 6, 9, 11: maxDay = 30
+        default: maxDay = 31
+        }
+        return (1...maxDay).contains(day)
     }
 
     var dictionaryRepresentation: [String: Any] {
@@ -617,7 +625,15 @@ public enum MeetingSummaryStore {
 
         // Resolve speaker merges and speaker display names identically to LibraryScanner.
         let speakerDicts = document["speakers"] as? [[String: Any]] ?? []
-        let mergeDicts = document["speakerMerges"] as? [[String: Any]] ?? []
+        let mergeDicts: [[String: Any]]
+        if document["speakerMerges"] != nil {
+            mergeDicts = document["speakerMerges"] as? [[String: Any]] ?? []
+        } else if isReceived, let file = receivedFile, file.state == .ok,
+                  let imported = LibraryImport.importedSpeakerMerges(file.manifest?.raw["x"]?["codemyriad.io"]) {
+            mergeDicts = imported
+        } else {
+            mergeDicts = []
+        }
         let merges = mergeDicts.compactMap { entry -> SpeakerMerges.Entry? in
             guard let from = entry["from"] as? String, let into = entry["into"] as? String else { return nil }
             return SpeakerMerges.Entry(from: from, into: into)

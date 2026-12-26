@@ -460,6 +460,10 @@ public enum MeetingFileExporter {
                 entry["nameCleared"] == .bool(true) && entry["name"]?.string == nil ? entry["id"]?.string : nil
             })
             let listedIDs = theirs.map { $0["id"]?.string }
+            let originalLabels = Dictionary(theirs.compactMap { entry -> (String, String)? in
+                guard let id = entry["id"]?.string, let label = entry["label"]?.string else { return nil }
+                return (id, label)
+            }, uniquingKeysWith: { first, _ in first })
             for (index,entry) in merged.enumerated() {
                 guard let id = entry["id"]?.string else { continue }
                 // A merged-away id takes its target's name; a cleared target is numbered by its own place.
@@ -468,7 +472,16 @@ public enum MeetingFileExporter {
                     ? (meeting.speakers.first { $0.id == target }?.label
                         ?? LibraryLocalization.shared.text("common.speaker.unnamed",["n":String(place + 1)]))
                     : nil
-                let label = named[target] ?? unnamed ?? (carriedOnly ? nil : projected.first { $0.id == id }?.label)
+                let projectedLabel: String?
+                if !carriedOnly {
+                    projectedLabel = projected.first { $0.id == id }?.label
+                } else if target != id {
+                    // Q2: a merged source id takes its target's public label even when the target was not renamed locally.
+                    projectedLabel = originalLabels[target] ?? shown(id)
+                } else {
+                    projectedLabel = nil
+                }
+                let label = named[target] ?? unnamed ?? projectedLabel
                 guard let label, entry["label"]?.string != label else { continue }
                 merged[index] = try entry.setting("label",to:.string(label))
             }

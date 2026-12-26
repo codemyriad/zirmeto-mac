@@ -273,7 +273,18 @@ public struct LibraryScanner: Sendable {
         // D24: merges are applied once, here; the stored words keep their own speaker ids.
         // Known ids (GNOME parity): meeting.json speakers, the received file's speakers, and the words'.
         let known = Set((metadata?.speakers ?? []).map(\.id)).union(embeddedNames.keys).union(embeddedSpeakers.keys).union(sorted.map(\.speaker))
-        let merges = (metadata?.speakerMerges ?? []).map { SpeakerMerges.Entry(from: $0.from, into: $0.into) }
+        let merges: [SpeakerMerges.Entry]
+        if let localMerges = metadata?.speakerMerges {
+            merges = localMerges.map { SpeakerMerges.Entry(from: $0.from, into: $0.into) }
+        } else if received, file?.state == .ok,
+                  let imported = LibraryImport.importedSpeakerMerges(file?.manifest?.raw["x"]?["codemyriad.io"]) {
+            merges = imported.compactMap { entry in
+                guard let from = entry["from"] as? String, let into = entry["into"] as? String else { return nil }
+                return SpeakerMerges.Entry(from: from, into: into)
+            }
+        } else {
+            merges = []
+        }
         meeting.speakerMergeCount = merges.count
         meeting.mergedInto = SpeakerMerges.resolve(merges, known: known)
         let resolved = SpeakerMerges.apply(sorted, meeting.mergedInto)
@@ -333,10 +344,15 @@ public struct LibraryScanner: Sendable {
                 ? MeetingSummaryStore.read(from: file?.manifest?.raw["x"]?["codemyriad.io"])
                 : nil)
         if let candidate = candidateSummary, candidate.isValid,
-           let currentDigest = MeetingSummaryStore.transcriptDigest(for: meeting),
-           candidate.transcriptDigest == currentDigest {
-            meeting.summaryRecord = candidate
-            meeting.summaryMarkdown = candidate.markdown
+           let currentDigest = MeetingSummaryStore.transcriptDigest(for: meeting) {
+            meeting.resolvedTranscriptDigest = currentDigest
+            if candidate.transcriptDigest == currentDigest {
+                meeting.summaryRecord = candidate
+                meeting.summaryMarkdown = candidate.markdown
+            } else {
+                meeting.summaryRecord = nil
+                meeting.summaryMarkdown = meeting.publicSummaryMarkdown
+            }
         } else {
             meeting.summaryRecord = nil
             meeting.summaryMarkdown = meeting.publicSummaryMarkdown

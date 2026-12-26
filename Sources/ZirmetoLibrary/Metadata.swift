@@ -74,9 +74,6 @@ struct AppMetadata: Decodable {
                 try require(moment.label == nil || moment.label!.unicodeScalars.count <= 500)
             }
         }
-        if let summary {
-            try require(summary.isValid)
-        }
     }
 }
 enum MetadataError: Error { case invalid, unsupportedVersion }

@@ -1096,4 +1096,159 @@ extension ZirmetoSummaryTests {
         XCTAssertFalse(controller.isRunning(for: meeting5))
         XCTAssertEqual(controller.phase(for: meeting5, persisted: nil, currentDigest: digestA), .idle)
     }
+
+    @MainActor
+    func testDigestCacheLongTranscriptOffMainPublicOnlyFastPathAndInvalidation() async throws {
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            private var ranOffMain = true
+            func record(isMainThread: Bool) {
+                lock.lock()
+                value += 1
+                if isMainThread { ranOffMain = false }
+                lock.unlock()
+            }
+            var count: Int { lock.lock(); defer { lock.unlock() }; return value }
+            var allOffMain: Bool { lock.lock(); defer { lock.unlock() }; return ranOffMain }
+        }
+
+        // Build a long meeting (> 4,000 words) via LibraryScanner so it is a real LibraryMeeting.
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LongTranscriptDigestCache-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let id = UUID()
+        let folder = root.appendingPathComponent("Recording-\(id.uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var rawItems: [[String: Any]] = []
+        rawItems.reserveCapacity(4000)
+        for i in 0..<4000 {
+            let speaker = (i % 2 == 0) ? "spk-1" : "spk-2"
+            let start = i * 250
+            rawItems.append(["speaker": speaker, "startMs": start, "endMs": start + 200, "text": "word\(i)"])
+        }
+        try JSONSerialization.data(withJSONObject: ["language": "en", "items": rawItems])
+            .write(to: folder.appendingPathComponent("transcript.json"))
+        let metadata: [String: Any] = [
+            "version": 1,
+            "revision": 1,
+            "id": id.uuidString.lowercased(),
+            "title": "Long Sync",
+            "titleSource": "user",
+            "notes": [],
+            "speakers": [
+                ["id": "spk-1", "name": "Alice", "provenance": "user", "colourIndex": 0],
+                ["id": "spk-2", "name": "Bob", "provenance": "user", "colourIndex": 1],
+            ],
+            "transcript": [
+                "status": "done",
+                "reference": ["kind": "sidecar", "file": "transcript.json", "format": "cassini.words.v1"],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: metadata)
+            .write(to: folder.appendingPathComponent("meeting.json"))
+
+        var meeting = try XCTUnwrap(LibraryScanner(root: root).meeting(at: folder))
+        meeting.publicSummaryMarkdown = "# Public Summary\n\nPortable text."
+
+        let counter = Counter()
+        let cache = MeetingTranscriptDigestCache { snapshot in
+            counter.record(isMainThread: Thread.isMainThread)
+            return MeetingSummaryStore.transcriptDigest(for: snapshot)
+        }
+        let runController = MeetingSummaryRunController()
+
+        // 1. Public-only summary lookup NEVER hashes or schedules background work.
+        let publicPhase = cache.resolvePhase(for: meeting, runController: runController)
+        if case .ready(let shown) = publicPhase {
+            XCTAssertEqual(shown.markdown, "# Public Summary\n\nPortable text.")
+        } else {
+            XCTFail("Expected public summary fallback, got \(publicPhase)")
+        }
+        XCTAssertEqual(counter.count, 0)
+
+        // 2. Private summary lookup computes off-thread once and caches across repeated SwiftUI reads.
+        let expectedDigest = try XCTUnwrap(MeetingSummaryStore.transcriptDigest(for: meeting))
+        let record = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nCached.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "a", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T12:00:00Z",
+            transcriptDigest: expectedDigest
+        )
+        meeting.summaryRecord = record
+        // First lookup returns pending/fallback immediately without blocking main actor.
+        _ = cache.resolvePhase(for: meeting, runController: runController)
+        // Second simultaneous lookup deduplicates the in-flight task.
+        _ = cache.resolvePhase(for: meeting, runController: runController)
+        await cache.waitForPending(meetingID: meeting.id)
+        XCTAssertEqual(counter.count, 1)
+        XCTAssertTrue(counter.allOffMain)
+
+        // Repeated header + body lookups hit the cache with zero additional hashing.
+        let readyHeader = cache.resolvePhase(for: meeting, runController: runController)
+        let readyBody = cache.resolvePhase(for: meeting, runController: runController)
+        XCTAssertEqual(readyHeader, readyBody)
+        if case .ready(let shown) = readyHeader {
+            XCTAssertEqual(shown.markdown, record.markdown)
+        } else {
+            XCTFail("Expected ready private summary, got \(readyHeader)")
+        }
+        XCTAssertEqual(counter.count, 1)
+
+        // 3. Invalidation on speaker rename.
+        var renamed = meeting
+        renamed.speakers[0].name = "Alicia"
+        XCTAssertEqual(cache.digest(for: renamed), .pending)
+        await cache.waitForPending(meetingID: renamed.id)
+        XCTAssertEqual(counter.count, 2)
+        if case .resolved(let digestAfterRename) = cache.cachedDigest(for: renamed) {
+            XCTAssertNotEqual(digestAfterRename, expectedDigest)
+        } else {
+            XCTFail("Expected resolved digest after speaker rename")
+        }
+
+        // 4. Invalidation on speaker merge.
+        var merged = meeting
+        merged.mergedInto = ["spk-2": "spk-1"]
+        XCTAssertEqual(cache.digest(for: merged), .pending)
+        await cache.waitForPending(meetingID: merged.id)
+        XCTAssertEqual(counter.count, 3)
+
+        // 5. Invalidation on background flag change.
+        var backgrounded = meeting
+        backgrounded.speakers[1].background = true
+        XCTAssertEqual(cache.digest(for: backgrounded), .pending)
+        await cache.waitForPending(meetingID: backgrounded.id)
+        XCTAssertEqual(counter.count, 4)
+
+        // 6. Invalidation on audio track timing/gap change.
+        var retimed = meeting
+        retimed.audioTracks = [
+            LibraryAudioTrack(
+                url: folder.appendingPathComponent("spk-1.pcm"),
+                startOffsetMs: 0,
+                frameCount: 16000,
+                sourceID: "spk-1",
+                sourceKind: "microphone",
+                sampleRate: 16000,
+                gaps: [.init(atMs: 300, durationMs: 100, frames: 1600, kind: "pause")]
+            ),
+        ]
+        XCTAssertEqual(cache.digest(for: retimed), .pending)
+        await cache.waitForPending(meetingID: retimed.id)
+        XCTAssertEqual(counter.count, 5)
+
+        // 7. Invalidation on transcript item change.
+        var editedTranscript = meeting
+        editedTranscript.transcriptItems[0] = LibraryTranscriptItem(
+            speaker: "spk-1", startMs: 0, endMs: 200, text: "changed"
+        )
+        XCTAssertEqual(cache.digest(for: editedTranscript), .pending)
+        await cache.waitForPending(meetingID: editedTranscript.id)
+        XCTAssertEqual(counter.count, 6)
+        XCTAssertTrue(counter.allOffMain)
+    }
 }

@@ -331,19 +331,29 @@ struct PortableSummaryExportTests {
         let readyToExport = try #require(LibraryScanner(root: lib1).meeting(at: imported.folder))
         #expect(readyToExport.summaryRecord == updatedRecord)
 
-        // Private export carries both unknown nested summary fields and speakerMerges.
+        // Private export carries both unknown nested summary fields and speakerMerges,
+        // and Q2 projects Alice's label onto merged spk-2 while preserving raw word IDs.
         let privateExport = try MeetingFileExporter.zirmeto(readyToExport, assets: nil, temporaryRoot: root, includePrivateData: true)
         let privateParsed = try ZirmetoReader.read(contentsOf: privateExport.url)
         let exportedX = try #require(privateParsed.manifest?.raw["x"]?[CodemyriadNamespace.key])
         #expect(exportedX["meeting"]?["summary"]?["futureExtension"]?["nestedFlag"] == .bool(true))
         #expect(exportedX["meeting"]?["summary"]?["futureExtension"]?["rank"]?.int == 42)
         #expect(exportedX["meeting"]?["speakerMerges"]?.array?.count == 1)
+        let privateLabels = Dictionary(uniqueKeysWithValues: (privateParsed.manifest?.speakers ?? []).map { ($0.id, $0.label) })
+        #expect(privateLabels["spk-1"] == "Alice")
+        #expect(privateLabels["spk-2"] == "Alice")
+        #expect(privateParsed.defaultTranscript?.load.transcript?.items.map(\.speaker) == ["spk-1", "spk-2", "spk-1"])
 
-        // Public-only export strips all of x (both summary + unknown fields + speakerMerges) while keeping public summary.md.
+        // Public-only export strips all of x (both summary + unknown fields + speakerMerges) while keeping public summary.md
+        // AND projecting Alice's public label onto merged spk-2 (Q2).
         let publicExport = try MeetingFileExporter.zirmeto(readyToExport, assets: nil, temporaryRoot: root, includePrivateData: false)
         let publicParsed = try ZirmetoReader.read(contentsOf: publicExport.url)
         #expect(publicParsed.manifest?.raw["x"] == nil)
         #expect(publicParsed.manifest?.summaryMarkdown == publicText)
+        let publicLabels = Dictionary(uniqueKeysWithValues: (publicParsed.manifest?.speakers ?? []).map { ($0.id, $0.label) })
+        #expect(publicLabels["spk-1"] == "Alice")
+        #expect(publicLabels["spk-2"] == "Alice")
+        #expect(publicParsed.defaultTranscript?.load.transcript?.items.map(\.speaker) == ["spk-1", "spk-2", "spk-1"])
 
         // Path 1: Direct LibraryImport.copy restores speakerMerges + summary + unknown nested field, and digest survives!
         let reimportedCopy = try LibraryImport.copy(privateExport.url, into: libCopy)
@@ -368,6 +378,11 @@ struct PortableSummaryExportTests {
         #expect(reimportedZip.summaryMarkdown == updatedRecord.markdown)
         let zipRaw = try JSONParser.parse(Data(contentsOf: reimportedZip.folder.appendingPathComponent("meeting.json")))
         #expect(zipRaw["summary"]?["futureExtension"]?["nestedFlag"] == .bool(true))
+        let zipOpus = try ZirmetoReader.read(contentsOf: #require(reimportedZip.audioFiles.first))
+        let zipLabels = Dictionary(uniqueKeysWithValues: (zipOpus.manifest?.speakers ?? []).map { ($0.id, $0.label) })
+        #expect(zipLabels["spk-1"] == "Alice")
+        #expect(zipLabels["spk-2"] == "Alice")
+        #expect(zipOpus.defaultTranscript?.load.transcript?.items.map(\.speaker) == ["spk-1", "spk-2", "spk-1"])
 
         // Malformed speakerMerges in an otherwise trusted file are rejected cleanly without failing import.
         let malformedBytes = try Data(contentsOf: privateExport.url)
@@ -1322,5 +1337,111 @@ struct PortableSummaryExportTests {
         #expect(foreignPublicFile.manifest?.speakers.first { $0.id == "spk-1" }?.label.contains("Alice") == false)
 
         #expect(MeetingSummaryStore.trustedOverrideLabel("Microphone", isReceived: false, manifestLabel: "Microphone", authenticLabel: nil, embeddedName: nil) == "Microphone")
+    }
+
+    @Test("Upgraded import with omitted speakerMerges resolves trusted embedded merges on scan, save, and re-export while respecting explicit empty Undo")
+    func upgradedImportEmbeddedSpeakerMergesFallbackAndExplicitUndo() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("UpgradedImportMerges-\(UUID().uuidString)", isDirectory: true)
+        let lib1 = root.appendingPathComponent("Lib1", isDirectory: true)
+        let libUpgraded = root.appendingPathComponent("LibUpgraded", isDirectory: true)
+        let libReexport = root.appendingPathComponent("LibReexport", isDirectory: true)
+        let stage = root.appendingPathComponent("Stage", isDirectory: true)
+        for dir in [lib1, libUpgraded, libReexport, stage] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let publicText = "# Public Summary\n\nPortable text."
+        let sourceURL = try makeReceivedOpusWithPublicSummary(in: root, publicSummary: publicText)
+        let seed = try LibraryImport.copy(sourceURL, into: lib1)
+        try MeetingMetadataWriter(directory: seed.folder, id: seed.id).transaction { doc in
+            doc["speakerMerges"] = [["from": "spk-2", "into": "spk-1"]]
+        }
+        let mergedSeed = try #require(LibraryScanner(root: lib1).meeting(at: seed.folder))
+        let mergedDigest = try #require(MeetingSummaryStore.transcriptDigest(for: mergedSeed))
+        let embeddedRecord = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nMerged private summary.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "c", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T10:00:00Z",
+            transcriptDigest: mergedDigest
+        )
+        #expect(try MeetingSummaryStore.save(embeddedRecord, for: mergedSeed).saved == true)
+        let readySeed = try #require(LibraryScanner(root: lib1).meeting(at: seed.folder))
+        let portableExport = try MeetingFileExporter.zirmeto(readySeed, assets: nil, temporaryRoot: root, includePrivateData: true)
+
+        // Direct open resolves embedded merges and preserves the private summary.
+        let directOpened = MeetingPresentation.external(try ZirmetoReader.read(contentsOf: portableExport.url), url: portableExport.url)
+        #expect(directOpened.mergedInto == ["spk-2": "spk-1"])
+        #expect(directOpened.summaryRecord == embeddedRecord)
+
+        // Simulate an older importer that omitted both `speakerMerges` and `summary` from meeting.json.
+        let imported = try LibraryImport.copy(portableExport.url, into: libUpgraded)
+        try MeetingMetadataWriter(directory: imported.folder, id: imported.id).transaction { doc in
+            doc.removeValue(forKey: "speakerMerges")
+            doc.removeValue(forKey: "summary")
+        }
+
+        // 1. Scan falls back to trusted embedded merges and matches direct open + keeps valid private summary.
+        let upgraded = try #require(LibraryScanner(root: libUpgraded).meeting(at: imported.folder))
+        #expect(upgraded.mergedInto == ["spk-2": "spk-1"])
+        #expect(upgraded.speakerMergeCount == 1)
+        #expect(upgraded.speakers.map(\.id) == ["spk-1"])
+        #expect(upgraded.summaryRecord == embeddedRecord)
+        #expect(upgraded.summaryMarkdown == embeddedRecord.markdown)
+        // Untouched upgraded import still qualifies for byte-identical ZIP direct copy.
+        #expect(try BulkZipExporter.directCopySourceURL(for: upgraded) != nil)
+
+        // 2. Under-lock save resolves the same embedded merges and accepts a regenerated summary for mergedDigest.
+        let refreshed = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nRegenerated on upgraded import.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "d", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T11:00:00Z",
+            transcriptDigest: mergedDigest
+        )
+        #expect(try MeetingSummaryStore.save(refreshed, for: upgraded).saved == true)
+        let afterSave = try #require(LibraryScanner(root: libUpgraded).meeting(at: imported.folder))
+        #expect(afterSave.summaryRecord == refreshed)
+
+        // 3. Re-export (private + public-only + ZIP) preserves merges, Q2 labels, and refreshed private summary.
+        let rePrivate = try MeetingFileExporter.zirmeto(afterSave, assets: nil, temporaryRoot: root, includePrivateData: true)
+        let rePrivateFile = try ZirmetoReader.read(contentsOf: rePrivate.url)
+        let rePrivateLabels = Dictionary(uniqueKeysWithValues: (rePrivateFile.manifest?.speakers ?? []).map { ($0.id, $0.label) })
+        #expect(rePrivateLabels["spk-1"] == "Alice")
+        #expect(rePrivateLabels["spk-2"] == "Alice")
+        let rePrivateX = try #require(rePrivateFile.manifest?.raw["x"]?[CodemyriadNamespace.key])
+        #expect(rePrivateX["meeting"]?["speakerMerges"]?.array?.count == 1)
+        #expect(MeetingSummaryStore.read(from: rePrivateX) == refreshed)
+
+        let rePublic = try MeetingFileExporter.zirmeto(afterSave, assets: nil, temporaryRoot: root, includePrivateData: false)
+        let rePublicFile = try ZirmetoReader.read(contentsOf: rePublic.url)
+        #expect(rePublicFile.manifest?.raw["x"] == nil)
+        let rePublicLabels = Dictionary(uniqueKeysWithValues: (rePublicFile.manifest?.speakers ?? []).map { ($0.id, $0.label) })
+        #expect(rePublicLabels["spk-1"] == "Alice")
+        #expect(rePublicLabels["spk-2"] == "Alice")
+
+        let reZip = root.appendingPathComponent("upgraded-reexport.zip")
+        #expect(try BulkZipExporter.export([afterSave], to: reZip, assets: nil, temporaryRoot: stage) == 1)
+        var reSummary = LibraryImportSummary()
+        _ = try ZipArchiveImport.importArchive(reZip, into: libReexport, temporaryRoot: stage, summary: &reSummary)
+        #expect(reSummary.imported == 1 && reSummary.failed == 0)
+        let reimported = try #require(LibraryScanner(root: libReexport).scan().meetings.first)
+        #expect(reimported.mergedInto == ["spk-2": "spk-1"])
+        #expect(reimported.summaryRecord == refreshed)
+
+        // 4. Explicit empty `speakerMerges: []` (after Undo) MUST NOT fall back to embedded merges.
+        try MeetingMetadataWriter(directory: imported.folder, id: imported.id).transaction { doc in
+            doc["speakerMerges"] = []
+        }
+        let afterUndo = try #require(LibraryScanner(root: libUpgraded).meeting(at: imported.folder))
+        #expect(afterUndo.mergedInto.isEmpty)
+        #expect(afterUndo.speakers.map(\.id) == ["spk-1", "spk-2"])
+        #expect(afterUndo.summaryRecord == nil)
+        #expect(afterUndo.summaryMarkdown == publicText)
+        #expect(try BulkZipExporter.directCopySourceURL(for: afterUndo) == nil)
+        // Save with old mergedDigest is rejected under lock because explicit Undo cleared the merge.
+        #expect(try MeetingSummaryStore.save(refreshed, for: afterUndo).saved == false)
     }
 }

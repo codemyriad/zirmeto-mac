@@ -292,16 +292,18 @@ public enum BulkZipExporter {
         }
 
         let embeddedMerges = LibraryImport.importedSpeakerMerges(codemyriadNS)
-        let localMerges: [[String: Any]]? = raw?["speakerMerges"]?.array.flatMap { list -> [[String: Any]]? in
-            guard !list.isEmpty,
-                  let encoded = try? JSON.array(list).encoded(),
-                  let parsed = try? JSONSerialization.jsonObject(with: encoded) as? [[String: Any]] else {
+        if let raw, let rawMerges = raw["speakerMerges"] {
+            let localMerges: [[String: Any]]? = rawMerges.array.flatMap { list -> [[String: Any]]? in
+                guard !list.isEmpty,
+                      let encoded = try? JSON.array(list).encoded(),
+                      let parsed = try? JSONSerialization.jsonObject(with: encoded) as? [[String: Any]] else {
+                    return nil
+                }
+                return parsed
+            }
+            if !NSArray(array: localMerges ?? []).isEqual(to: embeddedMerges ?? []) {
                 return nil
             }
-            return parsed
-        }
-        if raw != nil, !NSArray(array: localMerges ?? []).isEqual(to: embeddedMerges ?? []) {
-            return nil
         }
 
         // D123: compare full summary JSON (object-key-order independent) including unknown

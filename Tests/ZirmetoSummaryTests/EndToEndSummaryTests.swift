@@ -1227,6 +1227,28 @@ struct EndToEndSummaryTests {
         #expect(resolved?.model.canonicalModelId == "gemma-4-e4b-it-q4_k_m@\(sha)")
         // Empty pin policy rejects even an otherwise valid install.
         #expect(await store.verifiedSummaryModel(for: "balanced", catalog: catalog, allowedPins: []) == nil)
+
+        // 4. Approved quality-only model installed under `low-ram` with a valid hash MUST be rejected
+        //    for `low-ram` (wrong tier), while the same model under `quality` succeeds.
+        let qualityModelID = try #require(catalog.tiers.first { $0.id == "quality" }?.defaultModel.id)
+        #expect(catalog.isEligibleSummaryModel(id: qualityModelID, forTier: "low-ram") == false)
+        #expect(catalog.isEligibleSummaryModel(id: qualityModelID, forTier: "quality") == true)
+        _ = try await store.installFromLocalFile(
+            weightsFile,
+            tierID: "low-ram",
+            modelID: qualityModelID,
+            expectedSHA256: sha
+        )
+        let qualityPin = ModelPin(id: qualityModelID, sourceSHA256: sha)
+        #expect(await store.verifiedSummaryModel(for: "low-ram", catalog: catalog, allowedPins: [qualityPin]) == nil)
+        _ = try await store.installFromLocalFile(
+            weightsFile,
+            tierID: "quality",
+            modelID: qualityModelID,
+            expectedSHA256: sha
+        )
+        let qualityResolved = await store.verifiedSummaryModel(for: "quality", catalog: catalog, allowedPins: [qualityPin])
+        #expect(qualityResolved?.model.canonicalModelId == "\(qualityModelID)@\(sha)")
     }
 
     @Test("D123: MeetingSummaryRunController invalidates stale cached summary when digest changes and preserves existing on failure")

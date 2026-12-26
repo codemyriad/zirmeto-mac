@@ -260,7 +260,7 @@ public actor LocalLLMModelStore {
         guard let receipt = installedModel(for: tierID),
               let url = installedModelURL(for: tierID),
               receipt.isVerifiedPin,
-              catalog.isEligibleSummaryModel(id: receipt.modelID) else {
+              catalog.isEligibleSummaryModel(id: receipt.modelID, forTier: tierID) else {
             return nil
         }
         if let allowedPins {
