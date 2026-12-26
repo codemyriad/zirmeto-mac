@@ -41,7 +41,7 @@ jobs:
         swiftpm: 'true'
         assets: 'true'
     - run: test "$GITHUB_ACTIONS" = true && { test "$RUNNER_ENVIRONMENT" = github-hosted || test "$RUNNER_ENVIRONMENT" = self-hosted; }
-      shell: /bin/bash -eo pipefail -c 'exec arch -"$ZIRMETO_CI_ARCH" /bin/bash --noprofile --norc -eo pipefail "$1"' _ {0}
+      shell: /bin/bash scripts/ci-arch-shell.sh {0}
     - uses: actions/setup-python@v7
       if: runner.environment == 'github-hosted'
       with:
@@ -50,7 +50,7 @@ jobs:
     # universal Python, which runs as x86_64 under `arch -x86_64`.
     - name: Use the selected Xcode's universal Python for the Intel row on a rented Mac
       if: runner.environment != 'github-hosted' && matrix.arch == 'x86_64'
-      shell: /bin/bash -eo pipefail -c 'exec arch -"$ZIRMETO_CI_ARCH" /bin/bash --noprofile --norc -eo pipefail "$1"' _ {0}
+      shell: /bin/bash scripts/ci-arch-shell.sh {0}
       run: |
         mkdir -p "$RUNNER_TEMP/python"
         ln -sf "$(xcrun -f python3)" "$RUNNER_TEMP/python/python3"
@@ -58,7 +58,7 @@ jobs:
     # The interpreter compiles and loads the constructor fixture below, so it has the
     # architecture of the worker it tests.
     - run: test "$(python3 -c 'import platform; print(platform.machine())')" = "$ZIRMETO_CI_ARCH"
-      shell: /bin/bash -eo pipefail -c 'exec arch -"$ZIRMETO_CI_ARCH" /bin/bash --noprofile --norc -eo pipefail "$1"' _ {0}
+      shell: /bin/bash scripts/ci-arch-shell.sh {0}
     - name: Run Whistle regressions, integration and goldens
       env:
         ZIRMETO_PIPELINE_ASSETS: ${{ github.workspace }}/build/Whistle
@@ -75,7 +75,7 @@ jobs:
         python3 scripts/test-whistle-worker.py --worker .build/debug/zirmeto-whistle-worker --bundle build/Whistle --report build/whistle-${{ matrix.runner }}.json
     - name: Preserve worker crash diagnostics
       if: failure()
-      shell: /bin/bash -eo pipefail -c 'exec arch -"$ZIRMETO_CI_ARCH" /bin/bash --noprofile --norc -eo pipefail "$1"' _ {0}
+      shell: /bin/bash scripts/ci-arch-shell.sh {0}
       run: |
         python3 - <<'PY'
         from pathlib import Path

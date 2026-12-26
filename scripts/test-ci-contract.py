@@ -295,6 +295,12 @@ class RunnerHygiene(unittest.TestCase):
         whistle_steps = whistle.split('    steps:\n', 1)[1]
         whistle_locked = [step for step in whistle_steps.split('\n    - ') if '\n      run:' in step and '\n      shell:' not in step]
         self.assertEqual(len(whistle_locked), 1)
+        self.assertIn('shell: /bin/bash scripts/ci-arch-shell.sh {0}', whistle_steps)
+        # GitHub Actions splits custom `shell:` templates on whitespace without
+        # parsing single quotes, so no workflow `shell:` line may contain `'`.
+        for workflow in sorted((ROOT / '.github/workflows').glob('*.yml')):
+            for shell_line in re.findall(r'(?m)^\s+shell:.*$', workflow.read_text()):
+                self.assertNotIn("'", shell_line, f'{workflow.name}: {shell_line}')
         for cmd in (
             'swift test --skip-build --filter Whistle',
             'python3 scripts/test-worker-events.py',
@@ -941,7 +947,7 @@ class RentedRunnerRouting(unittest.TestCase):
         for job in [package,worker]:
             self.assertNotRegex(
                 job,
-                r'''(?m)^\s+shell: (?!python3 "\$\{\{ github\.workspace \}\}/scripts/ci-heavy\.py" arch -|/bin/bash -eo pipefail -c 'exec arch -"\$ZIRMETO_CI_ARCH" )''',
+                r'(?m)^\s+shell: (?!python3 "\$\{\{ github\.workspace \}\}/scripts/ci-heavy\.py" arch -|/bin/bash scripts/ci-arch-shell\.sh \{0\}$)',
                 'no step may leave the product architecture',
             )
             self.assertNotIn('swift build',job)
@@ -1207,6 +1213,48 @@ class ProductArchitecture(unittest.TestCase):
                 result,output,installs=self.run_script('arm64',name,translation=True)
                 self.assertEqual((result.returncode,output,installs),(1,'',0))
                 self.assertIn('Unsupported ZIRMETO_CI_ARCH',result.stderr)
+
+    def test_ci_arch_shell_dispatches_under_configured_arch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            log = tmp / 'arch-args.txt'
+            fake_arch = tmp / 'arch'
+            fake_arch.write_text(
+                '#!/bin/bash\n'
+                f'printf "%s\\n" "$@" > "{log}"\n'
+                'shift\n'
+                'exec "$@"\n'
+            )
+            fake_arch.chmod(0o755)
+            step_script = tmp / 'step.sh'
+            step_script.write_text('echo "ran-ok"\n')
+            env = {**os.environ, 'PATH': f'{tmp}:{os.environ.get("PATH", "")}'}
+            for arch_name in ('arm64', 'x86_64'):
+                with self.subTest(arch=arch_name):
+                    result = subprocess.run(
+                        ['/bin/bash', str(ROOT / 'scripts/ci-arch-shell.sh'), str(step_script)],
+                        env={**env, 'ZIRMETO_CI_ARCH': arch_name},
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), 'ran-ok')
+                    self.assertEqual(
+                        log.read_text().splitlines(),
+                        [f'-{arch_name}', '/bin/bash', '--noprofile', '--norc', '-eo', 'pipefail', str(step_script)],
+                    )
+            bad = subprocess.run(
+                ['/bin/bash', str(ROOT / 'scripts/ci-arch-shell.sh'), str(step_script)],
+                env={**env, 'ZIRMETO_CI_ARCH': 'universal'},
+                capture_output=True, text=True,
+            )
+            self.assertEqual(bad.returncode, 1)
+            self.assertIn('Unsupported ZIRMETO_CI_ARCH', bad.stderr)
+            missing = subprocess.run(
+                ['/bin/bash', str(ROOT / 'scripts/ci-arch-shell.sh'), str(step_script)],
+                env={k: v for k, v in env.items() if k != 'ZIRMETO_CI_ARCH'},
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(missing.returncode, 0)
 
 
 class Transport(unittest.TestCase):
