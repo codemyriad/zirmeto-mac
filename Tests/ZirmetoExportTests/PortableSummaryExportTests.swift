@@ -1506,4 +1506,181 @@ struct PortableSummaryExportTests {
         let threeRawFinal = try JSONParser.parse(Data(contentsOf: threeImported.folder.appendingPathComponent("meeting.json")))
         #expect(threeRawFinal["speakerMerges"]?.array == [])
     }
+
+    @Test("Undoing an imported merge reprojects restored speaker labels in single-file, public-only, and ZIP exports and reimport")
+    func undoImportedMergeReprojectsPublicLabelsAcrossExportsAndReimport() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("UndoImportedMergeLabels-\(UUID().uuidString)", isDirectory: true)
+        let libImported = root.appendingPathComponent("LibImported", isDirectory: true)
+        let libReimportPrivate = root.appendingPathComponent("LibReimportPrivate", isDirectory: true)
+        let libReimportPublic = root.appendingPathComponent("LibReimportPublic", isDirectory: true)
+        let libReimportZip = root.appendingPathComponent("LibReimportZip", isDirectory: true)
+        let stage = root.appendingPathComponent("Stage", isDirectory: true)
+        for dir in [libImported, libReimportPrivate, libReimportPublic, libReimportZip, stage] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let sourceURL = try makeReceivedOpusWithPublicSummary(in: root, publicSummary: nil)
+        let baseBytes = try Data(contentsOf: sourceURL)
+        var manifest = try #require(ZirmetoReader.read(baseBytes).manifest?.raw)
+        // Simulate a portable file exported with Bob (spk-2) merged into Alice (spk-1):
+        // public manifest has both spk-1 and spk-2 labeled "Alice", while private x.meeting.speakers
+        // retains spk-2's restored identity "Bob" and x.meeting.speakerMerges records spk-2 -> spk-1.
+        manifest = try manifest.setting("speakers", to: .array([
+            .object([("id", .string("spk-1")), ("label", .string("Alice"))]),
+            .object([("id", .string("spk-2")), ("label", .string("Alice"))]),
+        ]))
+        let xNamespace: JSON = .object([
+            ("schema", .number("1")),
+            ("sessionId", .string(UUID().uuidString.lowercased())),
+            ("origin", .string("Recording")),
+            ("namePrefix", .string("2026-12-16--12.00-")),
+            ("namePrefixSource", .string("recorded")),
+            ("revision", .number("2")),
+            ("meeting", .object([
+                ("version", .number("1")),
+                ("title", .string("Merged Import")),
+                ("titleSource", .string("user")),
+                ("speakers", .array([
+                    .object([("id", .string("spk-1")), ("name", .string("Alice")), ("provenance", .string("user")), ("colourIndex", .number("0"))]),
+                    .object([("id", .string("spk-2")), ("name", .string("Bob")), ("provenance", .string("user")), ("colourIndex", .number("1"))]),
+                ])),
+                ("speakerMerges", .array([
+                    .object([("from", .string("spk-2")), ("into", .string("spk-1"))]),
+                ])),
+                ("transcript", .object([("status", .string("done")), ("reference", .null)])),
+            ])),
+            ("automaticTitle", .string("Merged Import")),
+        ])
+        manifest = try manifest.setting("x", to: .object([(CodemyriadNamespace.key, xNamespace)]))
+        let wordsBody = Data("""
+        {"items":[{"endMs":400,"speaker":"spk-1","startMs":0,"text":"Hello team"},{"endMs":900,"speaker":"spk-2","startMs":500,"text":"Bob speaking"},{"endMs":1400,"speaker":"spk-1","startMs":1000,"text":"Ship Friday"}],"language":"en"}
+        """.utf8)
+        let mergedImportURL = root.appendingPathComponent("merged-alice-bob.opus")
+        _ = try OpusStreamFile.rewrite(baseBytes, tags: try PortableMeetingTags.make(manifest: manifest, transcript: wordsBody, wordCount: 3), to: mergedImportURL)
+
+        let imported = try LibraryImport.copy(mergedImportURL, into: libImported)
+        #expect(imported.mergedInto == ["spk-2": "spk-1"])
+
+        // Undo the imported merge locally -> Bob is restored!
+        try SpeakerEdits.apply(.undoMerge, to: imported, roots: [libImported])
+        let afterUndo = try #require(LibraryScanner(root: libImported).meeting(at: imported.folder))
+        #expect(afterUndo.mergedInto.isEmpty)
+        #expect(afterUndo.speaker(for: "spk-1")?.displayName == "Alice")
+        #expect(afterUndo.speaker(for: "spk-2")?.displayName == "Bob")
+
+        // 1. Single-file private export reprojects spk-2 back to "Bob" in public manifest and clears x.meeting.speakerMerges.
+        let privateExport = try MeetingFileExporter.zirmeto(afterUndo, assets: nil, temporaryRoot: root, includePrivateData: true)
+        let privateFile = try ZirmetoReader.read(contentsOf: privateExport.url)
+        let privateLabels = Dictionary(uniqueKeysWithValues: (privateFile.manifest?.speakers ?? []).map { ($0.id, $0.label) })
+        #expect(privateLabels["spk-1"] == "Alice")
+        #expect(privateLabels["spk-2"] == "Bob")
+        #expect(privateFile.manifest?.raw["x"]?[CodemyriadNamespace.key]?["meeting"]?["speakerMerges"] == nil)
+        let reimportedPrivate = try LibraryImport.copy(privateExport.url, into: libReimportPrivate)
+        #expect(reimportedPrivate.mergedInto.isEmpty)
+        #expect(reimportedPrivate.speaker(for: "spk-1")?.displayName == "Alice")
+        #expect(reimportedPrivate.speaker(for: "spk-2")?.displayName == "Bob")
+
+        // 2. Public-only export strips x and also exports spk-1="Alice", spk-2="Bob".
+        let publicExport = try MeetingFileExporter.zirmeto(afterUndo, assets: nil, temporaryRoot: root, includePrivateData: false)
+        let publicFile = try ZirmetoReader.read(contentsOf: publicExport.url)
+        #expect(publicFile.manifest?.raw["x"] == nil)
+        let publicLabels = Dictionary(uniqueKeysWithValues: (publicFile.manifest?.speakers ?? []).map { ($0.id, $0.label) })
+        #expect(publicLabels["spk-1"] == "Alice")
+        #expect(publicLabels["spk-2"] == "Bob")
+        let reimportedPublic = try LibraryImport.copy(publicExport.url, into: libReimportPublic)
+        #expect(reimportedPublic.speaker(for: "spk-1")?.displayName == "Alice")
+        #expect(reimportedPublic.speaker(for: "spk-2")?.displayName == "Bob")
+
+        // 3. Bulk ZIP export and reimport also preserve spk-1="Alice", spk-2="Bob" and no merges.
+        let zipURL = root.appendingPathComponent("undo-reprojected.zip")
+        #expect(try BulkZipExporter.export([afterUndo], to: zipURL, assets: nil, temporaryRoot: stage) == 1)
+        var zipSummary = LibraryImportSummary()
+        _ = try ZipArchiveImport.importArchive(zipURL, into: libReimportZip, temporaryRoot: stage, summary: &zipSummary)
+        #expect(zipSummary.imported == 1 && zipSummary.failed == 0)
+        let reimportedZip = try #require(LibraryScanner(root: libReimportZip).scan().meetings.first)
+        #expect(reimportedZip.mergedInto.isEmpty)
+        #expect(reimportedZip.speaker(for: "spk-1")?.displayName == "Alice")
+        #expect(reimportedZip.speaker(for: "spk-2")?.displayName == "Bob")
+        let zipOpus = try ZirmetoReader.read(contentsOf: #require(reimportedZip.audioFiles.first))
+        let zipLabels = Dictionary(uniqueKeysWithValues: (zipOpus.manifest?.speakers ?? []).map { ($0.id, $0.label) })
+        #expect(zipLabels["spk-1"] == "Alice")
+        #expect(zipLabels["spk-2"] == "Bob")
+    }
+
+    @Test("Name-only edit or clear on an imported background speaker preserves embedded background flag across summary input, export, and reimport")
+    func nameOnlyEditOnImportedBackgroundSpeakerPreservesBackgroundFlag() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("BackgroundNameOnlyEdit-\(UUID().uuidString)", isDirectory: true)
+        let libBatch = root.appendingPathComponent("LibBatch", isDirectory: true)
+        let libName = root.appendingPathComponent("LibName", isDirectory: true)
+        let libReimport = root.appendingPathComponent("LibReimport", isDirectory: true)
+        for dir in [libBatch, libName, libReimport] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let sourceURL = try makeReceivedOpusWithPublicSummary(in: root, publicSummary: nil)
+        let baseBytes = try Data(contentsOf: sourceURL)
+        var manifest = try #require(ZirmetoReader.read(baseBytes).manifest?.raw)
+        let xNamespace: JSON = .object([
+            ("schema", .number("1")),
+            ("sessionId", .string(UUID().uuidString.lowercased())),
+            ("origin", .string("Recording")),
+            ("namePrefix", .string("2026-12-16--13.00-")),
+            ("namePrefixSource", .string("recorded")),
+            ("revision", .number("1")),
+            ("meeting", .object([
+                ("version", .number("1")),
+                ("title", .string("Background Speaker Import")),
+                ("titleSource", .string("user")),
+                ("speakers", .array([
+                    .object([("id", .string("spk-1")), ("name", .string("Alice")), ("provenance", .string("user")), ("colourIndex", .number("0"))]),
+                    .object([("id", .string("spk-2")), ("name", .string("Bob")), ("provenance", .string("user")), ("colourIndex", .number("1")), ("background", .bool(true))]),
+                ])),
+                ("transcript", .object([("status", .string("done")), ("reference", .null)])),
+            ])),
+            ("automaticTitle", .string("Background Speaker Import")),
+        ])
+        manifest = try manifest.setting("x", to: .object([(CodemyriadNamespace.key, xNamespace)]))
+        let wordsBody = Data("""
+        {"items":[{"endMs":400,"speaker":"spk-1","startMs":0,"text":"Hello team"},{"endMs":900,"speaker":"spk-2","startMs":500,"text":"Hallway chatter"},{"endMs":1400,"speaker":"spk-1","startMs":1000,"text":"Ship Friday"}],"language":"en"}
+        """.utf8)
+        let bgURL = root.appendingPathComponent("imported-bg.opus")
+        _ = try OpusStreamFile.rewrite(baseBytes, tags: try PortableMeetingTags.make(manifest: manifest, transcript: wordsBody, wordCount: 3), to: bgURL)
+
+        // 1. Batch name-only edit (background: nil) when no local speaker entry exists in meeting.json.
+        let importedBatch = try LibraryImport.copy(bgURL, into: libBatch)
+        try MeetingMetadataWriter(directory: importedBatch.folder, id: importedBatch.id).transaction { doc in
+            doc["speakers"] = []
+        }
+        let beforeBatch = try #require(LibraryScanner(root: libBatch).meeting(at: importedBatch.folder))
+        #expect(beforeBatch.speaker(for: "spk-2")?.background == true)
+
+        try SpeakerEdits.apply(.batch([.init(speaker: "spk-2", name: "Hallway")]), to: beforeBatch, roots: [libBatch])
+        let afterBatch = try #require(LibraryScanner(root: libBatch).meeting(at: importedBatch.folder))
+        #expect(afterBatch.speaker(for: "spk-2")?.name == "Hallway")
+        #expect(afterBatch.speaker(for: "spk-2")?.background == true)
+        #expect(!MeetingSummaryStore.transcriptText(for: afterBatch).contains("Hallway chatter"))
+
+        // Private export and reimport keep spk-2 hidden in background with the new name.
+        let exported = try MeetingFileExporter.zirmeto(afterBatch, assets: nil, temporaryRoot: root, includePrivateData: true)
+        let reimported = try LibraryImport.copy(exported.url, into: libReimport)
+        #expect(reimported.speaker(for: "spk-2")?.name == "Hallway")
+        #expect(reimported.speaker(for: "spk-2")?.background == true)
+        #expect(!MeetingSummaryStore.transcriptText(for: reimported).contains("Hallway chatter"))
+
+        // 2. Direct .name clear when no local speaker entry exists also preserves background: true.
+        let importedName = try LibraryImport.copy(bgURL, into: libName)
+        try MeetingMetadataWriter(directory: importedName.folder, id: importedName.id).transaction { doc in
+            doc["speakers"] = []
+        }
+        let beforeName = try #require(LibraryScanner(root: libName).meeting(at: importedName.folder))
+        try SpeakerEdits.apply(.name(speaker: "spk-2", value: ""), to: beforeName, roots: [libName])
+        let afterName = try #require(LibraryScanner(root: libName).meeting(at: importedName.folder))
+        #expect(afterName.speaker(for: "spk-2")?.name == nil)
+        #expect(afterName.speaker(for: "spk-2")?.background == true)
+        #expect(!MeetingSummaryStore.transcriptText(for: afterName).contains("Hallway chatter"))
+    }
 }

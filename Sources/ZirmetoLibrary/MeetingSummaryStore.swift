@@ -219,6 +219,27 @@ public enum MeetingSummaryStore {
         locale: Locale = .current,
         shouldCommit: @Sendable () -> Bool = { true }
     ) throws -> MeetingSummarySaveResult {
+        try save(
+            record,
+            for: meeting,
+            expectedRevision: expectedRevision,
+            language: language,
+            locale: locale,
+            shouldCommit: shouldCommit,
+            beforeReplaceHook: nil
+        )
+    }
+
+    @discardableResult
+    static func save(
+        _ record: MeetingSummaryRecord,
+        for meeting: LibraryMeeting,
+        expectedRevision: Int64? = nil,
+        language: ZirmetoLanguage = .system,
+        locale: Locale = .current,
+        shouldCommit: @Sendable () -> Bool = { true },
+        beforeReplaceHook: (@Sendable () -> Void)?
+    ) throws -> MeetingSummarySaveResult {
         _ = (language, locale)
         guard !Task.isCancelled, shouldCommit() else { throw CancellationError() }
         guard !meeting.metadataReadOnly,
@@ -240,7 +261,13 @@ public enum MeetingSummaryStore {
             meeting.summaryRecord?.transcriptDigest == record.transcriptDigest ? meeting.summaryRecord : nil
         var sawFirstCall = false
 
-        try writer.transaction(skippingUnchanged: true) { document in
+        try writer.transaction(
+            skippingUnchanged: true,
+            beforeReplace: {
+                beforeReplaceHook?()
+                guard !Task.isCancelled, shouldCommit() else { throw CancellationError() }
+            }
+        ) { document in
             guard !Task.isCancelled, shouldCommit() else { throw CancellationError() }
             let revNow = (document["revision"] as? NSNumber)?.int64Value
 

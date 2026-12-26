@@ -663,4 +663,95 @@ struct MeetingSummaryStoreTests {
         #expect(!afterSecondEdit.issues.contains(.invalidMetadata))
         #expect(afterSecondEdit.speaker(for: "spk-2")?.name == "Bob")
     }
+
+    @Test("Ownership revocation after temporary-file fsync and before renameat blocks summary and title commits")
+    func ownershipRevocationAfterTempSyncBlocksReplacementForSummaryAndTitle() async throws {
+        let (root, folder, _, meeting) = try makeRecordingMeeting()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let digest = try #require(MeetingSummaryStore.transcriptDigest(for: meeting))
+        let revBefore = try #require(meeting.metadataRevision)
+        let cancelledSummary = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nCancelled right before renameat.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "7", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T16:00:00Z",
+            transcriptDigest: digest
+        )
+
+        // 1. Summary write: pause right after temp-file fsync and revoke ownership before renameat.
+        let summaryOwned = AtomicFlag(true)
+        let (summaryReachedStream, summaryReachedCont) = AsyncStream<Void>.makeStream()
+        let summaryRelease = DispatchSemaphore(value: 0)
+        let summaryTask = Task.detached(priority: .utility) {
+            try MeetingSummaryStore.save(
+                cancelledSummary,
+                for: meeting,
+                shouldCommit: { summaryOwned.get() },
+                beforeReplaceHook: {
+                    summaryReachedCont.yield(())
+                    summaryReachedCont.finish()
+                    summaryRelease.wait()
+                }
+            )
+        }
+        var summaryIter = summaryReachedStream.makeAsyncIterator()
+        _ = await summaryIter.next()
+        summaryOwned.set(false)
+        summaryTask.cancel()
+        summaryRelease.signal()
+
+        do {
+            _ = try await summaryTask.value
+            Issue.record("Expected cancelled summary save to throw CancellationError at beforeReplace")
+        } catch is CancellationError {
+            // Expected.
+        }
+        #expect(try MeetingSummaryStore.read(in: folder) == nil)
+        #expect(try #require(LibraryScanner(root: root).meeting(at: folder)).metadataRevision == revBefore)
+
+        // 2. Title write: pause right after temp-file fsync and revoke ownership before renameat.
+        let titleOwned = AtomicFlag(true)
+        let (titleReachedStream, titleReachedCont) = AsyncStream<Void>.makeStream()
+        let titleRelease = DispatchSemaphore(value: 0)
+        let titleTask = Task.detached(priority: .utility) {
+            try GeneratedTitle.commit(
+                "Cancelled Title Before Rename",
+                stage: .instant,
+                for: meeting,
+                shouldCommit: { titleOwned.get() },
+                beforeReplaceHook: {
+                    titleReachedCont.yield(())
+                    titleReachedCont.finish()
+                    titleRelease.wait()
+                }
+            )
+        }
+        var titleIter = titleReachedStream.makeAsyncIterator()
+        _ = await titleIter.next()
+        titleOwned.set(false)
+        titleTask.cancel()
+        titleRelease.signal()
+
+        let titleResult = try await titleTask.value
+        #expect(titleResult == nil)
+        let afterTitleAbort = try #require(LibraryScanner(root: root).meeting(at: folder))
+        #expect(afterTitleAbort.titleIsUntitled == true)
+        #expect(afterTitleAbort.metadataRevision == revBefore)
+
+        // Verify no leftover temp files remain and a replacement run's summary save succeeds cleanly.
+        let entries = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(!entries.contains { $0.hasPrefix(".meeting-") && $0.hasSuffix(".tmp") })
+
+        let replacementSummary = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nReplacement run succeeded.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "8", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T16:05:00Z",
+            transcriptDigest: digest
+        )
+        let replacementSave = try MeetingSummaryStore.save(replacementSummary, for: meeting)
+        #expect(replacementSave.saved == true)
+        #expect(try MeetingSummaryStore.read(in: folder) == replacementSummary)
+    }
 }

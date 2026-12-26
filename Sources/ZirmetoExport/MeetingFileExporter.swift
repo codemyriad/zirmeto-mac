@@ -464,6 +464,13 @@ public enum MeetingFileExporter {
                 guard let id = entry["id"]?.string, let label = entry["label"]?.string else { return nil }
                 return (id, label)
             }, uniquingKeysWith: { first, _ in first })
+            let embeddedMerges = (LibraryImport.importedSpeakerMerges(original?.raw["x"]?[CodemyriadNamespace.key]) ?? []).compactMap { entry -> SpeakerMerges.Entry? in
+                guard let from = entry["from"] as? String, let into = entry["into"] as? String else { return nil }
+                return SpeakerMerges.Entry(from: from, into: into)
+            }
+            let originalKnown = Set(theirs.compactMap { $0["id"]?.string })
+                .union(embeddedMerges.flatMap { [$0.from, $0.into] })
+            let originalMergedInto = SpeakerMerges.resolve(embeddedMerges, known: originalKnown)
             for (index,entry) in merged.enumerated() {
                 guard let id = entry["id"]?.string else { continue }
                 // A merged-away id takes its target's name; a cleared target is numbered by its own place.
@@ -472,12 +479,18 @@ public enum MeetingFileExporter {
                     ? (meeting.speakers.first { $0.id == target }?.label
                         ?? LibraryLocalization.shared.text("common.speaker.unnamed",["n":String(place + 1)]))
                     : nil
+                let mergeChanged = originalMergedInto[id] != meeting.mergedInto[id]
+                let targetWasMerged = originalMergedInto[target] != nil
                 let projectedLabel: String?
                 if !carriedOnly {
                     projectedLabel = projected.first { $0.id == id }?.label
                 } else if target != id {
                     // Q2: a merged source id takes its target's public label even when the target was not renamed locally.
-                    projectedLabel = originalLabels[target] ?? shown(id)
+                    projectedLabel = (targetWasMerged ? nil : originalLabels[target]) ?? shown(id)
+                } else if mergeChanged {
+                    // Q2: a speaker restored by undoing an imported merge must be reprojected from its restored identity
+                    // rather than keeping the former merge target's public label from the original manifest.
+                    projectedLabel = shown(id)
                 } else {
                     projectedLabel = nil
                 }

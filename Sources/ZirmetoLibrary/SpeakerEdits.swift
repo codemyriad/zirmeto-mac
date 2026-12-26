@@ -78,6 +78,7 @@ public enum SpeakerEdits {
                 var speakers=document["speakers"] as? [[String:Any]] ?? []
                 let index=speakers.firstIndex(where:{$0["id"] as? String == id})
                 var entry=index.map {speakers[$0]} ?? ["id":id,"colourIndex":speaker.colourIndex]
+                if index == nil, speaker.background { entry["background"] = true }
                 let name=normalizedName(value)
                 entry["name"]=name.map {$0 as Any} ?? NSNull()
                 entry["provenance"]=name == nil ? "unnamed" : "user"
@@ -120,6 +121,7 @@ public enum SpeakerEdits {
                             "provenance": (speaker.provenance ?? (speaker.name == nil ? .unnamed : .user)).rawValue,
                             "colourIndex": speaker.colourIndex
                         ]
+                        if speaker.background { entry["background"] = true }
                         // D48: own-recording track labels already live in speakers[index], and received
                         // D48 labels stay in original.opus; never copy a manifest label into meeting.json.
                     }

@@ -41,13 +41,15 @@ import Observation
                 let task = Task.detached { [lease] in
                     defer { withExtendedLifetime(lease) {} }
                     try Task.checkCancellation()
-                    return try ZirmetoDocument(url: lease.url)
+                    let document = try ZirmetoDocument(url: lease.url)
+                    try Task.checkCancellation()
+                    guard let file = document.file else { throw CocoaError(.fileReadCorruptFile) }
+                    return MeetingPresentation.external(file, url: url)
                 }
-                let document = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
+                let meeting = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
                 try Task.checkCancellation()
-                guard let file = document.file else { throw CocoaError(.fileReadCorruptFile) }
                 guard let self else { return }
-                self.detail = MeetingDetailModel(meeting: MeetingPresentation.external(file, url: url), fileURL: url, lease: lease)
+                self.detail = MeetingDetailModel(meeting: meeting, fileURL: url, lease: lease)
                 self.loading = false; self.readTask = nil
                 if autoplay { self.detail?.toggle() }
             } catch {
