@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import Darwin
+import ZirmetoKit
 
 /// D24/UX16: edits only meeting.json. Stored transcript IDs and audio never change.
 public enum SpeakerEdits {
@@ -77,6 +78,7 @@ public enum SpeakerEdits {
                 var speakers=document["speakers"] as? [[String:Any]] ?? []
                 let index=speakers.firstIndex(where:{$0["id"] as? String == id})
                 var entry=index.map {speakers[$0]} ?? ["id":id,"colourIndex":speaker.colourIndex]
+                if index == nil, speaker.background { entry["background"] = true }
                 let name=normalizedName(value)
                 entry["name"]=name.map {$0 as Any} ?? NSNull()
                 entry["provenance"]=name == nil ? "unnamed" : "user"
@@ -88,10 +90,11 @@ public enum SpeakerEdits {
             case .merge(let from,let into):
                 let visible=Set(fresh.speakers.map(\.id))
                 guard from != into,visible.contains(from),visible.contains(into) else {throw POSIXError(.EINVAL)}
-                var history=document["speakerMerges"] as? [[String:Any]] ?? []
+                var history=currentMergeHistory(in: directory, document: document)
                 history.append(["from":from,"into":into]);document["speakerMerges"]=history
             case .undoMerge:
-                guard var history=document["speakerMerges"] as? [[String:Any]],!history.isEmpty else {return}
+                var history=currentMergeHistory(in: directory, document: document)
+                guard !history.isEmpty else {return}
                 history.removeLast();document["speakerMerges"]=history
             case .batch(let changes):
                 guard !changes.isEmpty else { return }
@@ -118,7 +121,9 @@ public enum SpeakerEdits {
                             "provenance": (speaker.provenance ?? (speaker.name == nil ? .unnamed : .user)).rawValue,
                             "colourIndex": speaker.colourIndex
                         ]
-                        if let label = speaker.label { entry["label"] = label }
+                        if speaker.background { entry["background"] = true }
+                        // D48: own-recording track labels already live in speakers[index], and received
+                        // D48 labels stay in original.opus; never copy a manifest label into meeting.json.
                     }
                     if let rawName = change.name {
                         let name=normalizedName(rawName)
@@ -149,6 +154,25 @@ public enum SpeakerEdits {
             }
         }
         return snapshot
+    }
+    /// Local `speakerMerges` when present (including explicit empty `[]` after Undo), or
+    /// trusted embedded `x["codemyriad.io"].meeting.speakerMerges` for upgraded imports whose
+    /// older importer omitted the key.
+    private static func currentMergeHistory(in directory: URL, document: [String: Any]) -> [[String: Any]] {
+        if let local = document["speakerMerges"] as? [[String: Any]] {
+            return local
+        }
+        guard document["speakerMerges"] == nil,
+              let received = document["received"] as? [String: Any],
+              let originalName = received["originalName"] as? String,
+              let originalURL = try? safeFile(originalName, in: directory),
+              let file = try? LibraryFileCache().read(originalURL, parse: { try ZirmetoReader.read(regularData($0)) }),
+              file.state == .ok,
+              case .success? = file.audioDigest,
+              let embedded = LibraryImport.importedSpeakerMerges(file.manifest?.raw["x"]?["codemyriad.io"]) else {
+            return []
+        }
+        return embedded
     }
     /// A bounded excerpt from the longest audible turn, including chip-only speakers.
     /// Derived off the main actor alongside sample preparation, never while rendering.

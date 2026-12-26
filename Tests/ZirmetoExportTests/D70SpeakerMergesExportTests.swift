@@ -58,7 +58,16 @@ struct D70SpeakerMergesExportTests {
         let assets=try OpusAssets.builtForTests(directory:assetsURL,expectedBinarySHA256:#require(hashes["libopus.0.dylib"]))
         let artifact=try MeetingFileExporter.zirmeto(updated,assets:assets,temporaryRoot:root)
         let imported=try LibraryImport.copy(artifact.url,into:root.appendingPathComponent("Imported"))
-        #expect(imported.speakerNames.filter {$0=="Ada"}.count==2,"Portable bodies retain their raw IDs; each carries the merged target name")
+        // D24 / library-v2 Q2: the portable body and manifest keep both raw IDs and labels, while
+        // reimport preserves the merge history so the merged speaker leaves visible people and
+        // displayed transcript items resolve to the target.
+        #expect(imported.speakerMergeCount == 1)
+        #expect(imported.mergedInto == ["track-a": "track-c"])
+        #expect(imported.speakerNames.filter { $0 == "Ada" }.count == 1)
+        #expect(imported.speakerDisplayNames["track-a"] == "Ada")
+        #expect(imported.speakerDisplayNames["track-c"] == "Ada")
+        #expect(imported.writtenTranscriptItems.map(\.speaker) == ["track-c", "me", "track-a", "track-a"])
+        #expect(imported.transcriptItems.map(\.speaker) == ["track-c", "me", "track-c", "track-c"])
         #expect(try Data(contentsOf:m.folder.appendingPathComponent("transcript.json"))==body)
     }
     @Test(.enabled(if:ProcessInfo.processInfo.environment["ZIRMETO_OPUS_ASSETS"] != nil))

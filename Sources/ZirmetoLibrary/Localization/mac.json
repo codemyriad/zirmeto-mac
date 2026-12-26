@@ -913,6 +913,226 @@
         "pt-BR": { "text": "Desative para nomear esta pessoa apenas nesta gravação." },
         "pt-PT": { "text": "Desative para nomear esta pessoa apenas nesta gravação." }
       }
+    },
+    {
+      "id": "mac.summary.heading",
+      "en": "Summary",
+      "l10n": {
+        "it": { "text": "Riepilogo" },
+        "fr": { "text": "Résumé" },
+        "es": { "text": "Resumen" },
+        "pt-BR": { "text": "Resumo" },
+        "pt-PT": { "text": "Resumo" }
+      }
+    },
+    {
+      "id": "mac.summary.summarize",
+      "en": "Summarize",
+      "l10n": {
+        "it": { "text": "Riepiloga" },
+        "fr": { "text": "Résumer" },
+        "es": { "text": "Resumir" },
+        "pt-BR": { "text": "Resumir" },
+        "pt-PT": { "text": "Resumir" }
+      }
+    },
+    {
+      "id": "mac.summary.regenerate",
+      "en": "Regenerate",
+      "l10n": {
+        "it": { "text": "Rigenera" },
+        "fr": { "text": "Régénérer" },
+        "es": { "text": "Regenerar" },
+        "pt-BR": { "text": "Regenerar" },
+        "pt-PT": { "text": "Regenerar" }
+      }
+    },
+    {
+      "id": "mac.summary.copy",
+      "en": "Copy Summary",
+      "l10n": {
+        "it": { "text": "Copia riepilogo" },
+        "fr": { "text": "Copier le résumé" },
+        "es": { "text": "Copiar resumen" },
+        "pt-BR": { "text": "Copiar resumo" },
+        "pt-PT": { "text": "Copiar resumo" }
+      }
+    },
+    {
+      "id": "mac.summary.copied",
+      "en": "Copied",
+      "l10n": {
+        "it": { "text": "Copiato" },
+        "fr": { "text": "Copié" },
+        "es": { "text": "Copiado" },
+        "pt-BR": { "text": "Copiado" },
+        "pt-PT": { "text": "Copiado" }
+      }
+    },
+    {
+      "id": "mac.summary.status.instantTitle",
+      "en": "Drafting title…",
+      "l10n": {
+        "it": { "text": "Generazione titolo…" },
+        "fr": { "text": "Ébauche du titre…" },
+        "es": { "text": "Generando título…" },
+        "pt-BR": { "text": "Criando título…" },
+        "pt-PT": { "text": "A criar título…" }
+      }
+    },
+    {
+      "id": "mac.summary.status.summarizing",
+      "en": "Summarizing on this Mac…",
+      "l10n": {
+        "it": { "text": "Creazione riepilogo su questo Mac…" },
+        "fr": { "text": "Synthèse sur ce Mac…" },
+        "es": { "text": "Resumiendo en este Mac…" },
+        "pt-BR": { "text": "Resumindo neste Mac…" },
+        "pt-PT": { "text": "A resumir neste Mac…" }
+      }
+    },
+    {
+      "id": "mac.summary.status.refiningTitle",
+      "en": "Refining title…",
+      "l10n": {
+        "it": { "text": "Perfezionamento titolo…" },
+        "fr": { "text": "Affinage du titre…" },
+        "es": { "text": "Perfeccionando título…" },
+        "pt-BR": { "text": "Refinando título…" },
+        "pt-PT": { "text": "A refinar título…" }
+      }
+    },
+    {
+      "id": "mac.summary.unavailable.prompt",
+      "en": "Install a local summary model in Settings to generate private summaries and titles on this Mac.",
+      "l10n": {
+        "it": { "text": "Installa un modello locale nelle Impostazioni per generare riepiloghi e titoli privati su questo Mac." },
+        "fr": { "text": "Installez un modèle local dans les Réglages pour générer des résumés et titres privés sur ce Mac." },
+        "es": { "text": "Instala un modelo local en Ajustes para generar resúmenes y títulos privados en este Mac." },
+        "pt-BR": { "text": "Instale um modelo local nos Ajustes para gerar resumos e títulos privados neste Mac." },
+        "pt-PT": { "text": "Instale um modelo local nas Definições para gerar resumos e títulos privados neste Mac." }
+      }
+    },
+    {
+      "id": "mac.summary.unavailable.openSettings",
+      "en": "Set Up Model…",
+      "l10n": {
+        "it": { "text": "Configura modello…" },
+        "fr": { "text": "Configurer le modèle…" },
+        "es": { "text": "Configurar modelo…" },
+        "pt-BR": { "text": "Configurar modelo…" },
+        "pt-PT": { "text": "Configurar modelo…" }
+      }
+    },
+    {
+      "id": "mac.summary.paused",
+      "en": "Local summarization is paused while this Mac is busy, warm, or recording.",
+      "l10n": {
+        "it": { "text": "Il riepilogo locale è in pausa mentre questo Mac è occupato, caldo o sta registrando." },
+        "fr": { "text": "Le résumé local est en pause pendant que ce Mac est occupé, chaud ou enregistre." },
+        "es": { "text": "El resumen local está en pausa mientras este Mac está ocupado, caliente o grabando." },
+        "pt-BR": { "text": "O resumo local está em pausa enquanto este Mac está ocupado, aquecido ou gravando." },
+        "pt-PT": { "text": "O resumo local está em pausa enquanto este Mac está ocupado, quente ou a gravar." }
+      }
+    },
+    {
+      "id": "mac.summary.emptyPrompt",
+      "en": "Generate a grounded summary with key points, decisions, and action items on this Mac.",
+      "l10n": {
+        "it": { "text": "Genera un riepilogo con punti chiave, decisioni e azioni su questo Mac." },
+        "fr": { "text": "Générez un résumé fidèle avec les points clés, décisions et actions sur ce Mac." },
+        "es": { "text": "Genera un resumen fiel con puntos clave, decisiones y tareas en este Mac." },
+        "pt-BR": { "text": "Gere um resumo fiel com pontos-chave, decisões e tarefas neste Mac." },
+        "pt-PT": { "text": "Gere um resumo fiel com pontos-chave, decisões e tarefas neste Mac." }
+      }
+    },
+    {
+      "id": "mac.summary.settings.heading",
+      "en": "Local Summaries & Titles",
+      "l10n": {
+        "it": { "text": "Riepiloghi e titoli locali" },
+        "fr": { "text": "Résumés et titres locaux" },
+        "es": { "text": "Resúmenes y títulos locales" },
+        "pt-BR": { "text": "Resumos e títulos locais" },
+        "pt-PT": { "text": "Resumos e títulos locais" }
+      }
+    },
+    {
+      "id": "mac.summary.settings.subtitle",
+      "en": "Runs privately on this Mac with llama.cpp and Metal. Automatically selects the best tier for your memory and disk.",
+      "l10n": {
+        "it": { "text": "Funziona in locale su questo Mac con llama.cpp e Metal. Seleziona automaticamente il livello migliore per memoria e disco." },
+        "fr": { "text": "Fonctionne en privé sur ce Mac avec llama.cpp et Metal. Choisit automatiquement le niveau adapté à votre mémoire et disque." },
+        "es": { "text": "Se ejecuta en privado en este Mac con llama.cpp y Metal. Selecciona automáticamente el mejor nivel para tu memoria y disco." },
+        "pt-BR": { "text": "Executa com privacidade neste Mac com llama.cpp e Metal. Seleciona automaticamente o melhor nível para sua memória e disco." },
+        "pt-PT": { "text": "Executa com privacidade neste Mac com llama.cpp e Metal. Seleciona automaticamente o melhor nível para a sua memória e disco." }
+      }
+    },
+    {
+      "id": "mac.summary.settings.tierLabel",
+      "en": "Model tier",
+      "l10n": {
+        "it": { "text": "Livello modello" },
+        "fr": { "text": "Niveau du modèle" },
+        "es": { "text": "Nivel de modelo" },
+        "pt-BR": { "text": "Nível do modelo" },
+        "pt-PT": { "text": "Nível do modelo" }
+      }
+    },
+    {
+      "id": "mac.summary.settings.tierAuto",
+      "en": "Automatic (Recommended)",
+      "l10n": {
+        "it": { "text": "Automatico (Consigliato)" },
+        "fr": { "text": "Automatique (Recommandé)" },
+        "es": { "text": "Automático (Recomendado)" },
+        "pt-BR": { "text": "Automático (Recomendado)" },
+        "pt-PT": { "text": "Automático (Recomendado)" }
+      }
+    },
+    {
+      "id": "mac.summary.settings.memoryWarning",
+      "en": "This tier exceeds your Mac’s current free memory or disk headroom and may run slowly or pause under pressure.",
+      "l10n": {
+        "it": { "text": "Questo livello supera la memoria o lo spazio libero attuale del Mac e potrebbe rallentare o mettersi in pausa." },
+        "fr": { "text": "Ce niveau dépasse la mémoire ou l’espace libre actuel de ce Mac et peut ralentir ou se mettre en pause." },
+        "es": { "text": "Este nivel supera la memoria o espacio libre actual de tu Mac y puede ir lento o pausarse bajo presión." },
+        "pt-BR": { "text": "Este nível excede a memória ou espaço livre atual do seu Mac e pode ficar lento ou pausar sob pressão." },
+        "pt-PT": { "text": "Este nível excede a memória ou espaço livre atual do seu Mac e pode ficar lento ou pausar sob pressão." }
+      }
+    },
+    {
+      "id": "mac.summary.settings.importGGUF",
+      "en": "Import GGUF…",
+      "l10n": {
+        "it": { "text": "Importa GGUF…" },
+        "fr": { "text": "Importer GGUF…" },
+        "es": { "text": "Importar GGUF…" },
+        "pt-BR": { "text": "Importar GGUF…" },
+        "pt-PT": { "text": "Importar GGUF…" }
+      }
+    },
+    {
+      "id": "mac.summary.settings.installed",
+      "en": "Installed",
+      "l10n": {
+        "it": { "text": "Installato" },
+        "fr": { "text": "Installé" },
+        "es": { "text": "Instalado" },
+        "pt-BR": { "text": "Instalado" },
+        "pt-PT": { "text": "Instalado" }
+      }
+    },
+    {
+      "id": "mac.summary.settings.notInstalled",
+      "en": "Not installed",
+      "l10n": {
+        "it": { "text": "Non installato" },
+        "fr": { "text": "Non installé" },
+        "es": { "text": "No instalado" },
+        "pt-BR": { "text": "Não instalado" },
+        "pt-PT": { "text": "Não instalado" }
+      }
     }
   ]
 }

@@ -1063,6 +1063,9 @@ private final class OffMainModelBox: @unchecked Sendable {
                 }
             } else if !closing, !paused, !trashing.contains(meeting.folder.path), !stoppingFolders.contains(meeting.folder.path) {
                 LibraryStore.shared.refresh(affected:meeting.folder)
+                if completedSuccessfully {
+                    MeetingSummaryController.shared.triggerAutomaticPostTranscription(folder: meeting.folder)
+                }
             }
             #if DEBUG
             fixtureOnAttemptOutcome?(meeting.folder,debugOutcome)

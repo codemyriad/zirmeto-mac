@@ -8,7 +8,15 @@ import Observation
 @MainActor @Observable final class RecordingController {
     static let shared = RecordingController()
     enum Phase { case idle, starting, recording, saving }
-    private(set) var phase: Phase = .idle
+    private(set) var phase: Phase = .idle {
+        didSet {
+            let active = phase != .idle
+            let wasActive = oldValue != .idle
+            if active != wasActive {
+                MeetingSummaryController.shared.setActiveRecording(active)
+            }
+        }
+    }
     var isRecording: Bool { phase == .recording }
     var isStarting: Bool { phase == .starting }
     var isSaving: Bool { phase == .saving }

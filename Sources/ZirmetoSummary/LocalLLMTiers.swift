@@ -39,6 +39,22 @@ public struct LocalLLMModelSpec: Codable, Equatable, Sendable {
     }
 }
 
+public struct LocalLLMAlternativeSpec: Codable, Equatable, Sendable {
+    public let id: String
+
+    public init(id: String) {
+        self.id = id
+    }
+}
+
+public struct LocalLLMTitleOnlyModelSpec: Codable, Equatable, Sendable {
+    public let id: String
+
+    public init(id: String) {
+        self.id = id
+    }
+}
+
 public struct LocalLLMTier: Codable, Equatable, Sendable {
     public let id: String
     public let rank: Int
@@ -47,6 +63,7 @@ public struct LocalLLMTier: Codable, Equatable, Sendable {
     public let minVramGiB: Double?
     public let minDiskGiB: Double
     public let defaultModel: LocalLLMModelSpec
+    public let alternatives: [LocalLLMAlternativeSpec]?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -56,6 +73,7 @@ public struct LocalLLMTier: Codable, Equatable, Sendable {
         case minVramGiB = "min_vram_gib"
         case minDiskGiB = "min_disk_gib"
         case defaultModel = "default_model"
+        case alternatives
     }
 }
 
@@ -73,11 +91,42 @@ public struct LocalLLMTierCatalog: Codable, Equatable, Sendable {
     public let schemaVersion: String
     public let updatedAt: String
     public let tiers: [LocalLLMTier]
+    public let summaryPrompt: String?
+    public let titleOnlyModel: LocalLLMTitleOnlyModelSpec?
 
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
         case updatedAt = "updated_at"
         case tiers
+        case summaryPrompt = "summary_prompt"
+        case titleOnlyModel = "title_only_model"
+    }
+
+    /// Returns `true` only for catalogued summary models, explicitly excluding
+    /// the standalone `title_only_model` (e.g. `qwen3.5-0.8b-q4_k_m`).
+    public func isEligibleSummaryModel(id: String) -> Bool {
+        if let titleOnly = titleOnlyModel?.id, id == titleOnly {
+            return false
+        }
+        return tiers.contains { tier in
+            tier.defaultModel.id == id
+                || tier.defaultModel.idHighRam == id
+                || (tier.alternatives?.contains { $0.id == id } ?? false)
+        }
+    }
+
+    /// Returns `true` only when `id` is an eligible summary model for `tierID`
+    /// (excluding `title_only_model`).
+    public func isEligibleSummaryModel(id: String, forTier tierID: String) -> Bool {
+        if let titleOnly = titleOnlyModel?.id, id == titleOnly {
+            return false
+        }
+        guard let tier = tiers.first(where: { $0.id == tierID }) else {
+            return false
+        }
+        return tier.defaultModel.id == id
+            || tier.defaultModel.idHighRam == id
+            || (tier.alternatives?.contains { $0.id == id } ?? false)
     }
 
     public static func bundledData() throws -> Data {
@@ -432,6 +481,7 @@ public enum LlamaServerLaunchConfig {
         binary: String = "llama-server",
         modelPath: String,
         port: Int,
+        host: String = "127.0.0.1",
         ctxSize: Int = 24576,
         kvCache: String = "q8_0",
         flashAttn: Bool = true,
@@ -443,7 +493,7 @@ public enum LlamaServerLaunchConfig {
         var cmd = [
             binary,
             "-m", modelPath,
-            "--host", "127.0.0.1",
+            "--host", host,
             "--port", String(port),
             "-c", String(ctxSize),
             "-ngl", String(gpuLayers),
@@ -489,6 +539,7 @@ public enum LlamaServerLaunchConfig {
         binary: String = "llama-server",
         modelPath: String,
         port: Int,
+        host: String = "127.0.0.1",
         selection: LocalLLMTierSelection,
         gpuLayers: Int = -1,
         threads: Int? = nil,
@@ -498,6 +549,7 @@ public enum LlamaServerLaunchConfig {
             binary: binary,
             modelPath: modelPath,
             port: port,
+            host: host,
             ctxSize: selection.ctxSize ?? 24576,
             kvCache: selection.kvCache ?? "q8_0",
             flashAttn: selection.flashAttn,

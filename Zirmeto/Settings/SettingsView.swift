@@ -372,6 +372,7 @@ private struct SettingsBrowserView: View {
 private struct SettingsTranscriptionView: View {
     @State private var voicePreferences = VoicePreferences.shared
     @State private var models = SpeechModelController.shared
+    @State private var localLLM = LocalLLMModelController.shared
     @State private var downloadBytes: Int64 = 0
     @State private var installedBytes: Int64 = 0
     @State private var cohereDownloadBytes: Int64 = 0
@@ -490,6 +491,9 @@ private struct SettingsTranscriptionView: View {
             SettingsGroup("search.title") {
                 SemanticModelRow().padding(10).frame(minHeight:40)
             }
+            if localLLM.hasAnyApprovedSummaryPin || localLLM.hasAnyInstalledModel {
+                LocalLLMSettingsSection()
+            }
             SettingsGroup("common.speakers", subtitle:"settings.transcription.speakers.description") {
                 DiarizationModelRow().padding(10).frame(minHeight:40)
                 Divider().padding(.horizontal,10)
@@ -517,6 +521,7 @@ private struct SettingsTranscriptionView: View {
             await DiarizationModelController.shared.refresh()
             await SavedVoicesController.shared.refresh()
             await SemanticModelController.shared.refresh()
+            await LocalLLMModelController.shared.refresh()
             #if DEBUG
             SettingsRenderReadiness.shared.transcription = true
             #endif

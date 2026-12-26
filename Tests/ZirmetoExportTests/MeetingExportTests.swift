@@ -206,8 +206,10 @@ struct MeetingExportTests {
         let tags = try PortableMeetingTags.make(manifest:manifest,transcript:Data("{\"items\":[]}".utf8),wordCount:0)
         let damaged = root.appendingPathComponent("Untrusted.opus")
         _ = try OpusStreamFile.rewrite(bytes,tags:tags,to:damaged)
-        let suspect = try ZirmetoReader.read(contentsOf:damaged)
+        let damagedBytes = try Data(contentsOf:damaged)
+        let suspect = try ZirmetoReader.read(damagedBytes)
         #expect(suspect.state == (unverified ? .unverified : .staleAudio))
+        #expect(suspect.manifest?.raw["x"]?["untrusted.example"]?["claim"] == .bool(true))
         let importedSuspect = try LibraryImport.copy(damaged,into:root.appendingPathComponent("Imported"))
         try MeetingMetadataWriter(directory:importedSuspect.folder,id:importedSuspect.id).transaction { $0["title"] = NSNull() }
         let received = try #require(LibraryScanner(root:importedSuspect.folder.deletingLastPathComponent()).scan().meetings.first)
@@ -218,7 +220,7 @@ struct MeetingExportTests {
         let result = try MeetingFileExporter.zirmeto(received,assets:nil,temporaryRoot:root)
         let exported = try ZirmetoReader.read(contentsOf:result.url)
         for (artifact,reopened) in [(direct,directFile),(result,exported)] {
-            #expect(try Data(contentsOf:artifact.url)==Data(contentsOf:damaged))
+            #expect(try Data(contentsOf:artifact.url)==damagedBytes)
             #expect(reopened.state==suspect.state)
             #expect(reopened.manifest?.raw==suspect.manifest?.raw)
             #expect(reopened.manifest?.meeting.id=="untrusted-id")
@@ -227,6 +229,17 @@ struct MeetingExportTests {
             #expect(reopened.defaultTranscript?.load.transcript?.items==suspect.defaultTranscript?.load.transcript?.items)
         }
         #expect(try exported.audioDigest?.get() == suspect.audioDigest?.get())
+        for meeting in [external,received] {
+            #expect(throws:MeetingExportError.invalidSource) {
+                _ = try MeetingFileExporter.zirmeto(meeting,assets:nil,temporaryRoot:root,includePrivateData:false)
+            }
+            #expect(throws:CancellationError.self) {
+                _ = try MeetingFileExporter.zirmeto(meeting,assets:nil,temporaryRoot:root,includePrivateData:false,shouldCancel:{ true })
+            }
+        }
+        let importedAudio = try #require(received.audioFiles.first)
+        #expect(try Data(contentsOf:damaged) == damagedBytes)
+        #expect(try Data(contentsOf:importedAudio) == damagedBytes)
     }
     @Test(arguments:["005-duplicate-chunk-tag","010-stale-audio","011-tag-manifest-disagreement","015-unknown-major-version"])
     func nonOKConformanceFilesExportUnchanged(_ vector:String) throws {
@@ -248,6 +261,12 @@ struct MeetingExportTests {
             #expect(reopened.manifest?.raw==file.manifest?.raw)
             #expect(reopened.defaultTranscript?.load.transcript?.items==file.defaultTranscript?.load.transcript?.items)
             #expect(reopened.tags?.comments==file.tags?.comments)
+            #expect(throws:MeetingExportError.invalidSource) {
+                _ = try MeetingFileExporter.zirmeto(meeting,assets:nil,temporaryRoot:root,includePrivateData:false)
+            }
+            #expect(throws:CancellationError.self) {
+                _ = try MeetingFileExporter.zirmeto(meeting,assets:nil,temporaryRoot:root,includePrivateData:false,shouldCancel:{ true })
+            }
         }
         #expect(try Data(contentsOf:input)==bytes)
         #expect(try Data(contentsOf:metadata)==before)

@@ -13,7 +13,7 @@ enum CodemyriadNamespace {
     static let key = "codemyriad.io"
     /// meeting.json members placed in `meeting`; all other members (except the session
     /// link, notes and published) go to `passthrough`.
-    static let meetingMembers = ["version","title","titleSource","titleGeneration","speakers","speakerMerges","transcript","etaMinutes","error","quoteOverride","received","recordingDetails","startedAt","startedAtSource","moments"]
+    static let meetingMembers = ["version","title","titleSource","titleGeneration","speakers","speakerMerges","transcript","etaMinutes","error","quoteOverride","received","recordingDetails","startedAt","startedAtSource","moments","summary"]
     static let linkMembers: Set<String> = ["id","revision","notes","namePrefix","namePrefixSource","published"]
     /// Mac-local meeting.json member, never exported: for a received file carrying another
     /// writer's schema-1 namespace, the revision Mac last gave that namespace and a digest of
@@ -39,7 +39,7 @@ enum CodemyriadNamespace {
     /// nil when the folder has no readable meeting.json with an id and a revision. `stored`:
     /// meeting.json as read for this export (`current`).
     /// Only from a real meeting.json: an implied default one has no revision of its own.
-    static func make(_ meeting: LibraryMeeting, stored raw: JSON, dateTag: String?, originalTitle: String?, now: Date, zone: TimeZone) throws -> JSON? {
+    static func make(_ meeting: LibraryMeeting, stored raw: JSON, dateTag: String?, originalTitle: String?, manifestSpeakerLabels: [String: String] = [:], now: Date, zone: TimeZone) throws -> JSON? {
         guard let members = raw.object,
               let sessionID = raw["id"]?.string, let revision = raw["revision"], revision.int != nil else { return nil }
         let received = raw["received"]?.object != nil
@@ -49,6 +49,26 @@ enum CodemyriadNamespace {
                 if !list.isEmpty {
                     inMeeting.append((name,.array(MeetingMoments.normalizedJSONArray(list))))
                 }
+            } else if name == "received", value.object != nil {
+                let cleaned = (try? value.setting(MeetingSummaryStore.localSummaryRemovedKey,to:nil)) ?? value
+                inMeeting.append((name,cleaned))
+            } else if name == "speakers", received, let list = value.array {
+                let sanitized = list.map { entry -> JSON in
+                    guard let id = entry["id"]?.string,
+                          let label = entry["label"]?.string,
+                          MeetingSummaryStore.trustedOverrideLabel(
+                              label,
+                              isReceived: true,
+                              manifestLabel: manifestSpeakerLabels[id],
+                              authenticLabel: nil,
+                              embeddedName: nil
+                          ) == nil,
+                          let cleaned = try? entry.setting("label",to:nil) else {
+                        return entry
+                    }
+                    return cleaned
+                }
+                inMeeting.append((name,.array(sanitized)))
             } else if meetingMembers.contains(name) {
                 inMeeting.append((name,value))
             } else {
@@ -145,7 +165,7 @@ enum CodemyriadNamespace {
     /// outside 0...2^53-1, or one at the ceiling that a change would have to pass) is refused
     /// with `newerFormat`.
     static func merged(_ original: JSON, with meeting: LibraryMeeting, originalNotes: JSON?,
-                       importedTranscript: [String:Any]? = nil, body: String = "", bodyMatchesOriginal: Bool = true,
+                       importedTranscript: [String:Any]? = nil, manifestSpeakerLabels: [String: String] = [:], body: String = "", bodyMatchesOriginal: Bool = true,
                        damaged: Bool = false) throws -> (namespace: JSON, notes: JSON?) {
         let base = try validated(original)
         let url = meeting.folder.appendingPathComponent("meeting.json")
@@ -167,7 +187,20 @@ enum CodemyriadNamespace {
                 }
                 passthroughMigrated = true
             }
-            var (copy,changed) = edits(baseNamespace["meeting"]!,raw:raw,importedTranscript:importedTranscript ?? ["status":"none","reference":NSNull()])
+            // D123: migrate legacy passthrough.summary into meeting.summary and strip it from passthrough.
+            if let passthroughObj = baseNamespace["passthrough"]?.object,
+               let legacySummary = baseNamespace["passthrough"]?["summary"], legacySummary.object != nil {
+                guard baseNamespace["meeting"]?["summary"] == nil else {
+                    throw MeetingExportError.invalidSource
+                }
+                let remaining = passthroughObj.filter { $0.0 != "summary" }
+                baseNamespace = try baseNamespace.setting("passthrough",to:remaining.isEmpty ? nil : .object(remaining))
+                if let meetingObj = baseNamespace["meeting"] {
+                    baseNamespace = try baseNamespace.setting("meeting",to:meetingObj.setting("summary",to:legacySummary))
+                }
+                passthroughMigrated = true
+            }
+            var (copy,changed) = edits(baseNamespace["meeting"]!,raw:raw,importedTranscript:importedTranscript ?? ["status":"none","reference":NSNull()],manifestSpeakerLabels:manifestSpeakerLabels)
             if passthroughMigrated { changed = true }
             if damaged, let marked = try? marking(.object([("meeting",copy)]),damaged:true)["meeting"], marked != copy { copy = marked; changed = true }
             let (notes,notesChanged) = exportNotes(local:localNotes(raw),original:originalNotes)
@@ -264,7 +297,7 @@ enum CodemyriadNamespace {
     /// - a Write down on Mac (#116 r2): its transcription state (status, reference, model, with
     ///   etaMinutes and error) once it differs from what import stored, the speakers it added
     ///   (whole entries, appended in Mac's order), and its writingDown facts.
-    private static func edits(_ original: JSON, raw: JSON?, importedTranscript: [String:Any]) -> (copy: JSON, changed: Bool) {
+    private static func edits(_ original: JSON, raw: JSON?, importedTranscript: [String:Any], manifestSpeakerLabels: [String: String]) -> (copy: JSON, changed: Bool) {
         var copy = original, changed = false
         guard let raw else { return (copy,false) }
         func set(_ key: String, _ value: JSON) {
@@ -298,6 +331,37 @@ enum CodemyriadNamespace {
                 set("moments",.array(normalized))
             }
         }
+        // D123: verified local summary travels in x.meeting.summary (never public summary.md or passthrough).
+        // Preserve unknown members on summary when updating and remove summary when deleted locally.
+        if let mineSummary = raw["summary"], let mineObj = mineSummary.object {
+            if let existing = copy["summary"], existing.object != nil {
+                var mergedSummary = existing
+                for (key, value) in mineObj {
+                    if let next = try? mergedSummary.setting(key, to: value) {
+                        mergedSummary = next
+                    }
+                }
+                set("summary", mergedSummary)
+            } else {
+                set("summary", mineSummary)
+            }
+        } else if raw["received"]?[MeetingSummaryStore.localSummaryRemovedKey] == .bool(true),
+                  let theirSummary = copy["summary"],
+                  MeetingSummaryStore.decodeValid(from: theirSummary) != nil,
+                  let next = try? copy.setting("summary", to: nil) {
+            copy = next
+            changed = true
+        }
+        if let mineMerges = raw["speakerMerges"]?.array {
+            if mineMerges.isEmpty {
+                if copy["speakerMerges"] != nil, let next = try? copy.setting("speakerMerges", to: nil) {
+                    copy = next
+                    changed = true
+                }
+            } else {
+                set("speakerMerges", .array(mineMerges))
+            }
+        }
         // Transcription state Mac produced (the words travel in the file's own transcript).
         // A missing or null transcript (not schema-valid, but seen) gains Mac's state too.
         let theirs = copy["transcript"].map { $0 == .null ? JSON.object([]) : $0 } ?? .object([])
@@ -326,6 +390,13 @@ enum CodemyriadNamespace {
         // Speaker names the user set or cleared on Mac, matched by the original speaker id, and
         // the speakers Mac's Write down added.
         if copy["speakers"] == nil || copy["speakers"]?.array != nil {
+            let originalXSpeakers = Dictionary(
+                (original["speakers"]?.array ?? []).compactMap { entry -> (String, JSON)? in
+                    guard let id = entry["id"]?.string else { return nil }
+                    return (id, entry)
+                },
+                uniquingKeysWith: { first, _ in first }
+            )
             var speakers = copy["speakers"]?.array ?? []
             var edited = false
             for mine in raw["speakers"]?.array ?? [] where mine["provenance"]?.string == "user" || mine["nameCleared"] == .bool(true) {
@@ -346,8 +417,14 @@ enum CodemyriadNamespace {
                       let index = speakers.firstIndex(where:{ $0["id"]?.string == id }) else { continue }
                 var entry = speakers[index]
                 var entryChanged = false
-                if let label = mine["label"], label.string != nil, entry["label"] != label,
-                   let next = try? entry.setting("label",to:label) { entry = next; entryChanged = true }
+                if let trustedLabel = MeetingSummaryStore.trustedOverrideLabel(
+                    mine["label"]?.string,
+                    isReceived: true,
+                    manifestLabel: manifestSpeakerLabels[id],
+                    authenticLabel: originalXSpeakers[id]?["label"]?.string,
+                    embeddedName: originalXSpeakers[id]?["name"]?.string
+                ), entry["label"] != .string(trustedLabel),
+                   let next = try? entry.setting("label",to:.string(trustedLabel)) { entry = next; entryChanged = true }
                 // D112 (L-86): background flag set or cleared on Mac propagates verbatim.
                 let mineBackground: JSON? = mine["background"] == .bool(true) ? .bool(true) : nil
                 if entry["background"] != mineBackground,
@@ -357,7 +434,19 @@ enum CodemyriadNamespace {
             let known = Set(speakers.compactMap { $0["id"]?.string })
             for mine in raw["speakers"]?.array ?? [] {
                 guard let id = mine["id"]?.string, !known.contains(id) else { continue }
-                speakers.append(mine); edited = true
+                var appended = mine
+                if let label = appended["label"]?.string,
+                   MeetingSummaryStore.trustedOverrideLabel(
+                       label,
+                       isReceived: true,
+                       manifestLabel: manifestSpeakerLabels[id],
+                       authenticLabel: originalXSpeakers[id]?["label"]?.string,
+                       embeddedName: originalXSpeakers[id]?["name"]?.string
+                   ) == nil,
+                   let cleaned = try? appended.setting("label",to:nil) {
+                    appended = cleaned
+                }
+                speakers.append(appended); edited = true
             }
             if edited { set("speakers",.array(speakers)) }
         }

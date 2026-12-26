@@ -860,4 +860,395 @@ extension ZirmetoSummaryTests {
         XCTAssertNil(try DownloadedTitleRefiner.selection(for: "gemma-4-26b-a4b-it-thinking-ud-iq2_m", hardware: hardware))
         XCTAssertEqual(try DownloadedTitleRefiner.selection(for: "gemma-4-e2b-it-iq4_xs", hardware: hardware)?.thinkingBudget, 0)
     }
+
+    func testCatalogEligibleSummaryModelForSpecificTierExcludesTitleOnlyAndOtherTiers() throws {
+        let catalog = try LocalLLMTierCatalog.loadBundled(verifyPin: true)
+        XCTAssertTrue(catalog.isEligibleSummaryModel(id: "gemma-4-e2b-it-iq4_xs", forTier: "low-ram"))
+        XCTAssertFalse(catalog.isEligibleSummaryModel(id: "gemma-4-e2b-it-iq4_xs", forTier: "quality"))
+        XCTAssertTrue(catalog.isEligibleSummaryModel(id: "gemma-4-e4b-it-q4_k_m", forTier: "balanced"))
+        if let titleOnly = catalog.titleOnlyModel?.id {
+            XCTAssertFalse(catalog.isEligibleSummaryModel(id: titleOnly, forTier: "low-ram"))
+            XCTAssertFalse(catalog.isEligibleSummaryModel(id: titleOnly, forTier: "balanced"))
+            XCTAssertFalse(catalog.isEligibleSummaryModel(id: titleOnly, forTier: "quality"))
+        }
+    }
+
+    func testOrchestratorKeepsCommittedSummaryWhenTitleRefinementFails() async throws {
+        actor FailingTitleBackend: LocalLLMBackend {
+            nonisolated let modelName = "mock-gemma-4"
+            private var callCount = 0
+            func complete(_ request: LLMCompletionRequest) async throws -> LLMCompletionResponse {
+                callCount += 1
+                if callCount == 1 {
+                    return LLMCompletionResponse(content: validEnglishSummary, finishReason: "stop", model: modelName)
+                }
+                throw LocalLLMBackendError.invalidResponse("title refinement failed")
+            }
+        }
+
+        actor PhaseRecorder {
+            var phases: [MeetingSummaryPhase] = []
+            func append(_ phase: MeetingSummaryPhase) { phases.append(phase) }
+        }
+        let recorder = PhaseRecorder()
+        let backend = FailingTitleBackend()
+
+        let result = try await MeetingSummaryOrchestrator.run(
+            transcript: "Alice: We agreed to ship the Q3 billing migration on Tuesday.",
+            titleSource: "meeting-window",
+            canGenerateTitles: true,
+            instantTitleDraft: nil,
+            backend: backend,
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "a", count: 64),
+            callbacks: MeetingSummaryRunCallbacks(
+                onPhaseChange: { phase in await recorder.append(phase) },
+                onAutoTitle: { _, _ in XCTFail("Failed title refinement must not write a title") },
+                onPersistSummary: { _ in true }
+            )
+        )
+
+        XCTAssertEqual(result.summary.markdown, validEnglishSummary.trimmingCharacters(in: .whitespacesAndNewlines))
+        XCTAssertNil(result.refinedTitle)
+        let recorded = await recorder.phases
+        XCTAssertEqual(recorded.last, .ready(result.summary))
+    }
+
+    @MainActor
+    func testRunControllerKeepsNewlyCommittedSummaryOnCancelAndDoesNotOverrideNewerPersistedSummary() async {
+        let controller = MeetingSummaryRunController()
+        let meetingID = UUID()
+        let digest = String(repeating: "a", count: 64)
+        let oldSummary = PersistedMeetingSummary(
+            markdown: "# Meeting Summary\n\n## Overview\nOld.",
+            modelId: "m1",
+            generatedAtUtc: "2026-12-16T08:00:00Z",
+            transcriptDigest: digest
+        )
+        let newSummary = PersistedMeetingSummary(
+            markdown: "# Meeting Summary\n\n## Overview\nNew committed.",
+            modelId: "m2",
+            generatedAtUtc: "2026-12-16T09:00:00Z",
+            transcriptDigest: digest
+        )
+        let externalNewer = PersistedMeetingSummary(
+            markdown: "# Meeting Summary\n\n## Overview\nExternal newer.",
+            modelId: "m3",
+            generatedAtUtc: "2026-12-16T10:00:00Z",
+            transcriptDigest: digest
+        )
+
+        let (enteredRefining, refiningCont) = AsyncStream<Void>.makeStream()
+        let task = controller.startRun(
+            meetingID: meetingID,
+            existingSummary: oldSummary,
+            regenerate: true
+        ) { runID in
+            XCTAssertTrue(controller.isCurrentRunSync(meetingID: meetingID, runID: runID))
+            controller.markCommittedSummary(newSummary, for: meetingID, runID: runID)
+            controller.updatePhase(.refiningTitle, for: meetingID, runID: runID)
+            refiningCont.yield(())
+            refiningCont.finish()
+            while !Task.isCancelled {
+                await Task.yield()
+            }
+            controller.handleCancellation(meetingID: meetingID, runID: runID)
+        }
+        XCTAssertNotNil(task)
+
+        var iter = enteredRefining.makeAsyncIterator()
+        _ = await iter.next()
+
+        // Cancelling during title refinement (even with stale pre-refresh `oldSummary`) MUST preserve `newSummary`.
+        controller.cancel(meetingID: meetingID, restoreExisting: oldSummary)
+        await task?.value
+        XCTAssertEqual(controller.phases[meetingID], .ready(newSummary))
+
+        // Before LibraryStore refreshes (persisted is still the replaced `oldSummary`), display keeps `newSummary`.
+        XCTAssertEqual(
+            controller.phase(for: meetingID, persisted: oldSummary, currentDigest: digest),
+            .ready(newSummary)
+        )
+
+        // Once a newer persisted summary of the SAME transcript arrives on disk, the cache must NEVER override it.
+        XCTAssertEqual(
+            controller.phase(for: meetingID, persisted: externalNewer, currentDigest: digest),
+            .ready(externalNewer)
+        )
+    }
+
+    @MainActor
+    func testRunControllerDirectReadyPropagationDigestGatingAndDeletion() async throws {
+        let controller = MeetingSummaryRunController()
+        let meetingID = UUID()
+        let digestA = String(repeating: "a", count: 64)
+        let digestB = String(repeating: "b", count: 64)
+        let existingSummary = PersistedMeetingSummary(
+            markdown: "# Meeting Summary\n\n## Overview\nExisting.",
+            modelId: "m1",
+            generatedAtUtc: "2026-12-16T08:00:00Z",
+            transcriptDigest: digestA
+        )
+        let replacementSummary = PersistedMeetingSummary(
+            markdown: "# Meeting Summary\n\n## Overview\nReplacement.",
+            modelId: "m2",
+            generatedAtUtc: "2026-12-16T09:00:00Z",
+            transcriptDigest: digestA
+        )
+        let externalNewer = PersistedMeetingSummary(
+            markdown: "# Meeting Summary\n\n## Overview\nExternal.",
+            modelId: "m3",
+            generatedAtUtc: "2026-12-16T10:00:00Z",
+            transcriptDigest: digestA
+        )
+        let publicFallback = PersistedMeetingSummary(
+            markdown: "# Public Summary\n\nPortable fallback.",
+            modelId: "portable",
+            generatedAtUtc: "",
+            transcriptDigest: ""
+        )
+
+        // 1. Direct updatePhase(.ready(...)) without markCommittedSummary shows replacement while scanner lags.
+        let staleRunID = UUID()
+        let task1 = controller.startRun(
+            meetingID: meetingID,
+            existingSummary: existingSummary,
+            regenerate: true
+        ) { runID in
+            controller.updatePhase(.ready(externalNewer), for: meetingID, runID: staleRunID)
+            controller.updatePhase(.ready(replacementSummary), for: meetingID, runID: runID)
+        }
+        await task1?.value
+        XCTAssertEqual(controller.phase(for: meetingID, persisted: existingSummary), .ready(replacementSummary))
+        XCTAssertEqual(controller.phase(for: meetingID, persisted: existingSummary, currentDigest: digestA), .ready(replacementSummary))
+
+        // 2. When a real mismatched currentDigest is provided, stale cached work loses immediately.
+        XCTAssertEqual(controller.phase(for: meetingID, persisted: nil, currentDigest: digestB), .idle)
+        XCTAssertEqual(controller.phase(for: meetingID, persisted: publicFallback, currentDigest: digestB), .ready(publicFallback))
+
+        // 3. First-time summary (existingSummary == nil) propagates while persisted is nil, then yields after deletion.
+        let meeting2 = UUID()
+        let task2 = controller.startRun(
+            meetingID: meeting2,
+            existingSummary: nil,
+            regenerate: false
+        ) { runID in
+            controller.markCommittedSummary(replacementSummary, for: meeting2, runID: runID)
+            controller.updatePhase(.ready(replacementSummary), for: meeting2, runID: runID)
+        }
+        await task2?.value
+        // Propagating before scanner sees it:
+        XCTAssertEqual(controller.phase(for: meeting2, persisted: nil, currentDigest: digestA), .ready(replacementSummary))
+        // Scanner catches up:
+        XCTAssertEqual(controller.phase(for: meeting2, persisted: replacementSummary, currentDigest: digestA), .ready(replacementSummary))
+        // Later deletion on disk must not resurrect cached summary:
+        XCTAssertEqual(controller.phase(for: meeting2, persisted: nil, currentDigest: digestA), .idle)
+        XCTAssertEqual(controller.phase(for: meeting2, persisted: publicFallback, currentDigest: digestA), .ready(publicFallback))
+
+        // 4. Deleting a regenerated summary before scanner sees the replacement also clears the cache.
+        let meeting3 = UUID()
+        let task3 = controller.startRun(
+            meetingID: meeting3,
+            existingSummary: existingSummary,
+            regenerate: true
+        ) { runID in
+            controller.updatePhase(.ready(replacementSummary), for: meeting3, runID: runID)
+        }
+        await task3?.value
+        XCTAssertEqual(controller.phase(for: meeting3, persisted: existingSummary, currentDigest: digestA), .ready(replacementSummary))
+        XCTAssertEqual(controller.phase(for: meeting3, persisted: nil, currentDigest: digestA), .idle)
+
+        // 5. Later different persisted summary of the same transcript takes priority over obsolete cache.
+        let meeting4 = UUID()
+        let task4 = controller.startRun(
+            meetingID: meeting4,
+            existingSummary: existingSummary,
+            regenerate: true
+        ) { runID in
+            controller.updatePhase(.ready(replacementSummary), for: meeting4, runID: runID)
+        }
+        await task4?.value
+        XCTAssertEqual(controller.phase(for: meeting4, persisted: externalNewer, currentDigest: digestA), .ready(externalNewer))
+        XCTAssertEqual(controller.phase(for: meeting4, persisted: nil, currentDigest: digestA), .idle)
+
+        // 6. Explicit clear(meetingID:) cancels active run, invalidates ownership, and drops cached state.
+        let meeting5 = UUID()
+        let (entered, enteredCont) = AsyncStream<Void>.makeStream()
+        var capturedRunID: UUID?
+        let task5 = controller.startRun(
+            meetingID: meeting5,
+            existingSummary: nil,
+            regenerate: false
+        ) { runID in
+            capturedRunID = runID
+            enteredCont.yield(())
+            enteredCont.finish()
+            while !Task.isCancelled {
+                await Task.yield()
+            }
+        }
+        var iter = entered.makeAsyncIterator()
+        _ = await iter.next()
+        let run5ID = try XCTUnwrap(capturedRunID)
+        XCTAssertTrue(controller.isCurrentRunSync(meetingID: meeting5, runID: run5ID))
+        controller.clear(meetingID: meeting5)
+        await task5?.value
+        XCTAssertFalse(controller.isCurrentRunSync(meetingID: meeting5, runID: run5ID))
+        XCTAssertFalse(controller.isRunning(for: meeting5))
+        XCTAssertEqual(controller.phase(for: meeting5, persisted: nil, currentDigest: digestA), .idle)
+    }
+
+    @MainActor
+    func testDigestCacheLongTranscriptOffMainPublicOnlyFastPathAndInvalidation() async throws {
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            private var ranOffMain = true
+            func record(isMainThread: Bool) {
+                lock.lock()
+                value += 1
+                if isMainThread { ranOffMain = false }
+                lock.unlock()
+            }
+            var count: Int { lock.lock(); defer { lock.unlock() }; return value }
+            var allOffMain: Bool { lock.lock(); defer { lock.unlock() }; return ranOffMain }
+        }
+
+        // Build a long meeting (> 4,000 words) via LibraryScanner so it is a real LibraryMeeting.
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LongTranscriptDigestCache-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let id = UUID()
+        let folder = root.appendingPathComponent("Recording-\(id.uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var rawItems: [[String: Any]] = []
+        rawItems.reserveCapacity(4000)
+        for i in 0..<4000 {
+            let speaker = (i % 2 == 0) ? "spk-1" : "spk-2"
+            let start = i * 250
+            rawItems.append(["speaker": speaker, "startMs": start, "endMs": start + 200, "text": "word\(i)"])
+        }
+        try JSONSerialization.data(withJSONObject: ["language": "en", "items": rawItems])
+            .write(to: folder.appendingPathComponent("transcript.json"))
+        let metadata: [String: Any] = [
+            "version": 1,
+            "revision": 1,
+            "id": id.uuidString.lowercased(),
+            "title": "Long Sync",
+            "titleSource": "user",
+            "notes": [],
+            "speakers": [
+                ["id": "spk-1", "name": "Alice", "provenance": "user", "colourIndex": 0],
+                ["id": "spk-2", "name": "Bob", "provenance": "user", "colourIndex": 1],
+            ],
+            "transcript": [
+                "status": "done",
+                "reference": ["kind": "sidecar", "file": "transcript.json", "format": "cassini.words.v1"],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: metadata)
+            .write(to: folder.appendingPathComponent("meeting.json"))
+
+        var meeting = try XCTUnwrap(LibraryScanner(root: root).meeting(at: folder))
+        meeting.publicSummaryMarkdown = "# Public Summary\n\nPortable text."
+
+        let counter = Counter()
+        let cache = MeetingTranscriptDigestCache { snapshot in
+            counter.record(isMainThread: Thread.isMainThread)
+            return MeetingSummaryStore.transcriptDigest(for: snapshot)
+        }
+        let runController = MeetingSummaryRunController()
+
+        // 1. Public-only summary lookup NEVER hashes or schedules background work.
+        let publicPhase = cache.resolvePhase(for: meeting, runController: runController)
+        if case .ready(let shown) = publicPhase {
+            XCTAssertEqual(shown.markdown, "# Public Summary\n\nPortable text.")
+        } else {
+            XCTFail("Expected public summary fallback, got \(publicPhase)")
+        }
+        XCTAssertEqual(counter.count, 0)
+
+        // 2. Private summary lookup computes off-thread once and caches across repeated SwiftUI reads.
+        let expectedDigest = try XCTUnwrap(MeetingSummaryStore.transcriptDigest(for: meeting))
+        let record = MeetingSummaryRecord(
+            markdown: "# Meeting Summary\n\n## Overview\nCached.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "a", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-16T12:00:00Z",
+            transcriptDigest: expectedDigest
+        )
+        meeting.summaryRecord = record
+        // First lookup returns pending/fallback immediately without blocking main actor.
+        _ = cache.resolvePhase(for: meeting, runController: runController)
+        // Second simultaneous lookup deduplicates the in-flight task.
+        _ = cache.resolvePhase(for: meeting, runController: runController)
+        await cache.waitForPending(meetingID: meeting.id)
+        XCTAssertEqual(counter.count, 1)
+        XCTAssertTrue(counter.allOffMain)
+
+        // Repeated header + body lookups hit the cache with zero additional hashing.
+        let readyHeader = cache.resolvePhase(for: meeting, runController: runController)
+        let readyBody = cache.resolvePhase(for: meeting, runController: runController)
+        XCTAssertEqual(readyHeader, readyBody)
+        if case .ready(let shown) = readyHeader {
+            XCTAssertEqual(shown.markdown, record.markdown)
+        } else {
+            XCTFail("Expected ready private summary, got \(readyHeader)")
+        }
+        XCTAssertEqual(counter.count, 1)
+
+        // 3. Invalidation on speaker rename.
+        var renamed = meeting
+        renamed.speakers[0].name = "Alicia"
+        XCTAssertEqual(cache.digest(for: renamed), .pending)
+        await cache.waitForPending(meetingID: renamed.id)
+        XCTAssertEqual(counter.count, 2)
+        if case .resolved(let digestAfterRename) = cache.cachedDigest(for: renamed) {
+            XCTAssertNotEqual(digestAfterRename, expectedDigest)
+        } else {
+            XCTFail("Expected resolved digest after speaker rename")
+        }
+
+        // 4. Invalidation on speaker merge.
+        var merged = meeting
+        merged.mergedInto = ["spk-2": "spk-1"]
+        XCTAssertEqual(cache.digest(for: merged), .pending)
+        await cache.waitForPending(meetingID: merged.id)
+        XCTAssertEqual(counter.count, 3)
+
+        // 5. Invalidation on background flag change.
+        var backgrounded = meeting
+        backgrounded.speakers[1].background = true
+        XCTAssertEqual(cache.digest(for: backgrounded), .pending)
+        await cache.waitForPending(meetingID: backgrounded.id)
+        XCTAssertEqual(counter.count, 4)
+
+        // 6. Invalidation on audio track timing/gap change.
+        var retimed = meeting
+        retimed.audioTracks = [
+            LibraryAudioTrack(
+                url: folder.appendingPathComponent("spk-1.pcm"),
+                startOffsetMs: 0,
+                frameCount: 16000,
+                sourceID: "spk-1",
+                sourceKind: "microphone",
+                sampleRate: 16000,
+                gaps: [.init(atMs: 300, durationMs: 100, frames: 1600, kind: "pause")]
+            ),
+        ]
+        XCTAssertEqual(cache.digest(for: retimed), .pending)
+        await cache.waitForPending(meetingID: retimed.id)
+        XCTAssertEqual(counter.count, 5)
+
+        // 7. Invalidation on transcript item change.
+        var editedTranscript = meeting
+        editedTranscript.transcriptItems[0] = LibraryTranscriptItem(
+            speaker: "spk-1", startMs: 0, endMs: 200, text: "changed"
+        )
+        XCTAssertEqual(cache.digest(for: editedTranscript), .pending)
+        await cache.waitForPending(meetingID: editedTranscript.id)
+        XCTAssertEqual(counter.count, 6)
+        XCTAssertTrue(counter.allOffMain)
+    }
 }

@@ -44,14 +44,14 @@ public final class MeetingMetadataWriter: @unchecked Sendable {
         }
     }
     /// An edit that changes nothing writes nothing and keeps the revision.
-    public func transaction(skippingUnchanged: Bool, _ edit: (inout [String: Any]) throws -> Void) throws {
-        try perform(createOnly: false, skippingUnchanged: skippingUnchanged, edit)
+    public func transaction(skippingUnchanged: Bool, beforeReplace: () throws -> Void = {}, _ edit: (inout [String: Any]) throws -> Void) throws {
+        try perform(createOnly: false, skippingUnchanged: skippingUnchanged, beforeReplace: beforeReplace, edit)
     }
     /// Compare before incrementing. A rename followed by clear is still a cancellation.
-    func transaction(ifRevision revision: Int64, _ edit: (inout [String: Any]) throws -> Void) throws {
-        try perform(createOnly: false, skippingUnchanged: true, expectedRevision: revision, edit)
+    func transaction(ifRevision revision: Int64, beforeReplace: () throws -> Void = {}, _ edit: (inout [String: Any]) throws -> Void) throws {
+        try perform(createOnly: false, skippingUnchanged: true, expectedRevision: revision, beforeReplace: beforeReplace, edit)
     }
-    private func perform(createOnly: Bool, skippingUnchanged: Bool = false, expectedRevision: Int64? = nil, _ edit: (inout [String: Any]) throws -> Void) throws {
+    private func perform(createOnly: Bool, skippingUnchanged: Bool = false, expectedRevision: Int64? = nil, beforeReplace: () throws -> Void = {}, _ edit: (inout [String: Any]) throws -> Void) throws {
         lock.lock(); defer { lock.unlock() }
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw POSIXError(.ENOENT) }; defer { Darwin.close(fd) }
@@ -115,7 +115,9 @@ public final class MeetingMetadataWriter: @unchecked Sendable {
                 offset += n
             }
         }
-        guard fsync(output) == 0, renameat(fd, temporary, fd, "meeting.json") == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard fsync(output) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try beforeReplace()
+        guard renameat(fd, temporary, fd, "meeting.json") == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         if fsync(fd) != 0 && errno != EINVAL { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
     /// When creating `meeting.json` for a legacy `Recording-*` folder that already has

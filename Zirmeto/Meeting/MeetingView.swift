@@ -246,6 +246,7 @@ struct MeetingView: View {
             NoSpeechTranscriptLine(action: meeting.canWriteDown ? { TranscriptionQueue.shared.writeDown(model) } : nil, meeting: meeting)
         }
         if !isRecordingOrSaving && !isTranscribing, showsCompanionSuggestion { companionCard }
+        if !isRecordingOrSaving { MeetingSummarySection(model: model) }
         if !meeting.moments.isEmpty { markedMomentsCard }
         if showsLiveTranscript {
             let snapshot = activeLiveSnapshot

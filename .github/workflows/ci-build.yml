@@ -51,7 +51,7 @@ jobs:
       # otherwise evaluates hashFiles again and can time out walking build output.
       - id: swiftpm_key
         shell: bash
-        run: echo "hash=${{ hashFiles('Package.swift', 'Package.resolved', 'Sources/**', 'Tests/**', 'BrowserSetup/**', 'Spikes/**', 'Whistle/pins.json', 'Opus/pins.json', 'Parakeet/pins.json', 'Parakeet/UPSTREAM.json', 'Cohere/pins.json', 'Cohere/model-manifest.json', 'scripts/fetch-vad.py', 'scripts/fetch-opus.py', 'scripts/fetch-cohere-runtime.py') }}" >> "$GITHUB_OUTPUT"
+        run: echo "hash=${{ hashFiles('Package.swift', 'Package.resolved', 'Sources/**', 'Tests/**', 'BrowserSetup/**', 'Spikes/**', 'Whistle/pins.json', 'Opus/pins.json', 'Parakeet/pins.json', 'Parakeet/UPSTREAM.json', 'Cohere/pins.json', 'Cohere/model-manifest.json', 'Llama/pins.json', 'scripts/fetch-vad.py', 'scripts/fetch-opus.py', 'scripts/fetch-cohere-runtime.py', 'scripts/fetch-llama-runtime.py') }}" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v6
         with:
           path: .build
@@ -82,10 +82,11 @@ jobs:
             build/opus-downloads
             build/parakeet-downloads
             build/cohere-downloads
+            build/llama-downloads
             .build/Sparkle
             build/dmg-pip-cache
             ~/Library/Caches/Homebrew
-          key: pinned-fetches-${{ steps.xcode.outputs.fingerprint }}-${{ hashFiles('Whistle/pins.json', 'Opus/pins.json', 'Parakeet/pins.json', 'Parakeet/UPSTREAM.json', 'Cohere/pins.json', 'Cohere/model-manifest.json', 'Distribution/dmg-requirements.txt', 'scripts/fetch-*.py', 'project.yml') }}
+          key: pinned-fetches-${{ steps.xcode.outputs.fingerprint }}-${{ hashFiles('Whistle/pins.json', 'Opus/pins.json', 'Parakeet/pins.json', 'Parakeet/UPSTREAM.json', 'Cohere/pins.json', 'Cohere/model-manifest.json', 'Llama/pins.json', 'Distribution/dmg-requirements.txt', 'scripts/fetch-*.py', 'project.yml') }}
           # Every fetch checks its pinned digest before reuse. Keep valid artifacts
           # when a fetch script changes instead of forcing all GitHub downloads.
           restore-keys: pinned-fetches-${{ steps.xcode.outputs.fingerprint }}-
@@ -107,6 +108,7 @@ jobs:
           python3 scripts/fetch-opus.py --output build/Opus
           python3 scripts/fetch-parakeet-runtime.py --output build/Parakeet
           python3 scripts/fetch-cohere-runtime.py --output build/Cohere
+          python3 scripts/fetch-llama-runtime.py --output build/Llama
           python3 scripts/ci-products.py pack assets build/ci-upload/assets
           python3 scripts/ci-products.py pack runtime build/ci-upload/runtime
           if [[ "$INCLUDE_PARAKEET_MODEL" == true ]]; then

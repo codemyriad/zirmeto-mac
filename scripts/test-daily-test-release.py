@@ -770,18 +770,18 @@ class BuildPhaseRuntime(unittest.TestCase):
             log=root/'selected.log';selected=root/'runtime 3.14/python3.14';selected.parent.mkdir()
             selected.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> '+shlex.quote(str(log))+'\nexec '+shlex.quote(sys.executable)+' "$@"\n');selected.chmod(0o700)
             broken=root/'broken';broken.mkdir();(broken/'python3').write_text('#!/bin/sh\nexit 97\n');(broken/'python3').chmod(0o700)
-            files=['libopus.0.dylib','LICENSE','pins.json','whistle.cact','NOTICE','silero_vad.onnx','Silero-LICENSE','ONNXRuntime-LICENSE','ONNXRuntime-ThirdPartyNotices.txt','libneedle3.dylib','libonnxruntime.1.23.2.dylib','UPSTREAM.json','Sherpa-LICENSE','model-manifest.json','libsherpa-onnx-c-api.dylib','libonnxruntime.dylib','libtranscribe.dylib','Transcribe-LICENSE','Transcribe-ThirdPartyNotices.md']
+            files=['libopus.0.dylib','LICENSE','pins.json','whistle.cact','NOTICE','silero_vad.onnx','Silero-LICENSE','ONNXRuntime-LICENSE','ONNXRuntime-ThirdPartyNotices.txt','libneedle3.dylib','libonnxruntime.1.23.2.dylib','UPSTREAM.json','Sherpa-LICENSE','model-manifest.json','libsherpa-onnx-c-api.dylib','libonnxruntime.dylib','libtranscribe.dylib','Transcribe-LICENSE','Transcribe-ThirdPartyNotices.md','llama-server','Llama-LICENSE']
             fixture='from pathlib import Path\nimport sys\np=Path(sys.argv[-1]);p.mkdir(parents=True,exist_ok=True)\nfor name in '+repr(files)+': (p/name).write_text("fixture")\n'
-            for name in ['ci-products.py','fetch-opus.py','fetch-whistle.py','fetch-vad.py','fetch-parakeet-runtime.py','fetch-cohere-runtime.py']:(scripts/name).write_text(fixture)
+            for name in ['ci-products.py','fetch-opus.py','fetch-whistle.py','fetch-vad.py','fetch-parakeet-runtime.py','fetch-cohere-runtime.py','fetch-llama-runtime.py']:(scripts/name).write_text(fixture)
             products=root/'products';products.mkdir()
             for name in ['zirmeto-whistle-worker','zirmeto-parakeet-worker','zirmeto-cohere-worker']:(products/name).write_text('worker')
             env=dict(os.environ,PATH=str(broken)+':/usr/bin:/bin',ZIRMETO_PYTHON=str(selected),SRCROOT=str(repo),DERIVED_FILE_DIR=str(root/'derived'),TARGET_BUILD_DIR=str(products),BUILT_PRODUCTS_DIR=str(products),UNLOCALIZED_RESOURCES_FOLDER_PATH='App/Resources',FRAMEWORKS_FOLDER_PATH='App/Frameworks',EXECUTABLE_FOLDER_PATH='App',CONFIGURATION='Release',CODE_SIGNING_ALLOWED='NO')
             for assets in ['', 'fixture-assets']:
                 env['ZIRMETO_CI_ASSETS']=assets
-                for name in ['opus','whistle','parakeet','cohere']:
+                for name in ['opus','whistle','parakeet','cohere','llama']:
                     result=subprocess.run(['/bin/bash',str(ROOT/'scripts'/('bundle-'+name+'.sh'))],env=env,capture_output=True,text=True)
                     self.assertEqual(result.returncode,0,result.stderr)
-                for name in ['Opus','Whistle','Parakeet','Cohere']:
+                for name in ['Opus','Whistle','Parakeet','Cohere','Llama']:
                     manifest=json.loads((products/'App/Resources'/name/'bundle-sha256.json').read_text())
                     self.assertTrue(manifest)
             # Execute both project-authored Python phases with the same hostile PATH.

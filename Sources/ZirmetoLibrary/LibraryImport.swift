@@ -366,6 +366,12 @@ public enum LibraryImport {
             if trusted, let moments = MeetingMoments.importedMoments(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
                 metadata["moments"] = moments
             }
+            if trusted, let summary = MeetingSummaryStore.importedSummary(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
+                metadata["summary"] = summary
+            }
+            if trusted, let speakerMerges = Self.importedSpeakerMerges(file.manifest?.raw["x"]?["codemyriad.io"]) {
+                metadata["speakerMerges"] = speakerMerges
+            }
             if let title {
                 metadata["title"] = String(String.UnicodeScalarView(title.unicodeScalars.prefix(500)))
                 if trusted, Self.isOriginalUserTitle(title, in: file) { metadata["titleSource"] = "user" }
@@ -579,6 +585,12 @@ public enum LibraryImport {
             if trusted, let moments = MeetingMoments.importedMoments(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
                 metadata["moments"] = moments
             }
+            if trusted, let summary = MeetingSummaryStore.importedSummary(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
+                metadata["summary"] = summary
+            }
+            if trusted, let speakerMerges = Self.importedSpeakerMerges(file.manifest?.raw["x"]?["codemyriad.io"]) {
+                metadata["speakerMerges"] = speakerMerges
+            }
             if let title {
                 metadata["title"] = String(String.UnicodeScalarView(title.unicodeScalars.prefix(500)))
                 if trusted, Self.isOriginalUserTitle(title, in: file) { metadata["titleSource"] = "user" }
@@ -622,6 +634,30 @@ public enum LibraryImport {
         guard let bytes = try? route.encoded(maximumBytes:MeetingMetadataLimit.bytes),
               let copy = try? JSONSerialization.jsonObject(with:bytes) as? [String:Any] else { return nil }
         return copy
+    }
+
+    /// D24/UX16: validated `speakerMerges` entries from a trusted `x["codemyriad.io"]` namespace,
+    /// preserving order and any unknown members on each entry. Returns nil when absent, empty, or malformed.
+    public static func importedSpeakerMerges(_ namespace: JSON?) -> [[String: Any]]? {
+        guard namespace?["schema"]?.int == 1,
+              let merges = namespace?["meeting"]?["speakerMerges"]?.array,
+              !merges.isEmpty,
+              merges.count <= 1000 else {
+            return nil
+        }
+        var result: [[String: Any]] = []
+        result.reserveCapacity(merges.count)
+        for entry in merges {
+            guard entry.object != nil,
+                  let from = entry["from"]?.string, !from.isEmpty, from.unicodeScalars.count <= 256,
+                  let into = entry["into"]?.string, !into.isEmpty, into.unicodeScalars.count <= 256,
+                  let data = try? entry.encoded(maximumBytes: MeetingMetadataLimit.bytes),
+                  let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return nil
+            }
+            result.append(dict)
+        }
+        return result.isEmpty ? nil : result
     }
 
     /// The notes import keeps from the original notes extension include each valid note's atMs

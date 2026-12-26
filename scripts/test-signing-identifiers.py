@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PROFILES = {'':'Zirmeto/Zirmeto.entitlements','.quicklook':'QuickLook/ZirmetoQuickLook.entitlements',
     '.browser-setup':'BrowserSetup/BrowserSetup.entitlements','.models':'ModelDownloads/ModelDownloads.entitlements',
     '.parakeet-worker':'Whistle/worker.entitlements',
-    '.cohere-worker':'Whistle/worker.entitlements'}
+    '.cohere-worker':'Whistle/worker.entitlements','.llama-server':'Whistle/worker.entitlements'}
 
 class SigningIdentifiersTests(unittest.TestCase):
     @classmethod
@@ -50,12 +50,15 @@ class SigningIdentifiersTests(unittest.TestCase):
         for name in ['browser-host','control-host','parakeet-worker','cohere-worker']:
             path = self.app/'Contents/MacOS'/('zirmeto-'+name)
             path.write_bytes(self.binary.read_bytes()); self.sign(path, 'io.codemyriad.zirmeto.'+name)
+        llama_path = self.app/'Contents/MacOS/llama-server'
+        llama_path.write_bytes(self.binary.read_bytes()); self.sign(llama_path, 'io.codemyriad.zirmeto.llama-server')
         for engine, names in [('Whistle',['libonnxruntime.1.23.2.dylib']),
                               ('Parakeet',['libsherpa-onnx-c-api.dylib','libonnxruntime.dylib']),
-                              ('Cohere',['libtranscribe.dylib'])]:
+                              ('Cohere',['libtranscribe.dylib']),
+                              ('Llama',[])]:
             resources = self.app/'Contents/Resources'/engine; resources.mkdir(parents=True)
             frameworks = self.app/'Contents/Frameworks'; frameworks.mkdir(exist_ok=True)
-            paths = [] if engine == 'Whistle' else [self.app/'Contents/MacOS'/('zirmeto-'+engine.lower()+'-worker')]
+            paths = [] if engine == 'Whistle' else [self.app/'Contents/MacOS'/('llama-server' if engine == 'Llama' else 'zirmeto-'+engine.lower()+'-worker')]
             for name in names:
                 path = frameworks/name; path.write_bytes(self.binary.read_bytes());self.sign(path,name);paths.append(path)
             if engine == 'Whistle':
