@@ -1431,10 +1431,13 @@ struct PortableSummaryExportTests {
         #expect(reimported.mergedInto == ["spk-2": "spk-1"])
         #expect(reimported.summaryRecord == refreshed)
 
-        // 4. Explicit empty `speakerMerges: []` (after Undo) MUST NOT fall back to embedded merges.
-        try MeetingMetadataWriter(directory: imported.folder, id: imported.id).transaction { doc in
-            doc["speakerMerges"] = []
-        }
+        // 4. Actual SpeakerEdits.apply(.undoMerge) on an upgraded import whose meeting.json omits
+        //    `speakerMerges` initializes from trusted embedded history and persists explicit `[]`.
+        let rawBeforeUndo = try JSONParser.parse(Data(contentsOf: imported.folder.appendingPathComponent("meeting.json")))
+        #expect(rawBeforeUndo["speakerMerges"] == nil)
+        try SpeakerEdits.apply(.undoMerge, to: afterSave, roots: [libUpgraded])
+        let rawAfterUndo = try JSONParser.parse(Data(contentsOf: imported.folder.appendingPathComponent("meeting.json")))
+        #expect(rawAfterUndo["speakerMerges"]?.array == [])
         let afterUndo = try #require(LibraryScanner(root: libUpgraded).meeting(at: imported.folder))
         #expect(afterUndo.mergedInto.isEmpty)
         #expect(afterUndo.speakers.map(\.id) == ["spk-1", "spk-2"])
@@ -1443,5 +1446,64 @@ struct PortableSummaryExportTests {
         #expect(try BulkZipExporter.directCopySourceURL(for: afterUndo) == nil)
         // Save with old mergedDigest is rejected under lock because explicit Undo cleared the merge.
         #expect(try MeetingSummaryStore.save(refreshed, for: afterUndo).saved == false)
+
+        // Subsequent merge after Undo works normally on the persisted empty history.
+        try SpeakerEdits.apply(.merge(from: "spk-2", into: "spk-1"), to: afterUndo, roots: [libUpgraded])
+        let afterRemerge = try #require(LibraryScanner(root: libUpgraded).meeting(at: imported.folder))
+        #expect(afterRemerge.mergedInto == ["spk-2": "spk-1"])
+        #expect(afterRemerge.speakers.map(\.id) == ["spk-1"])
+
+        // 5. Adding another merge on an upgraded import whose meeting.json omits `speakerMerges`
+        //    preserves the embedded merge history rather than discarding it and restoring spk-2.
+        let libThreeSeed = root.appendingPathComponent("LibThreeSeed", isDirectory: true)
+        let libThreeUpgraded = root.appendingPathComponent("LibThreeUpgraded", isDirectory: true)
+        try FileManager.default.createDirectory(at: libThreeSeed, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: libThreeUpgraded, withIntermediateDirectories: true)
+        let baseBytes3 = try Data(contentsOf: sourceURL)
+        var manifest3 = try #require(ZirmetoReader.read(baseBytes3).manifest?.raw)
+        manifest3 = try manifest3.setting("speakers", to: .array([
+            .object([("id", .string("spk-1")), ("label", .string("Alice"))]),
+            .object([("id", .string("spk-2")), ("label", .string("Bob"))]),
+            .object([("id", .string("spk-3")), ("label", .string("Carol"))]),
+        ]))
+        let words3 = Data("""
+        {"items":[{"endMs":400,"speaker":"spk-1","startMs":0,"text":"Hello"},{"endMs":900,"speaker":"spk-2","startMs":500,"text":"Hi"},{"endMs":1400,"speaker":"spk-3","startMs":1000,"text":"Ship it"}],"language":"en"}
+        """.utf8)
+        let threeURL = root.appendingPathComponent("three-speakers.opus")
+        _ = try OpusStreamFile.rewrite(baseBytes3, tags: try PortableMeetingTags.make(manifest: manifest3, transcript: words3, wordCount: 3), to: threeURL)
+        let threeSeed = try LibraryImport.copy(threeURL, into: libThreeSeed)
+        try SpeakerEdits.apply(.merge(from: "spk-2", into: "spk-1"), to: threeSeed, roots: [libThreeSeed])
+        let threeMergedSeed = try #require(LibraryScanner(root: libThreeSeed).meeting(at: threeSeed.folder))
+        let threeExport = try MeetingFileExporter.zirmeto(threeMergedSeed, assets: nil, temporaryRoot: root, includePrivateData: true)
+
+        let threeImported = try LibraryImport.copy(threeExport.url, into: libThreeUpgraded)
+        try MeetingMetadataWriter(directory: threeImported.folder, id: threeImported.id).transaction { doc in
+            doc.removeValue(forKey: "speakerMerges")
+        }
+        let threeUpgraded = try #require(LibraryScanner(root: libThreeUpgraded).meeting(at: threeImported.folder))
+        #expect(threeUpgraded.mergedInto == ["spk-2": "spk-1"])
+        #expect(threeUpgraded.speakers.map(\.id) == ["spk-1", "spk-3"])
+
+        // Merge spk-3 into spk-1 directly on the upgraded import -> BOTH spk-2 and spk-3 stay merged!
+        try SpeakerEdits.apply(.merge(from: "spk-3", into: "spk-1"), to: threeUpgraded, roots: [libThreeUpgraded])
+        let afterSecondMerge = try #require(LibraryScanner(root: libThreeUpgraded).meeting(at: threeImported.folder))
+        #expect(afterSecondMerge.speakerMergeCount == 2)
+        #expect(afterSecondMerge.mergedInto == ["spk-2": "spk-1", "spk-3": "spk-1"])
+        #expect(afterSecondMerge.speakers.map(\.id) == ["spk-1"])
+
+        // First Undo pops spk-3 -> spk-1 while keeping spk-2 -> spk-1; second Undo writes explicit [].
+        try SpeakerEdits.apply(.undoMerge, to: afterSecondMerge, roots: [libThreeUpgraded])
+        let afterFirstUndo = try #require(LibraryScanner(root: libThreeUpgraded).meeting(at: threeImported.folder))
+        #expect(afterFirstUndo.speakerMergeCount == 1)
+        #expect(afterFirstUndo.mergedInto == ["spk-2": "spk-1"])
+        #expect(afterFirstUndo.speakers.map(\.id) == ["spk-1", "spk-3"])
+
+        try SpeakerEdits.apply(.undoMerge, to: afterFirstUndo, roots: [libThreeUpgraded])
+        let afterSecondUndo = try #require(LibraryScanner(root: libThreeUpgraded).meeting(at: threeImported.folder))
+        #expect(afterSecondUndo.speakerMergeCount == 0)
+        #expect(afterSecondUndo.mergedInto.isEmpty)
+        #expect(afterSecondUndo.speakers.map(\.id) == ["spk-1", "spk-2", "spk-3"])
+        let threeRawFinal = try JSONParser.parse(Data(contentsOf: threeImported.folder.appendingPathComponent("meeting.json")))
+        #expect(threeRawFinal["speakerMerges"]?.array == [])
     }
 }
