@@ -1513,6 +1513,17 @@ class Transport(unittest.TestCase):
         self.assertEqual(products.small_members('assets', [first]), [first])
         with self.assertRaisesRegex(ValueError, 'Unexpected small product member'):
             products.small_members('assets', [first, following])
+        parakeet = tarfile.TarInfo('build/Parakeet/libonnxruntime.dylib')
+        parakeet.size = 70 * 1024**2
+        cohere = tarfile.TarInfo('build/Cohere/libtranscribe.dylib')
+        cohere.size = 20 * 1024**2
+        llama = tarfile.TarInfo('build/Llama/llama-server')
+        llama.size = 48 * 1024**2
+        self.assertEqual(products.small_members('runtime', [parakeet, cohere, llama]), [parakeet, cohere, llama])
+        oversized = tarfile.TarInfo('build/Llama/extra')
+        oversized.size = 256 * 1024**2 - (parakeet.size + cohere.size + llama.size) + 1
+        with self.assertRaisesRegex(ValueError, 'Unexpected small product member'):
+            products.small_members('runtime', [parakeet, cohere, llama, oversized])
         with self.assertRaisesRegex(ValueError, 'Not a small CI product'):
             products.small_members('swiftpm', [])
 

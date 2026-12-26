@@ -172,11 +172,18 @@ class WorkspaceMismatch(ValueError):
 TRANSFER_EXIT = 75  # EX_TEMPFAIL: the action downloads that product once more
 
 
+SMALL_PRODUCT_LIMIT_BYTES = {
+    'assets': 128 * 1024**2,
+    # Parakeet (~68 MiB) + Cohere (~20 MiB) + Llama (~48 MiB) universal runtimes (~130 MiB total).
+    'runtime': 256 * 1024**2,
+}
+
+
 def small_members(kind, packed):
     """Bound work outside the compiler lock before extracting anything."""
-    if kind not in ('assets', 'runtime'):
+    if kind not in SMALL_PRODUCT_LIMIT_BYTES:
         raise ValueError('Not a small CI product: '+kind)
-    remaining = 128 * 1024**2
+    remaining = SMALL_PRODUCT_LIMIT_BYTES[kind]
     members = []
     for item in packed:
         remaining -= item.size
