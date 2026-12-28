@@ -1,11 +1,11 @@
 {
   "repository": "codemyriad/cassini-ux",
-  "commit": "aa6a1aa4d63e3b8b57ec3a4fe08fdee4a312c5e7",
+  "commit": "38bd5e19cd6ec7aec1cbb158b3e1095eae0bf033",
   "scope": "D124 badge catalog and matching vectors",
   "files": {
     "strings.json": {
       "path": "strings/strings.json",
-      "sha256": "0e29554ac503e4afaab7de9e14c4dde2ad403f1315e7b1e0e298b542114c91fe"
+      "sha256": "87b249034098a9ffeed8562ee5bf6a98be621c31a6e52826bfb50fe9b4ba06f4"
     },
     "states-vectors.json": {
       "path": "vectors/states/states-vectors.json",

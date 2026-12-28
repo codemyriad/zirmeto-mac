@@ -90,10 +90,10 @@ public enum SpeakerEdits {
             case .merge(let from,let into):
                 let visible=Set(fresh.speakers.map(\.id))
                 guard from != into,visible.contains(from),visible.contains(into) else {throw POSIXError(.EINVAL)}
-                var history=currentMergeHistory(in: directory, document: document)
+                var history=SpeakerMerges.effectiveMergeDictionaries(in: directory, document: document)
                 history.append(["from":from,"into":into]);document["speakerMerges"]=history
             case .undoMerge:
-                var history=currentMergeHistory(in: directory, document: document)
+                var history=SpeakerMerges.effectiveMergeDictionaries(in: directory, document: document)
                 guard !history.isEmpty else {return}
                 history.removeLast();document["speakerMerges"]=history
             case .batch(let changes):
@@ -154,25 +154,6 @@ public enum SpeakerEdits {
             }
         }
         return snapshot
-    }
-    /// Local `speakerMerges` when present (including explicit empty `[]` after Undo), or
-    /// trusted embedded `x["codemyriad.io"].meeting.speakerMerges` for upgraded imports whose
-    /// older importer omitted the key.
-    private static func currentMergeHistory(in directory: URL, document: [String: Any]) -> [[String: Any]] {
-        if let local = document["speakerMerges"] as? [[String: Any]] {
-            return local
-        }
-        guard document["speakerMerges"] == nil,
-              let received = document["received"] as? [String: Any],
-              let originalName = received["originalName"] as? String,
-              let originalURL = try? safeFile(originalName, in: directory),
-              let file = try? LibraryFileCache().read(originalURL, parse: { try ZirmetoReader.read(regularData($0)) }),
-              file.state == .ok,
-              case .success? = file.audioDigest,
-              let embedded = LibraryImport.importedSpeakerMerges(file.manifest?.raw["x"]?["codemyriad.io"]) else {
-            return []
-        }
-        return embedded
     }
     /// A bounded excerpt from the longest audible turn, including chip-only speakers.
     /// Derived off the main actor alongside sample preparation, never while rendering.

@@ -561,46 +561,13 @@ public enum MeetingPresentation {
         let body = trusted && !emptyTimed ? file.defaultTranscript?.load.transcript : nil
         let status: TranscriptStatus = emptyTimed || file.state == .plainAudio ? .none : (body != nil ? .done : .damaged)
         let words = (body?.items ?? []).map { LibraryTranscriptItem(speaker: $0.speaker, startMs: Int64($0.startMs), endMs: Int64($0.endMs), text: $0.text, lowConfidenceSpeaker:$0.lowConfidenceSpeaker ? true : nil) }
-        let xCodemyriad = trusted ? file.manifest?.raw["x"]?["codemyriad.io"] : nil
-        let embeddedSpeakers = MeetingSummaryStore.embeddedSpeakerInfo(from: xCodemyriad)
-        var embeddedNames: [String: String] = [:]
-        if trusted {
-            for speaker in file.manifest?.speakers ?? [] { embeddedNames[speaker.id] = speaker.label }
-        }
-        let importedMerges = LibraryImport.importedSpeakerMerges(xCodemyriad) ?? []
-        let merges = importedMerges.compactMap { entry -> SpeakerMerges.Entry? in
-            guard let from = entry["from"] as? String, let into = entry["into"] as? String else { return nil }
-            return SpeakerMerges.Entry(from: from, into: into)
-        }
-        let known = Set(embeddedNames.keys).union(embeddedSpeakers.keys).union(words.map(\.speaker))
-        let mergedInto = SpeakerMerges.resolve(merges, known: known)
-        let resolvedWords = SpeakerMerges.apply(words, mergedInto)
-        let unmergedChronological = words.enumerated().sorted(by: {
-            $0.element.startMs == $1.element.startMs ? $0.offset < $1.offset : $0.element.startMs < $1.element.startMs
-        }).map(\.element)
-        var firstSpeechColourIndex: [String: Int] = [:]
-        for word in unmergedChronological where firstSpeechColourIndex[word.speaker] == nil {
-            firstSpeechColourIndex[word.speaker] = firstSpeechColourIndex.count
-        }
-        var ids: [String] = []
-        for word in resolvedWords.enumerated().sorted(by:{ $0.element.startMs == $1.element.startMs ? $0.offset < $1.offset : $0.element.startMs < $1.element.startMs }).map(\.element) where !ids.contains(word.speaker) { ids.append(word.speaker) }
-        let speakers = ids.enumerated().map { index, id in
-            MeetingSummaryStore.resolveSpeaker(
-                id: id,
-                speakingOrder: index,
-                defaultColourIndex: firstSpeechColourIndex[id] ?? index,
-                isReceived: true,
-                manifestLabel: embeddedNames[id],
-                embeddedInfo: embeddedSpeakers[id],
-                hasOverride: false,
-                overrideName: nil,
-                overrideProvenance: nil,
-                overrideColourIndex: nil,
-                overrideLabel: nil,
-                overrideNameCleared: false,
-                overrideBackground: false
-            )
-        }
+        let projection = SpeakerMerges.project(
+            words: words,
+            localMerges: nil,
+            isReceived: true,
+            embeddedFile: file
+        )
+        let speakers = projection.speakers
         var duration: Int64?
         if case .success(let digest)? = file.audioDigest { duration = Int64(digest.durationMs) }
         let title = file.manifest?.meeting.title ?? file.tags?["TITLE"] ?? url.deletingPathExtension().lastPathComponent
@@ -614,10 +581,10 @@ public enum MeetingPresentation {
         result.recordedTime = file.meetingTime
         result.sortingFallback = file.manifest.flatMap { MeetingTime.parseInstant($0.meeting.createdAtUtc) }
         result.metadataReadOnly = true
-        result.speakerMergeCount = merges.count
-        result.mergedInto = mergedInto
+        result.speakerMergeCount = projection.mergeCount
+        result.mergedInto = projection.mergedInto
         result.writtenTranscriptItems = words
-        result.transcriptItems = resolvedWords
+        result.transcriptItems = projection.resolvedWords
         result.wordEndsBoundedByAudio = trusted && file.manifest?.wordEndsBoundedByAudio == true
         result.publicSummaryMarkdown = trusted ? file.manifest?.summaryMarkdown : nil
         if trusted,

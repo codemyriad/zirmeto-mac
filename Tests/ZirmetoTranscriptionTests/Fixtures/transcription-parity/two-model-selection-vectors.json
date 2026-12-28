@@ -1,0 +1,1177 @@
+{
+  "schema": "cassini.transcription-parity.two-model-selection.v2",
+  "decision": "D129",
+  "issues": [
+    "D-1662",
+    "D-1663"
+  ],
+  "catalog": {
+    "cohere": {
+      "model": "cohere-transcribe-2-nano-q4km-v1@96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81",
+      "bundled": false,
+      "requiresExplicitConsent": true,
+      "defaultSetupMember": true,
+      "downloadBytes": 297453684,
+      "installedBytes": 334728224,
+      "languages": [
+        "ar",
+        "de",
+        "el",
+        "en",
+        "es",
+        "fr",
+        "it",
+        "ja",
+        "ko",
+        "nl",
+        "pl",
+        "pt",
+        "vi",
+        "zh"
+      ]
+    },
+    "diarization": {
+      "model": "nemotron-3-diarization-int8@47c221ea9b4d4e7f6c108bd098e769bc706cdc986c29f6133c93cae335fe6779",
+      "bundled": false,
+      "requiresExplicitConsent": true,
+      "defaultSetupMember": true,
+      "downloadBytes": 64915668
+    },
+    "voiceRecognition": {
+      "model": "campplus-voxceleb-16k@357a834f702b80161e5b981182c038e18553c1f2ca752ed6cec2052365d4129b",
+      "bundled": false,
+      "requiresExplicitConsent": true,
+      "defaultSetupMember": true,
+      "downloadBytes": 27138478,
+      "installedBytes": 29596978,
+      "thresholds": {
+        "auto": 0.72,
+        "suggest": 0.5,
+        "margin": 0.08
+      }
+    },
+    "parakeet": {
+      "model": "parakeet-ultra-0.6b-int8-v2@50c15b94ea9cb1c2f8dbcdcbc0f15b450169154deeb206923cb5388f60892366",
+      "bundled": false,
+      "requiresExplicitConsent": true,
+      "defaultSetupMember": false,
+      "downloadBytes": 465446146,
+      "installedBytes": 671608018,
+      "languages": [
+        "bg",
+        "cs",
+        "da",
+        "de",
+        "el",
+        "en",
+        "es",
+        "et",
+        "fi",
+        "fr",
+        "hr",
+        "hu",
+        "it",
+        "lt",
+        "lv",
+        "mt",
+        "nl",
+        "pl",
+        "pt",
+        "ro",
+        "ru",
+        "sk",
+        "sl",
+        "sv",
+        "uk"
+      ],
+      "additionalLanguages": [
+        "bg",
+        "cs",
+        "da",
+        "et",
+        "fi",
+        "hr",
+        "hu",
+        "lt",
+        "lv",
+        "mt",
+        "ro",
+        "ru",
+        "sk",
+        "sl",
+        "sv",
+        "uk"
+      ]
+    }
+  },
+  "setupCases": [
+    {
+      "id": "setup-fresh-install-all-three-missing",
+      "description": "Fresh install offers Cohere + Nemotron diarization + CAM++ in one download (~390 MB) with Not now and zero transfer before consent.",
+      "input": {
+        "cohereStatus": "missing",
+        "diarizationStatus": "missing",
+        "voiceRecognitionStatus": "missing",
+        "trigger": "explicitSetup",
+        "newModelRevisionAvailable": false
+      },
+      "expected": {
+        "bundledSpeechWeights": false,
+        "remainingCompressedBytes": 389507830,
+        "roundedUpMegabytes": 390,
+        "missingAssets": [
+          "cohere",
+          "diarization",
+          "voiceRecognition"
+        ],
+        "reusedVerifiedAssets": [],
+        "workingComponents": [],
+        "promptRequired": true,
+        "separateVoiceOptInPrompt": false,
+        "transferBeforeConsentBytes": 0,
+        "transferOnAppUpdateBytes": 0,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "notNowAvailable": true,
+        "expandableBreakdown": true,
+        "diskNeedsShownSeparately": true,
+        "partialRetryMissingOnly": false,
+        "optionalModelUpdateExplicit": false,
+        "workingCopyRetainedUntilVerified": false,
+        "automaticSpeakerLabelsReady": false,
+        "automaticSavedVoiceMatchingReady": false,
+        "silentUnknownEnrollment": false,
+        "nameThisRecordingOnlySupported": true,
+        "voiceprintsInExports": false,
+        "forgottenIdentityRestored": false,
+        "voiceMatchThresholds": {
+          "auto": 0.72,
+          "suggest": 0.5,
+          "margin": 0.08
+        }
+      }
+    },
+    {
+      "id": "setup-launch-zero-background-transfer",
+      "description": "App launch transfers zero model bytes and lets people record offline before setup.",
+      "input": {
+        "cohereStatus": "missing",
+        "diarizationStatus": "missing",
+        "voiceRecognitionStatus": "missing",
+        "trigger": "launch",
+        "newModelRevisionAvailable": false
+      },
+      "expected": {
+        "bundledSpeechWeights": false,
+        "remainingCompressedBytes": 389507830,
+        "roundedUpMegabytes": 390,
+        "missingAssets": [
+          "cohere",
+          "diarization",
+          "voiceRecognition"
+        ],
+        "reusedVerifiedAssets": [],
+        "workingComponents": [],
+        "promptRequired": false,
+        "separateVoiceOptInPrompt": false,
+        "transferBeforeConsentBytes": 0,
+        "transferOnAppUpdateBytes": 0,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "notNowAvailable": false,
+        "expandableBreakdown": false,
+        "diskNeedsShownSeparately": false,
+        "partialRetryMissingOnly": false,
+        "optionalModelUpdateExplicit": false,
+        "workingCopyRetainedUntilVerified": false,
+        "automaticSpeakerLabelsReady": false,
+        "automaticSavedVoiceMatchingReady": false,
+        "silentUnknownEnrollment": false,
+        "nameThisRecordingOnlySupported": true,
+        "voiceprintsInExports": false,
+        "forgottenIdentityRestored": false,
+        "voiceMatchThresholds": {
+          "auto": 0.72,
+          "suggest": 0.5,
+          "margin": 0.08
+        }
+      }
+    },
+    {
+      "id": "setup-dismissed-not-now-zero-transfer",
+      "description": "Dismissing setup with Not now transfers zero bytes and keeps offline recording available.",
+      "input": {
+        "cohereStatus": "missing",
+        "diarizationStatus": "missing",
+        "voiceRecognitionStatus": "missing",
+        "trigger": "dismissed",
+        "newModelRevisionAvailable": false
+      },
+      "expected": {
+        "bundledSpeechWeights": false,
+        "remainingCompressedBytes": 389507830,
+        "roundedUpMegabytes": 390,
+        "missingAssets": [
+          "cohere",
+          "diarization",
+          "voiceRecognition"
+        ],
+        "reusedVerifiedAssets": [],
+        "workingComponents": [],
+        "promptRequired": false,
+        "separateVoiceOptInPrompt": false,
+        "transferBeforeConsentBytes": 0,
+        "transferOnAppUpdateBytes": 0,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "notNowAvailable": false,
+        "expandableBreakdown": false,
+        "diskNeedsShownSeparately": false,
+        "partialRetryMissingOnly": false,
+        "optionalModelUpdateExplicit": false,
+        "workingCopyRetainedUntilVerified": false,
+        "automaticSpeakerLabelsReady": false,
+        "automaticSavedVoiceMatchingReady": false,
+        "silentUnknownEnrollment": false,
+        "nameThisRecordingOnlySupported": true,
+        "voiceprintsInExports": false,
+        "forgottenIdentityRestored": false,
+        "voiceMatchThresholds": {
+          "auto": 0.72,
+          "suggest": 0.5,
+          "margin": 0.08
+        }
+      }
+    },
+    {
+      "id": "setup-only-voice-recognition-missing",
+      "description": "When Cohere and diarization are already verified, only CAM++ is counted (~28 MB) and verified assets are never re-prompted.",
+      "input": {
+        "cohereStatus": "verified",
+        "diarizationStatus": "verified",
+        "voiceRecognitionStatus": "missing",
+        "trigger": "explicitSetup",
+        "newModelRevisionAvailable": false
+      },
+      "expected": {
+        "bundledSpeechWeights": false,
+        "remainingCompressedBytes": 27138478,
+        "roundedUpMegabytes": 28,
+        "missingAssets": [
+          "voiceRecognition"
+        ],
+        "reusedVerifiedAssets": [
+          "cohere",
+          "diarization"
+        ],
+        "workingComponents": [
+          "cohere",
+          "diarization"
+        ],
+        "promptRequired": true,
+        "separateVoiceOptInPrompt": false,
+        "transferBeforeConsentBytes": 0,
+        "transferOnAppUpdateBytes": 0,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "notNowAvailable": true,
+        "expandableBreakdown": true,
+        "diskNeedsShownSeparately": true,
+        "partialRetryMissingOnly": false,
+        "optionalModelUpdateExplicit": false,
+        "workingCopyRetainedUntilVerified": false,
+        "automaticSpeakerLabelsReady": true,
+        "automaticSavedVoiceMatchingReady": false,
+        "silentUnknownEnrollment": false,
+        "nameThisRecordingOnlySupported": true,
+        "voiceprintsInExports": false,
+        "forgottenIdentityRestored": false,
+        "voiceMatchThresholds": {
+          "auto": 0.72,
+          "suggest": 0.5,
+          "margin": 0.08
+        }
+      }
+    },
+    {
+      "id": "setup-app-update-reuses-verified-installs",
+      "description": "In-place app update with the same model revision transfers zero bytes, shows no prompt, and keeps all three features ready offline.",
+      "input": {
+        "cohereStatus": "verified",
+        "diarizationStatus": "verified",
+        "voiceRecognitionStatus": "verified",
+        "trigger": "appUpdate",
+        "newModelRevisionAvailable": false
+      },
+      "expected": {
+        "bundledSpeechWeights": false,
+        "remainingCompressedBytes": 0,
+        "roundedUpMegabytes": 0,
+        "missingAssets": [],
+        "reusedVerifiedAssets": [
+          "cohere",
+          "diarization",
+          "voiceRecognition"
+        ],
+        "workingComponents": [
+          "cohere",
+          "diarization",
+          "voiceRecognition"
+        ],
+        "promptRequired": false,
+        "separateVoiceOptInPrompt": false,
+        "transferBeforeConsentBytes": 0,
+        "transferOnAppUpdateBytes": 0,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "notNowAvailable": false,
+        "expandableBreakdown": false,
+        "diskNeedsShownSeparately": false,
+        "partialRetryMissingOnly": false,
+        "optionalModelUpdateExplicit": false,
+        "workingCopyRetainedUntilVerified": false,
+        "automaticSpeakerLabelsReady": true,
+        "automaticSavedVoiceMatchingReady": true,
+        "silentUnknownEnrollment": false,
+        "nameThisRecordingOnlySupported": true,
+        "voiceprintsInExports": false,
+        "forgottenIdentityRestored": false,
+        "voiceMatchThresholds": {
+          "auto": 0.72,
+          "suggest": 0.5,
+          "margin": 0.08
+        }
+      }
+    },
+    {
+      "id": "setup-optional-new-model-revision",
+      "description": "Genuinely new model revision is offered explicitly while retaining the working copy until verified.",
+      "input": {
+        "cohereStatus": "verified",
+        "diarizationStatus": "verified",
+        "voiceRecognitionStatus": "verified",
+        "trigger": "explicitSetup",
+        "newModelRevisionAvailable": true
+      },
+      "expected": {
+        "bundledSpeechWeights": false,
+        "remainingCompressedBytes": 0,
+        "roundedUpMegabytes": 0,
+        "missingAssets": [],
+        "reusedVerifiedAssets": [
+          "cohere",
+          "diarization",
+          "voiceRecognition"
+        ],
+        "workingComponents": [
+          "cohere",
+          "diarization",
+          "voiceRecognition"
+        ],
+        "promptRequired": false,
+        "separateVoiceOptInPrompt": false,
+        "transferBeforeConsentBytes": 0,
+        "transferOnAppUpdateBytes": 0,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "notNowAvailable": false,
+        "expandableBreakdown": false,
+        "diskNeedsShownSeparately": false,
+        "partialRetryMissingOnly": false,
+        "optionalModelUpdateExplicit": true,
+        "workingCopyRetainedUntilVerified": true,
+        "automaticSpeakerLabelsReady": true,
+        "automaticSavedVoiceMatchingReady": true,
+        "silentUnknownEnrollment": false,
+        "nameThisRecordingOnlySupported": true,
+        "voiceprintsInExports": false,
+        "forgottenIdentityRestored": false,
+        "voiceMatchThresholds": {
+          "auto": 0.72,
+          "suggest": 0.5,
+          "margin": 0.08
+        }
+      }
+    },
+    {
+      "id": "setup-partial-failure-keeps-working-and-retries-missing",
+      "description": "If diarization fails after Cohere and CAM++ verify, working components stay usable and retry fetches only the missing 65 MB.",
+      "input": {
+        "cohereStatus": "verified",
+        "diarizationStatus": "failed",
+        "voiceRecognitionStatus": "verified",
+        "trigger": "explicitSetup",
+        "newModelRevisionAvailable": false
+      },
+      "expected": {
+        "bundledSpeechWeights": false,
+        "remainingCompressedBytes": 64915668,
+        "roundedUpMegabytes": 65,
+        "missingAssets": [
+          "diarization"
+        ],
+        "reusedVerifiedAssets": [
+          "cohere",
+          "voiceRecognition"
+        ],
+        "workingComponents": [
+          "cohere",
+          "voiceRecognition"
+        ],
+        "promptRequired": true,
+        "separateVoiceOptInPrompt": false,
+        "transferBeforeConsentBytes": 0,
+        "transferOnAppUpdateBytes": 0,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "notNowAvailable": true,
+        "expandableBreakdown": true,
+        "diskNeedsShownSeparately": true,
+        "partialRetryMissingOnly": true,
+        "optionalModelUpdateExplicit": false,
+        "workingCopyRetainedUntilVerified": false,
+        "automaticSpeakerLabelsReady": false,
+        "automaticSavedVoiceMatchingReady": false,
+        "silentUnknownEnrollment": false,
+        "nameThisRecordingOnlySupported": true,
+        "voiceprintsInExports": false,
+        "forgottenIdentityRestored": false,
+        "voiceMatchThresholds": {
+          "auto": 0.72,
+          "suggest": 0.5,
+          "margin": 0.08
+        }
+      }
+    },
+    {
+      "id": "setup-low-memory-unsupported-diarization-and-voices",
+      "description": "Low-memory fallback excludes unsupported diarization and CAM++ from the transfer total while offering Cohere alone (~298 MB).",
+      "input": {
+        "cohereStatus": "missing",
+        "diarizationStatus": "unsupported",
+        "voiceRecognitionStatus": "unsupported",
+        "trigger": "explicitSetup",
+        "newModelRevisionAvailable": false
+      },
+      "expected": {
+        "bundledSpeechWeights": false,
+        "remainingCompressedBytes": 297453684,
+        "roundedUpMegabytes": 298,
+        "missingAssets": [
+          "cohere"
+        ],
+        "reusedVerifiedAssets": [],
+        "workingComponents": [],
+        "promptRequired": true,
+        "separateVoiceOptInPrompt": false,
+        "transferBeforeConsentBytes": 0,
+        "transferOnAppUpdateBytes": 0,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "notNowAvailable": true,
+        "expandableBreakdown": true,
+        "diskNeedsShownSeparately": true,
+        "partialRetryMissingOnly": false,
+        "optionalModelUpdateExplicit": false,
+        "workingCopyRetainedUntilVerified": false,
+        "automaticSpeakerLabelsReady": false,
+        "automaticSavedVoiceMatchingReady": false,
+        "silentUnknownEnrollment": false,
+        "nameThisRecordingOnlySupported": true,
+        "voiceprintsInExports": false,
+        "forgottenIdentityRestored": false,
+        "voiceMatchThresholds": {
+          "auto": 0.72,
+          "suggest": 0.5,
+          "margin": 0.08
+        }
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "clean-install-offline-record-before-setup",
+      "description": "Fresh offline install has no bundled speech weights; recording works offline while setup is offered by consent.",
+      "input": {
+        "savedChoice": null,
+        "cohereState": "notInstalled",
+        "parakeetState": "notInstalled",
+        "savedTranscriptStyle": null,
+        "uiLocale": "en",
+        "previousTranscriptLanguage": null,
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": null,
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": false,
+        "effectiveTranscriptStyle": null,
+        "savedTranscriptStylePreserved": null,
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": true,
+        "noticeKey": "models.cohereNano.notInstalled",
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "default-after-setup-cohere-ready",
+      "description": "After one-time setup, new jobs default to verified Cohere with Clean style and download/delete controls.",
+      "input": {
+        "savedChoice": null,
+        "cohereState": "ready",
+        "parakeetState": "notInstalled",
+        "savedTranscriptStyle": null,
+        "uiLocale": "en",
+        "previousTranscriptLanguage": null,
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": "cohere",
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": true,
+        "effectiveTranscriptStyle": "clean",
+        "savedTranscriptStylePreserved": null,
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": false,
+        "noticeKey": null,
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "default-cohere-even-when-parakeet-installed",
+      "description": "With no saved preference, new jobs default to verified Cohere even if Parakeet is installed.",
+      "input": {
+        "savedChoice": null,
+        "cohereState": "ready",
+        "parakeetState": "ready",
+        "savedTranscriptStyle": null,
+        "uiLocale": "it",
+        "previousTranscriptLanguage": null,
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": "cohere",
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": true,
+        "effectiveTranscriptStyle": "clean",
+        "savedTranscriptStylePreserved": null,
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": false,
+        "noticeKey": null,
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "no-auto-routing-on-ukrainian-locale-and-czech-history",
+      "description": "UI locale and prior transcript language never trigger automatic routing to Parakeet.",
+      "input": {
+        "savedChoice": null,
+        "cohereState": "ready",
+        "parakeetState": "ready",
+        "savedTranscriptStyle": "clean",
+        "uiLocale": "uk",
+        "previousTranscriptLanguage": "cs",
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": "cohere",
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": true,
+        "effectiveTranscriptStyle": "clean",
+        "savedTranscriptStylePreserved": "clean",
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": false,
+        "noticeKey": null,
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "explicit-parakeet-preserved-with-style-preserved",
+      "description": "Explicit available Parakeet choice wins and hides Transcript style without erasing saved Cohere style.",
+      "input": {
+        "savedChoice": "parakeet",
+        "cohereState": "ready",
+        "parakeetState": "ready",
+        "savedTranscriptStyle": "verbatim",
+        "uiLocale": "fr",
+        "previousTranscriptLanguage": "en",
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": "parakeet",
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": false,
+        "effectiveTranscriptStyle": null,
+        "savedTranscriptStylePreserved": "verbatim",
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": false,
+        "noticeKey": null,
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "switch-back-to-cohere-restores-verbatim",
+      "description": "Switching back to Cohere restores the preserved Verbatim transcript style.",
+      "input": {
+        "savedChoice": "cohere",
+        "cohereState": "ready",
+        "parakeetState": "ready",
+        "savedTranscriptStyle": "verbatim",
+        "uiLocale": "es",
+        "previousTranscriptLanguage": "uk",
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": "cohere",
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": true,
+        "effectiveTranscriptStyle": "verbatim",
+        "savedTranscriptStylePreserved": "verbatim",
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": false,
+        "noticeKey": null,
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "parakeet-removed-falls-back-to-cohere",
+      "description": "Removing Parakeet while selected falls back to verified Cohere (never Whistle) and keeps Parakeet downloadable.",
+      "input": {
+        "savedChoice": "parakeet",
+        "cohereState": "ready",
+        "parakeetState": "removed",
+        "savedTranscriptStyle": null,
+        "uiLocale": "pt-BR",
+        "previousTranscriptLanguage": null,
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": "cohere",
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": true,
+        "effectiveTranscriptStyle": "clean",
+        "savedTranscriptStylePreserved": null,
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": false,
+        "noticeKey": "models.parakeetUltra.removedFallback.cohere",
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "parakeet-removed-without-cohere-needs-setup",
+      "description": "Removing Parakeet when Cohere is not installed returns to setup-needed state without referencing Whistle.",
+      "input": {
+        "savedChoice": "parakeet",
+        "cohereState": "notInstalled",
+        "parakeetState": "removed",
+        "savedTranscriptStyle": null,
+        "uiLocale": "en",
+        "previousTranscriptLanguage": null,
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": null,
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": false,
+        "effectiveTranscriptStyle": null,
+        "savedTranscriptStylePreserved": null,
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": true,
+        "noticeKey": "models.cohereNano.notInstalled",
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "parakeet-corrupt-falls-back-to-cohere-with-retry",
+      "description": "Corrupt Parakeet falls back to verified Cohere for new meetings, preserves recordings and enables re-download/retry.",
+      "input": {
+        "savedChoice": "parakeet",
+        "cohereState": "ready",
+        "parakeetState": "corrupt",
+        "savedTranscriptStyle": "verbatim",
+        "uiLocale": "pt-PT",
+        "previousTranscriptLanguage": null,
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": "cohere",
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": true,
+        "effectiveTranscriptStyle": "verbatim",
+        "savedTranscriptStylePreserved": "verbatim",
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": true,
+        "noticeKey": "models.parakeetUltra.invalidFallback.cohere",
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "parakeet-unsupported-device",
+      "description": "Unsupported device omits Parakeet download and keeps verified Cohere ready.",
+      "input": {
+        "savedChoice": null,
+        "cohereState": "ready",
+        "parakeetState": "unsupported",
+        "savedTranscriptStyle": null,
+        "uiLocale": "en",
+        "previousTranscriptLanguage": null,
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": "cohere",
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": false,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": true,
+        "effectiveTranscriptStyle": "clean",
+        "savedTranscriptStylePreserved": null,
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": false,
+        "noticeKey": "models.parakeetUltra.unsupportedDevice",
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "parakeet-download-failed-keeps-cohere-and-recording",
+      "description": "Failed optional Parakeet download preserves recording, keeps Cohere ready and enables retry.",
+      "input": {
+        "savedChoice": null,
+        "cohereState": "ready",
+        "parakeetState": "downloadFailed",
+        "savedTranscriptStyle": null,
+        "uiLocale": "it",
+        "previousTranscriptLanguage": null,
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": "cohere",
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": true,
+        "effectiveTranscriptStyle": "clean",
+        "savedTranscriptStylePreserved": null,
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": true,
+        "noticeKey": "models.parakeetUltra.downloadFailed",
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "parakeet-download-cancelled-distinct-from-failure",
+      "description": "Cancelled Parakeet download is classified separately from failure, keeps Cohere ready and enables retry.",
+      "input": {
+        "savedChoice": null,
+        "cohereState": "ready",
+        "parakeetState": "downloadCancelled",
+        "savedTranscriptStyle": null,
+        "uiLocale": "fr",
+        "previousTranscriptLanguage": null,
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": "cohere",
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": true,
+        "effectiveTranscriptStyle": "clean",
+        "savedTranscriptStylePreserved": null,
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": true,
+        "noticeKey": "models.parakeetUltra.downloadCancelled",
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "cohere-download-cancelled-distinct-from-failure",
+      "description": "Cancelled Cohere download is classified separately from failure, preserves recording and enables retry.",
+      "input": {
+        "savedChoice": null,
+        "cohereState": "downloadCancelled",
+        "parakeetState": "notInstalled",
+        "savedTranscriptStyle": null,
+        "uiLocale": "fr",
+        "previousTranscriptLanguage": null,
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": null,
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": false,
+        "effectiveTranscriptStyle": null,
+        "savedTranscriptStylePreserved": null,
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": true,
+        "noticeKey": "models.cohereNano.downloadCancelled",
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "cohere-download-failed-preserves-recording-and-enables-retry",
+      "description": "Failed Cohere download preserves recording and enables retry without Whistle.",
+      "input": {
+        "savedChoice": null,
+        "cohereState": "downloadFailed",
+        "parakeetState": "notInstalled",
+        "savedTranscriptStyle": null,
+        "uiLocale": "it",
+        "previousTranscriptLanguage": null,
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": null,
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": false,
+        "effectiveTranscriptStyle": null,
+        "savedTranscriptStylePreserved": null,
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": true,
+        "noticeKey": "models.cohereNano.downloadFailed",
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "cohere-unavailable-preserves-recording-and-enables-retry",
+      "description": "Unavailable Cohere preserves the recording and enables retry without Whistle or unconsented download.",
+      "input": {
+        "savedChoice": null,
+        "cohereState": "unavailable",
+        "parakeetState": "notInstalled",
+        "savedTranscriptStyle": null,
+        "uiLocale": "es",
+        "previousTranscriptLanguage": null,
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": null,
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": false,
+        "effectiveTranscriptStyle": null,
+        "savedTranscriptStylePreserved": null,
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": true,
+        "noticeKey": "models.cohereNano.unavailable",
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "cohere-corrupt-re-download-without-app-reinstall-or-silent-switch",
+      "description": "Corrupt Cohere preserves recording and offers non-destructive re-download (never app reinstall or silent Parakeet switch).",
+      "input": {
+        "savedChoice": "cohere",
+        "cohereState": "corrupt",
+        "parakeetState": "ready",
+        "savedTranscriptStyle": "clean",
+        "uiLocale": "pt-BR",
+        "previousTranscriptLanguage": null,
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": null,
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": false,
+        "effectiveTranscriptStyle": null,
+        "savedTranscriptStylePreserved": "clean",
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": true,
+        "noticeKey": "models.cohereNano.corrupt",
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "explicit-parakeet-works-when-cohere-corrupt",
+      "description": "Explicitly chosen ready Parakeet still runs when Cohere is corrupt, while surfacing Cohere error.",
+      "input": {
+        "savedChoice": "parakeet",
+        "cohereState": "corrupt",
+        "parakeetState": "ready",
+        "savedTranscriptStyle": "verbatim",
+        "uiLocale": "pt-PT",
+        "previousTranscriptLanguage": null,
+        "queuedJobModel": null
+      },
+      "expected": {
+        "effectiveModel": "parakeet",
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": true,
+          "canDelete": false,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": false,
+        "effectiveTranscriptStyle": null,
+        "savedTranscriptStylePreserved": "verbatim",
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": false,
+        "noticeKey": "models.cohereNano.corrupt",
+        "queuedJobModelPreserved": null
+      }
+    },
+    {
+      "id": "queued-job-not-silently-reinterpreted",
+      "description": "Changing the selected model never silently reinterprets an already queued job.",
+      "input": {
+        "savedChoice": "cohere",
+        "cohereState": "ready",
+        "parakeetState": "ready",
+        "savedTranscriptStyle": "clean",
+        "uiLocale": "en",
+        "previousTranscriptLanguage": null,
+        "queuedJobModel": "parakeet"
+      },
+      "expected": {
+        "effectiveModel": "cohere",
+        "bundledSpeechWeights": false,
+        "cohereControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "parakeetControls": {
+          "canDownload": false,
+          "canDelete": true,
+          "requiresExplicitConsent": true
+        },
+        "transcriptStyleVisible": true,
+        "effectiveTranscriptStyle": "clean",
+        "savedTranscriptStylePreserved": "clean",
+        "autoRouted": false,
+        "whistleReferenced": false,
+        "reinstallAdvised": false,
+        "canRecordOfflineNow": true,
+        "recordingPreserved": true,
+        "retryEnabled": false,
+        "noticeKey": null,
+        "queuedJobModelPreserved": "parakeet"
+      }
+    }
+  ]
+}

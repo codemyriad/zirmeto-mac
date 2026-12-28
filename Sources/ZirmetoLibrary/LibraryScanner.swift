@@ -142,8 +142,6 @@ public struct LibraryScanner: Sendable {
         var titleCandidates: [String?] = [metadata?.title]
         var file: ZirmetoFile?
         var original: URL?
-        var embeddedNames: [String: String] = [:]
-        var embeddedSpeakers: [String: MeetingSummaryStore.EmbeddedSpeakerInfo] = [:]
         if received, let receivedMetadata = metadata?.received {
             do {
                 let url = try safeFile(receivedMetadata.originalName, in: folder); original = url; seen.insert(url)
@@ -164,8 +162,6 @@ public struct LibraryScanner: Sendable {
                     if file.state == .ok {
                         meeting.publicSummaryMarkdown = file.manifest?.summaryMarkdown
                         meeting.summaryMarkdown = file.manifest?.summaryMarkdown
-                        for speaker in file.manifest?.speakers ?? [] { embeddedNames[speaker.id] = speaker.label }
-                        embeddedSpeakers = MeetingSummaryStore.embeddedSpeakerInfo(from: file.manifest?.raw["x"]?["codemyriad.io"])
                         if metadata?.moments == nil,
                            let embeddedMoments = MeetingMoments.read(from: file.manifest?.raw["x"]?["codemyriad.io"]) {
                             meeting.moments = MeetingMoments.decodedMoments(from: embeddedMoments)
@@ -271,26 +267,30 @@ public struct LibraryScanner: Sendable {
         // producer order here; playback/listening indices sort their own timed projections.
         let sorted = words
         // D24: merges are applied once, here; the stored words keep their own speaker ids.
-        // Known ids (GNOME parity): meeting.json speakers, the received file's speakers, and the words'.
-        let known = Set((metadata?.speakers ?? []).map(\.id)).union(embeddedNames.keys).union(embeddedSpeakers.keys).union(sorted.map(\.speaker))
-        let merges: [SpeakerMerges.Entry]
-        if let localMerges = metadata?.speakerMerges {
-            merges = localMerges.map { SpeakerMerges.Entry(from: $0.from, into: $0.into) }
-        } else if received, file?.state == .ok,
-                  let imported = LibraryImport.importedSpeakerMerges(file?.manifest?.raw["x"]?["codemyriad.io"]) {
-            merges = imported.compactMap { entry in
-                guard let from = entry["from"] as? String, let into = entry["into"] as? String else { return nil }
-                return SpeakerMerges.Entry(from: from, into: into)
-            }
-        } else {
-            merges = []
+        let localMerges = metadata?.speakerMerges?.map { SpeakerMerges.Entry(from: $0.from, into: $0.into) }
+        let speakerOverrides = (metadata?.speakers ?? []).map {
+            SpeakerMerges.SpeakerOverride(
+                id: $0.id,
+                name: $0.name,
+                provenance: $0.provenance,
+                colourIndex: $0.colourIndex,
+                label: $0.label,
+                nameCleared: $0.nameCleared == true,
+                background: $0.background == true
+            )
         }
-        meeting.speakerMergeCount = merges.count
-        meeting.mergedInto = SpeakerMerges.resolve(merges, known: known)
-        let resolved = SpeakerMerges.apply(sorted, meeting.mergedInto)
+        let projection = SpeakerMerges.project(
+            words: sorted,
+            localMerges: localMerges,
+            isReceived: received,
+            embeddedFile: file,
+            overrides: speakerOverrides
+        )
+        meeting.speakerMergeCount = projection.mergeCount
+        meeting.mergedInto = projection.mergedInto
         meeting.writtenTranscriptItems = sorted
-        meeting.transcriptItems = resolved
-        meeting.retainedAudioDoneMs = resolved.reduce(Int64(0)) { max($0, $1.endMs) }
+        meeting.transcriptItems = projection.resolvedWords
+        meeting.retainedAudioDoneMs = projection.resolvedWords.reduce(Int64(0)) { max($0, $1.endMs) }
         if meeting.state.transcript != .done,
            let cacheURL = try? safeFile(".recognition-cache.json", in: folder) {
             seen.insert(cacheURL)
@@ -300,39 +300,9 @@ public struct LibraryScanner: Sendable {
                 }) ?? false
             }
         }
-        // R3 first-speaking roster and stored pull-quote selection keep their chronological
-        // semantics. D84 display grouping consumes canonical word order instead.
-        // HARMONY 10.11 / L-41: colourIndex is fixed at first speech in unmerged transcript
-        // order and never shifts when speakers are named, cleared, or merged.
-        let unmergedChronological = sorted.enumerated().sorted { $0.element.startMs == $1.element.startMs ? $0.offset < $1.offset : $0.element.startMs < $1.element.startMs }.map(\.element)
-        var firstSpeechColourIndex: [String: Int] = [:]
-        for word in unmergedChronological where firstSpeechColourIndex[word.speaker] == nil {
-            firstSpeechColourIndex[word.speaker] = firstSpeechColourIndex.count
-        }
-        let chronological = resolved.enumerated().sorted { $0.element.startMs == $1.element.startMs ? $0.offset < $1.offset : $0.element.startMs < $1.element.startMs }.map(\.element)
-        var ids: [String] = []
-        for word in chronological where !ids.contains(word.speaker) { ids.append(word.speaker) }
-        let overrides = Dictionary(uniqueKeysWithValues: (metadata?.speakers ?? []).map { ($0.id, $0) })
-        meeting.speakers = ids.enumerated().map { index, id in
-            let override = overrides[id]
-            return MeetingSummaryStore.resolveSpeaker(
-                id: id,
-                speakingOrder: index,
-                defaultColourIndex: firstSpeechColourIndex[id] ?? index,
-                isReceived: received,
-                manifestLabel: embeddedNames[id],
-                embeddedInfo: embeddedSpeakers[id],
-                hasOverride: override != nil,
-                overrideName: override?.name,
-                overrideProvenance: override?.provenance,
-                overrideColourIndex: override?.colourIndex,
-                overrideLabel: override?.label,
-                overrideNameCleared: override?.nameCleared == true,
-                overrideBackground: override?.background == true
-            )
-        }
+        meeting.speakers = projection.speakers
         if [.done, .queued, .running].contains(meeting.state.transcript) || meeting.transcriptPaused, !words.isEmpty {
-            meeting.quote = normalizedOverride(metadata?.quoteOverride) ?? defaultQuote(chronological)
+            meeting.quote = normalizedOverride(metadata?.quoteOverride) ?? defaultQuote(projection.chronologicalWords)
         }
         // D123: resolve private summary from meeting.json (or embedded x["codemyriad.io"] for
         // received files before local write, unless explicitly removed locally) and show it ONLY
