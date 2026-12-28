@@ -288,7 +288,12 @@ import Observation
         let progressGate = fixtureOnProgressGate
         #endif
 
+        let powerLease = PowerActivityGuard.shared.acquire(reason: "Zirmeto bulk ZIP export")
         task = Task {
+            defer {
+                powerLease.release()
+                task = nil
+            }
             do {
                 let work = Task.detached(priority: .userInitiated) { [file, coalescer] () throws -> Int in
                     defer { withExtendedLifetime(file) {} }
@@ -348,7 +353,6 @@ import Observation
                 if runToken == token { progress = nil }
                 if !closing { NSApp.presentError(error) }
             }
-            task = nil
         }
     }
 }

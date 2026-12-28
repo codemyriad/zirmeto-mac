@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import Observation
+import ZirmetoLibrary
 
 /// Per-meeting summary run state machine with per-run identity gating.
 ///
@@ -58,9 +59,14 @@ public final class MeetingSummaryRunController {
     @ObservationIgnored private var readyCacheByMeeting: [UUID: ReadyCacheState] = [:]
     @ObservationIgnored private let ownership = RunOwnershipTable()
     @ObservationIgnored private let onPhaseChange: ((UUID, MeetingSummaryPhase) -> Void)?
+    @ObservationIgnored private let powerGuard: PowerActivityGuard
 
-    public init(onPhaseChange: ((UUID, MeetingSummaryPhase) -> Void)? = nil) {
+    public init(
+        onPhaseChange: ((UUID, MeetingSummaryPhase) -> Void)? = nil,
+        powerGuard: PowerActivityGuard = .shared
+    ) {
         self.onPhaseChange = onPhaseChange
+        self.powerGuard = powerGuard
     }
 
     public func phase(
@@ -206,8 +212,10 @@ public final class MeetingSummaryRunController {
         let runID = UUID()
         ownership.set(runID, for: meetingID)
         setPhase(initialPhase, for: meetingID)
+        let powerLease = powerGuard.acquire(reason: "Zirmeto local summarization")
 
         let task = Task { @MainActor [weak self] in
+            defer { powerLease.release() }
             await work(runID)
             if let self, self.activeRuns[meetingID]?.runID == runID {
                 self.ownership.clear(for: meetingID, matching: runID)
