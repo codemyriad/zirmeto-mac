@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Zirmeto 1.0.1</title><style>
+:root { color-scheme: light dark; font:16px -apple-system,BlinkMacSystemFont,sans-serif; }
+body { margin:0; padding:32px; background:#f5f4f0; color:#253638; }
+main { max-width:640px; margin:auto; padding:36px; border-radius:16px; background:#fff; }
+h1 { margin:0 0 6px; font-size:26px; letter-spacing:-.5px; }
+.date { margin:0 0 24px; font-size:14px; opacity:.7; }
+p,li { line-height:1.6; } ul { padding-left:22px; } li+li { margin-top:12px; }
+@media(prefers-color-scheme:dark) { body { background:#1e2526; color:#e9efed; } main { background:#293334; } }
+@media(max-width:480px) { body { padding:16px; } main { padding:24px; } }
+</style></head>
+<body><main><h1>Zirmeto 1.0.1</h1>
+<p class="date">2026-12-28</p>
+<p>Zirmeto 1.0.1 introduces the Zirmeto identity, a unified meeting screen, on-device summaries and titles, and faster post-recording transcription. Your recordings, transcripts, and summaries stay on your Mac.</p>
+<h2>Highlights</h2><ul>
+<li><strong>Zirmeto identity:</strong> Look for the new Zirmeto name and pinecone icon in the Dock, Finder, and browser companion.</li>
+<li><strong>Unified meeting screen:</strong> Active recordings now open in the same full-page meeting view as finished meetings, so you can read, search, and mark moments while recording without the page resetting when you press Stop.</li>
+<li><strong>Streamlined two-model transcription &amp; style choice:</strong> Cohere Transcribe 2 Nano is now the default transcription model alongside Parakeet Ultra, with Clean and Verbatim transcript style options in Settings › Transcription.</li>
+<li><strong>Local summaries and progressive titles:</strong> Generate on-device meeting summaries and automatic titles right on your Mac, then read or copy the summary directly above the transcript.</li>
+</ul>
+<h2>Before you update</h2><ul>
+<li>Install Zirmeto 1.0.1 manually as a fresh application. Preferences reset on first launch, and transcription or summary models need to be downloaded again in Settings.</li>
+<li>If you use a custom Library folder, choose it again in Library settings when prompted for access. Saved voices copy automatically into an empty store.</li>
+</ul>
+<h2>Improvements</h2><ul>
+<li><strong>Faster transcription after Stop:</strong> Reusing completed live-transcript work, seeded remaining-time estimates, and wider speaker-separation windows shorten the wait after you finish recording.</li>
+<li><strong>Stays awake while finishing:</strong> Zirmeto prevents idle sleep and background throttling during active transcription, summarization, and export so long jobs finish without interruption.</li>
+<li><strong>Consistent speaker merges:</strong> Merging or undoing speakers stays consistent across the Library, meeting view, search, and exported transcripts.</li>
+</ul>
+<h2>Fixes</h2><ul>
+<li>Improved live transcript recovery, word timing accuracy (including mixed-language Mandarin speech), and inline handling of brief acknowledgements.</li>
+<li>Smoother scrolling in long transcripts and the Library sidebar, plus portable meeting exports that stay readable across Zirmeto apps.</li>
+</ul></main></body></html>
