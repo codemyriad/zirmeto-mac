@@ -55,15 +55,18 @@ before reading credentials or building. It signs those HTML bytes for Sparkle;
 never pass the developer changelog. Stable publication still needs Silvio’s
 approval. The writing method follows [gocassini’s two-reader approach](https://github.com/codemyriad/gocassini/pull/420).
 
-## Stable 0.1.3 handoff
+## Stable 1.0.1 handoff
 
-The curated source for the next stable release is
-[`Distribution/release-notes/0.1.3.html`](../Distribution/release-notes/0.1.3.html),
-covering changes since `v0.1.2`. The development marketing version is `0.1.3`;
+The curated source for the `1.0.1` stable release (dated `2026-12-28`) is
+[`Distribution/release-notes/1.0.1.html`](../Distribution/release-notes/1.0.1.html),
+covering changes since `v0.1.3`. The development marketing version is `1.0.1`;
 `scripts/release.py` overrides both version fields from its required `--version`
-and `--build` arguments. The coordinator must use `--version 0.1.3`, a build
-number higher than the deployed appcast, and
-`--release-notes Distribution/release-notes/0.1.3.html` on `drmeyers` after this
+and `--build` arguments. The coordinator must use `--version 1.0.1`, a build
+number at least `16` (`FIRST_ZIRMETO_BUILD`) and higher than the deployed
+appcast, `--base-url https://zirmeto.talk/download/mac`, and
+`--release-notes Distribution/release-notes/1.0.1.html` on `drmeyers` after this
 preparation merges green. Build-number selection, signing, notarization,
-clean-VM QA, tagging and publication remain with the coordinator. Preparing
-these sources does not publish a release or change the deployed feed.
+clean-VM QA, tagging (`v1.0.1`), R2/appcast publication via
+`scripts/publish-release.py`, and GitHub Release publication remain with the
+coordinator. Preparing these sources does not publish a release or change the
+deployed feed.
