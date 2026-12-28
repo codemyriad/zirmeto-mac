@@ -156,4 +156,145 @@ struct D70SpeakerMergesTests {
         let meeting = try read(fixture)
         #expect(meeting.speakers.map(\.displayName) == ["Me","Carla R."])
     }
+
+    // MARK: unified embedded-merge projection, undo-merge, and summary digest parity
+
+    private func portableFileWithEmbeddedMerge(untrusted: Bool = false) throws -> (root: URL, fileURL: URL, file: ZirmetoFile) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("D1708EmbeddedMerges-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let repo = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let base = try Data(contentsOf: repo.appendingPathComponent("Tests/ZirmetoKitTests/Conformance/opus/001-minimal-v1.opus"))
+        let parsed = try ZirmetoReader.read(base)
+        var manifest = try #require(parsed.manifest?.raw)
+        if untrusted {
+            let integrity = try #require(manifest["integrity"]).setting("matchPolicy", to: .string("future-policy"))
+            manifest = try manifest.setting("integrity", to: integrity)
+        }
+        manifest = try manifest.setting("speakers", to: .array([
+            .object([("id", .string("spk-1")), ("label", .string("Alice"))]),
+            .object([("id", .string("spk-2")), ("label", .string("Bob"))]),
+            .object([("id", .string("spk-3")), ("label", .string("Carol"))]),
+        ]))
+        manifest = try manifest.setting("x", to: .object([
+            ("codemyriad.io", .object([
+                ("schema", .number("1")),
+                ("meeting", .object([
+                    ("speakers", .array([
+                        .object([("id", .string("spk-1")), ("name", .string("Alice")), ("provenance", .string("user")), ("colourIndex", .number("0"))]),
+                        .object([("id", .string("spk-2")), ("name", .string("Bob")), ("provenance", .string("user")), ("colourIndex", .number("1"))]),
+                        .object([("id", .string("spk-3")), ("name", .string("Carol")), ("provenance", .string("user")), ("colourIndex", .number("2"))]),
+                    ])),
+                    ("speakerMerges", .array([
+                        .object([("from", .string("spk-2")), ("into", .string("spk-1"))]),
+                    ])),
+                ])),
+            ])),
+        ]))
+        let body = Data("""
+        {"language":"en","items":[
+          {"speaker":"spk-1","startMs":0,"endMs":400,"text":"Hello"},
+          {"speaker":"spk-2","startMs":500,"endMs":900,"text":"world"},
+          {"speaker":"spk-3","startMs":1000,"endMs":1400,"text":"today"}
+        ]}
+        """.utf8)
+        let tags = try PortableMeetingTags.make(manifest: manifest, transcript: body, wordCount: 3)
+        let fileURL = root.appendingPathComponent("EmbeddedMerge.opus")
+        _ = try OpusStreamFile.rewrite(base, tags: tags, to: fileURL)
+        let file = try ZirmetoReader.read(contentsOf: fileURL)
+        return (root, fileURL, file)
+    }
+
+    @Test func embeddedMergesProjectIdenticallyAcrossExternalScannerSummaryStoreAndUndo() throws {
+        let (root, fileURL, file) = try portableFileWithEmbeddedMerge()
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(file.state == .ok)
+
+        // 1. Direct external open projects embedded merges and unmerged colour indices.
+        let external = MeetingPresentation.external(file, url: fileURL)
+        #expect(external.speakerMergeCount == 1)
+        #expect(external.mergedInto == ["spk-2": "spk-1"])
+        #expect(external.speakers.map(\.id) == ["spk-1", "spk-3"])
+        #expect(external.speakers.map(\.displayName) == ["Alice", "Carol"])
+        #expect(external.speakers.map(\.colourIndex) == [0, 2])
+        let externalDigest = try #require(MeetingSummaryStore.transcriptDigest(for: external))
+
+        // 2. Imported meeting whose meeting.json omits `speakerMerges` (upgraded import)
+        //    projects identically through LibraryScanner and under-lock MeetingSummaryStore.
+        let library = root.appendingPathComponent("Library")
+        let imported = try LibraryImport.copy(fileURL, into: library)
+        try MeetingMetadataWriter(directory: imported.folder, id: imported.id).transaction { doc in
+            doc.removeValue(forKey: "speakerMerges")
+        }
+        let upgraded = try #require(LibraryScanner(root: library).meeting(at: imported.folder))
+        #expect(upgraded.speakerMergeCount == 1)
+        #expect(upgraded.mergedInto == ["spk-2": "spk-1"])
+        #expect(upgraded.speakers.map(\.id) == ["spk-1", "spk-3"])
+        #expect(upgraded.speakers.map(\.displayName) == ["Alice", "Carol"])
+        #expect(upgraded.speakers.map(\.colourIndex) == [0, 2])
+        let upgradedDigest = try #require(MeetingSummaryStore.transcriptDigest(for: upgraded))
+        #expect(upgradedDigest == externalDigest)
+
+        let mergedSummary = MeetingSummaryRecord(
+            markdown: "# Summary\n\n## Overview\nMerged Alice and Carol.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "a", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-28T10:00:00Z",
+            transcriptDigest: upgradedDigest
+        )
+        let saveMerged = try MeetingSummaryStore.save(mergedSummary, for: upgraded)
+        #expect(saveMerged.saved == true)
+        #expect(try #require(LibraryScanner(root: library).meeting(at: imported.folder)).summaryRecord == mergedSummary)
+
+        // 3. Undo merge seeds from trusted embedded history, persists explicit `[]`,
+        //    and causes both LibraryScanner and MeetingSummaryStore to project the unmerged roster.
+        try SpeakerEdits.apply(.undoMerge, to: upgraded, roots: [library])
+        let rawAfterUndo = try JSONParser.parse(Data(contentsOf: imported.folder.appendingPathComponent("meeting.json")))
+        #expect(rawAfterUndo["speakerMerges"]?.array == [])
+
+        let afterUndo = try #require(LibraryScanner(root: library).meeting(at: imported.folder))
+        #expect(afterUndo.speakerMergeCount == 0)
+        #expect(afterUndo.mergedInto.isEmpty)
+        #expect(afterUndo.speakers.map(\.id) == ["spk-1", "spk-2", "spk-3"])
+        #expect(afterUndo.speakers.map(\.displayName) == ["Alice", "Bob", "Carol"])
+        #expect(afterUndo.speakers.map(\.colourIndex) == [0, 1, 2])
+        #expect(afterUndo.summaryRecord == nil, "stale merged summary must not match unmerged digest")
+
+        let unmergedDigest = try #require(MeetingSummaryStore.transcriptDigest(for: afterUndo))
+        #expect(unmergedDigest != upgradedDigest)
+
+        // Under-lock save rejects stale merged digest and accepts unmerged digest.
+        let staleSave = try MeetingSummaryStore.save(mergedSummary, for: afterUndo)
+        #expect(staleSave.saved == false)
+
+        let unmergedSummary = MeetingSummaryRecord(
+            markdown: "# Summary\n\n## Overview\nUnmerged Alice, Bob, and Carol.",
+            modelId: "gemma-4-e4b-it-q4_k_m@" + String(repeating: "b", count: 64),
+            promptVersion: "strict-v3-act",
+            generatedAtUtc: "2026-12-28T10:05:00Z",
+            transcriptDigest: unmergedDigest
+        )
+        let saveUnmerged = try MeetingSummaryStore.save(unmergedSummary, for: afterUndo)
+        #expect(saveUnmerged.saved == true)
+        #expect(try #require(LibraryScanner(root: library).meeting(at: imported.folder)).summaryRecord == unmergedSummary)
+    }
+
+    @Test func untrustedEmbeddedFileDoesNotSupplySpeakerMerges() throws {
+        let (root, _, file) = try portableFileWithEmbeddedMerge(untrusted: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(file.state == .unverified)
+
+        let words = [
+            LibraryTranscriptItem(speaker: "spk-1", startMs: 0, endMs: 400, text: "Hello"),
+            LibraryTranscriptItem(speaker: "spk-2", startMs: 500, endMs: 900, text: "world"),
+        ]
+        #expect(SpeakerMerges.effectiveEntries(local: nil, trustedEmbeddedFile: file).isEmpty)
+        #expect(SpeakerMerges.effectiveMergeDictionaries(document: [:], trustedEmbeddedFile: file).isEmpty)
+        let projection = SpeakerMerges.project(words: words, localMerges: nil, isReceived: true, embeddedFile: file)
+        #expect(projection.mergeCount == 0)
+        #expect(projection.mergedInto.isEmpty)
+        #expect(projection.speakers.map(\.id) == ["spk-1", "spk-2"])
+    }
 }

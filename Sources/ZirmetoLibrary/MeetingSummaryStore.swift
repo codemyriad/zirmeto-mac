@@ -576,8 +576,6 @@ public enum MeetingSummaryStore {
         let receivedDict = document["received"] as? [String: Any]
         let isReceived = receivedDict != nil
         let summaryRemovedLocally = (receivedDict?[Self.localSummaryRemovedKey] as? Bool) == true
-        var embeddedNames: [String: String] = [:]
-        var embeddedSpeakers: [String: EmbeddedSpeakerInfo] = [:]
         var effectiveEmbeddedSummary: MeetingSummaryRecord?
         var words: [LibraryTranscriptItem] = []
         var sidecarDigest: Data?
@@ -595,15 +593,8 @@ public enum MeetingSummaryStore {
                 return nil
             }
             receivedFile = file
-            if file.state == .ok {
-                for speaker in file.manifest?.speakers ?? [] {
-                    embeddedNames[speaker.id] = speaker.label
-                }
-                let xCodemyriad = file.manifest?.raw["x"]?["codemyriad.io"]
-                embeddedSpeakers = embeddedSpeakerInfo(from: xCodemyriad)
-                if !summaryRemovedLocally {
-                    effectiveEmbeddedSummary = Self.read(from: xCodemyriad)
-                }
+            if file.state == .ok, !summaryRemovedLocally {
+                effectiveEmbeddedSummary = Self.read(from: file.manifest?.raw["x"]?["codemyriad.io"])
             }
         }
 
@@ -650,64 +641,17 @@ public enum MeetingSummaryStore {
 
         guard !words.isEmpty else { return nil }
 
-        // Resolve speaker merges and speaker display names identically to LibraryScanner.
         let speakerDicts = document["speakers"] as? [[String: Any]] ?? []
-        let mergeDicts: [[String: Any]]
-        if document["speakerMerges"] != nil {
-            mergeDicts = document["speakerMerges"] as? [[String: Any]] ?? []
-        } else if isReceived, let file = receivedFile, file.state == .ok,
-                  let imported = LibraryImport.importedSpeakerMerges(file.manifest?.raw["x"]?["codemyriad.io"]) {
-            mergeDicts = imported
-        } else {
-            mergeDicts = []
-        }
-        let merges = mergeDicts.compactMap { entry -> SpeakerMerges.Entry? in
-            guard let from = entry["from"] as? String, let into = entry["into"] as? String else { return nil }
-            return SpeakerMerges.Entry(from: from, into: into)
-        }
-        let known = Set(speakerDicts.compactMap { $0["id"] as? String })
-            .union(embeddedNames.keys)
-            .union(embeddedSpeakers.keys)
-            .union(words.map(\.speaker))
-        let mergedInto = SpeakerMerges.resolve(merges, known: known)
-        let resolvedWords = SpeakerMerges.apply(words, mergedInto)
-
-        let unmergedChronological = words.enumerated().sorted {
-            $0.element.startMs == $1.element.startMs ? $0.offset < $1.offset : $0.element.startMs < $1.element.startMs
-        }.map(\.element)
-        var firstSpeechColourIndex: [String: Int] = [:]
-        for word in unmergedChronological where firstSpeechColourIndex[word.speaker] == nil {
-            firstSpeechColourIndex[word.speaker] = firstSpeechColourIndex.count
-        }
-        let chronological = resolvedWords.enumerated().sorted {
-            $0.element.startMs == $1.element.startMs ? $0.offset < $1.offset : $0.element.startMs < $1.element.startMs
-        }.map(\.element)
-        var ids: [String] = []
-        for word in chronological where !ids.contains(word.speaker) {
-            ids.append(word.speaker)
-        }
-        var overrides: [String: [String: Any]] = [:]
-        for entry in speakerDicts {
-            if let id = entry["id"] as? String { overrides[id] = entry }
-        }
-        let speakers: [MeetingSpeaker] = ids.enumerated().map { index, speakerID in
-            let override = overrides[speakerID]
-            return resolveSpeaker(
-                id: speakerID,
-                speakingOrder: index,
-                defaultColourIndex: firstSpeechColourIndex[speakerID] ?? index,
-                isReceived: isReceived,
-                manifestLabel: embeddedNames[speakerID],
-                embeddedInfo: embeddedSpeakers[speakerID],
-                hasOverride: override != nil,
-                overrideName: override?["name"] as? String,
-                overrideProvenance: (override?["provenance"] as? String).flatMap(NameProvenance.init(rawValue:)),
-                overrideColourIndex: (override?["colourIndex"] as? NSNumber)?.intValue,
-                overrideLabel: override?["label"] as? String,
-                overrideNameCleared: (override?["nameCleared"] as? Bool) == true,
-                overrideBackground: (override?["background"] as? Bool) == true
-            )
-        }
+        let projection = SpeakerMerges.project(
+            words: words,
+            localMerges: SpeakerMerges.localEntries(in: document),
+            isReceived: isReceived,
+            embeddedFile: receivedFile,
+            overrides: speakerDicts.compactMap(SpeakerMerges.SpeakerOverride.init(dictionary:))
+        )
+        let mergedInto = projection.mergedInto
+        let resolvedWords = projection.resolvedWords
+        let speakers = projection.speakers
 
         let backgroundIDs = Set(speakers.filter(\.background).map(\.id))
         let gaps = SpeakerMerges.gaps(

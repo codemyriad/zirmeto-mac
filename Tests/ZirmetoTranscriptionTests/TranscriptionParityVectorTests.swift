@@ -55,7 +55,7 @@ struct TranscriptionParityVectorTests {
         let dir = try Self.parityDirectory()
         let pin = try JSONDecoder().decode(UpstreamPin.self, from: Data(contentsOf: dir.appendingPathComponent("UPSTREAM.json")))
         #expect(pin.repository == "codemyriad/cassini-ux")
-        #expect(pin.commit == "45b5447b1305f7ff95e815d641eb8743a5a83745")
+        #expect(pin.commit == "38bd5e19cd6ec7aec1cbb158b3e1095eae0bf033")
         #expect(pin.path == "vectors/transcription-parity")
 
         for (rel, expectedHash) in pin.files {
@@ -72,7 +72,7 @@ struct TranscriptionParityVectorTests {
             #expect(try Self.sha256(dir.appendingPathComponent(rel)) == expected, "SHA256SUMS mismatch for \(rel)")
             verifiedCount += 1
         }
-        #expect(verifiedCount == 5)
+        #expect(verifiedCount == 6)
     }
 
     // MARK: - Stage 1.4 (D56) & Stage 2.3 (SpeechGate)
