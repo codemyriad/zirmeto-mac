@@ -773,7 +773,9 @@ private final class OffMainModelBox: @unchecked Sendable {
         attemptTracker.beginAttempt(path: nextPath, hasPartialProgress: meeting.hasPartialTranscriptProgress)
         queuedFolders.remove(nextPath)
         prepared.remove(nextPath); automaticPending.remove(nextPath); explicitRetries.remove(nextPath)
+        let powerLease = PowerActivityGuard.shared.acquire(reason: "Zirmeto transcription")
         task = Task {
+            defer { powerLease.release() }
             var completedSuccessfully = false
             var retryDeferred = false
             var alreadySettled = false

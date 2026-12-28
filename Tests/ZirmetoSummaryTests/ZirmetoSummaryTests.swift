@@ -1251,4 +1251,163 @@ extension ZirmetoSummaryTests {
         XCTAssertEqual(counter.count, 6)
         XCTAssertTrue(counter.allOffMain)
     }
+
+    @MainActor
+    func testRunControllerBalancesPowerActivityGuardAcrossCompleteCancelFailAndOverlap() async {
+        let backend = FakeSummaryPowerBackend()
+        let powerGuard = PowerActivityGuard(backend: backend)
+        let controller = MeetingSummaryRunController(powerGuard: powerGuard)
+        let digest = String(repeating: "b", count: 64)
+        let existing = PersistedMeetingSummary(
+            markdown: "# Summary\n\nExisting.",
+            modelId: "m1",
+            generatedAtUtc: "2026-12-28T09:00:00Z",
+            transcriptDigest: digest
+        )
+
+        // 1. Rejected run (regenerate: false with existing summary) must not acquire a lease.
+        let rejectedID = UUID()
+        let rejected = controller.startRun(
+            meetingID: rejectedID,
+            existingSummary: existing,
+            regenerate: false
+        ) { _ in }
+        XCTAssertNil(rejected)
+        XCTAssertFalse(powerGuard.isHeld)
+        XCTAssertEqual(backend.counts.begins, 0)
+        XCTAssertEqual(backend.counts.ends, 0)
+
+        // 2. Normal completion acquires and releases cleanly.
+        let completedID = UUID()
+        let (enteredComplete, enteredCompleteCont) = AsyncStream<Void>.makeStream()
+        let (releaseComplete, releaseCompleteCont) = AsyncStream<Void>.makeStream()
+        let completedTask = controller.startRun(
+            meetingID: completedID,
+            existingSummary: nil,
+            regenerate: false
+        ) { runID in
+            enteredCompleteCont.yield(())
+            enteredCompleteCont.finish()
+            var waitIter = releaseComplete.makeAsyncIterator()
+            _ = await waitIter.next()
+            controller.updatePhase(.ready(existing), for: completedID, runID: runID)
+        }
+        XCTAssertNotNil(completedTask)
+        var completeIter = enteredComplete.makeAsyncIterator()
+        _ = await completeIter.next()
+        XCTAssertTrue(powerGuard.isHeld)
+        XCTAssertEqual(backend.counts.begins, 1)
+        XCTAssertEqual(backend.counts.ends, 0)
+
+        releaseCompleteCont.yield(())
+        releaseCompleteCont.finish()
+        await completedTask?.value
+        XCTAssertFalse(powerGuard.isHeld)
+        XCTAssertEqual(backend.counts.begins, 1)
+        XCTAssertEqual(backend.counts.ends, 1)
+
+        // 3. Cancellation releases the lease once the cancelled run unwinds.
+        let cancelledID = UUID()
+        let (enteredCancel, enteredCancelCont) = AsyncStream<Void>.makeStream()
+        let cancelledTask = controller.startRun(
+            meetingID: cancelledID,
+            existingSummary: nil,
+            regenerate: false
+        ) { runID in
+            enteredCancelCont.yield(())
+            enteredCancelCont.finish()
+            while !Task.isCancelled {
+                await Task.yield()
+            }
+            controller.handleCancellation(meetingID: cancelledID, runID: runID)
+        }
+        var cancelIter = enteredCancel.makeAsyncIterator()
+        _ = await cancelIter.next()
+        XCTAssertTrue(powerGuard.isHeld)
+        controller.cancel(meetingID: cancelledID)
+        await cancelledTask?.value
+        XCTAssertFalse(powerGuard.isHeld)
+        XCTAssertEqual(backend.counts.begins, 2)
+        XCTAssertEqual(backend.counts.ends, 2)
+
+        // 4. Failure releases the lease cleanly.
+        let failedID = UUID()
+        let failedTask = controller.startRun(
+            meetingID: failedID,
+            existingSummary: nil,
+            regenerate: false
+        ) { runID in
+            controller.handleFailure("synthetic failure", for: failedID, runID: runID)
+        }
+        await failedTask?.value
+        XCTAssertFalse(powerGuard.isHeld)
+        XCTAssertEqual(backend.counts.begins, 3)
+        XCTAssertEqual(backend.counts.ends, 3)
+
+        // 5. Two overlapping runs share one underlying system assertion until both complete.
+        let firstID = UUID()
+        let secondID = UUID()
+        let (releaseFirst, releaseFirstCont) = AsyncStream<Void>.makeStream()
+        let (releaseSecond, releaseSecondCont) = AsyncStream<Void>.makeStream()
+
+        let firstTask = controller.startRun(
+            meetingID: firstID,
+            existingSummary: nil,
+            regenerate: false
+        ) { _ in
+            var iter = releaseFirst.makeAsyncIterator()
+            _ = await iter.next()
+        }
+        let secondTask = controller.startRun(
+            meetingID: secondID,
+            existingSummary: nil,
+            regenerate: false
+        ) { _ in
+            var iter = releaseSecond.makeAsyncIterator()
+            _ = await iter.next()
+        }
+        XCTAssertTrue(powerGuard.isHeld)
+        XCTAssertEqual(powerGuard.activeCount, 2)
+        XCTAssertEqual(backend.counts.begins, 4)
+        XCTAssertEqual(backend.counts.ends, 3)
+
+        releaseFirstCont.yield(())
+        releaseFirstCont.finish()
+        await firstTask?.value
+        XCTAssertTrue(powerGuard.isHeld)
+        XCTAssertEqual(powerGuard.activeCount, 1)
+        XCTAssertEqual(backend.counts.ends, 3)
+
+        releaseSecondCont.yield(())
+        releaseSecondCont.finish()
+        await secondTask?.value
+        XCTAssertFalse(powerGuard.isHeld)
+        XCTAssertEqual(powerGuard.activeCount, 0)
+        XCTAssertEqual(backend.counts.begins, 4)
+        XCTAssertEqual(backend.counts.ends, 4)
+    }
+}
+
+private final class FakeSummaryPowerBackend: PowerActivityBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    private(set) var begins = 0
+    private(set) var ends = 0
+
+    var counts: (begins: Int, ends: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (begins, ends)
+    }
+
+    func begin(reason: String) -> PowerActivityToken? {
+        lock.lock()
+        begins += 1
+        lock.unlock()
+        return PowerActivityToken { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            self.ends += 1
+            self.lock.unlock()
+        }
+    }
 }

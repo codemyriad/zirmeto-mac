@@ -19,7 +19,7 @@ args.output.parent.mkdir(parents=True,exist_ok=True)
 args.output.with_suffix('.stderr.txt').write_text(result.stderr)
 assert result.returncode == 0,(result.returncode,result.stdout,result.stderr)
 report = json.loads(result.stdout)
-assert set(report) == {'sealedBundledOpus','sandboxExport','emptyWordsReadyToWriteDown','notesRoundTrip','opusDigestPreserved'}
+assert set(report) == {'sealedBundledOpus','sandboxExport','emptyWordsReadyToWriteDown','notesRoundTrip','opusDigestPreserved','bulkZipFailureReleasesPowerLeaseBeforeError'}
 assert all(value is True for value in report.values()),report
 args.output.write_text(json.dumps(report,indent=2)+'\n')
 print('PASS sealed sandbox app: PCM export, save, import, notes and packet-preserving re-export')

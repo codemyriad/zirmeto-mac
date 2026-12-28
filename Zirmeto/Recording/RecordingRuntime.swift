@@ -2,24 +2,47 @@
 import AppKit
 import SwiftUI
 import Carbon
-import IOKit.pwr_mgt
 import Observation
+import ZirmetoLibrary
 
 @MainActor @Observable final class RecordingPower {
     private(set) var held = false
-    @ObservationIgnored private var assertion: IOPMAssertionID = 0
-    func setRecording(_ active: Bool) {
-        guard active != held else { return }
-        if active {
-            let status = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
-                IOPMAssertionLevel(kIOPMAssertionLevelOn), "Zirmeto recording" as CFString, &assertion)
-            held = status == kIOReturnSuccess
-        } else {
-            if assertion != 0 { IOPMAssertionRelease(assertion) }
-            assertion = 0; held = false
+    @ObservationIgnored private let powerGuard: PowerActivityGuard
+    @ObservationIgnored private var recordingLease: PowerActivityGuard.Lease?
+    @ObservationIgnored private var observerID: UUID?
+
+    init(powerGuard: PowerActivityGuard = .shared) {
+        self.powerGuard = powerGuard
+        self.held = powerGuard.isHeld
+        self.observerID = powerGuard.addObserver { [weak self] _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.syncHeld() }
+            } else {
+                Task { @MainActor [weak self] in self?.syncHeld() }
+            }
         }
     }
-    deinit { if assertion != 0 { IOPMAssertionRelease(assertion) } }
+
+    private func syncHeld() {
+        let next = powerGuard.isHeld
+        if held != next { held = next }
+    }
+
+    func setRecording(_ active: Bool) {
+        if active {
+            guard recordingLease == nil else { return }
+            recordingLease = powerGuard.acquire(reason: "Zirmeto recording")
+        } else {
+            recordingLease?.release()
+            recordingLease = nil
+        }
+        syncHeld()
+    }
+
+    deinit {
+        if let observerID { powerGuard.removeObserver(observerID) }
+        recordingLease?.release()
+    }
 }
 
 private let recordingHotKeySignature: OSType = 0x43415353

@@ -51,6 +51,7 @@ import Observation
     @ObservationIgnored private var runToken: UInt64 = 0
     #if DEBUG
     @ObservationIgnored var fixtureOnProgressGate: (@Sendable (Int, Int) -> Void)?
+    @ObservationIgnored var fixtureOnPresentError: (@MainActor (Error) -> Void)?
     #endif
 
     private func refreshBusy() {
@@ -269,6 +270,16 @@ import Observation
         }
     }
 
+    private func presentExportError(_ error: Error) {
+        #if DEBUG
+        if let fixtureOnPresentError {
+            fixtureOnPresentError(error)
+            return
+        }
+        #endif
+        NSApp.presentError(error)
+    }
+
     private func startExport(_ meetings: [LibraryMeeting], file: FileAccessLease) {
         guard task == nil, !closing else { return }
         MeetingExportCoordinator.shared.clearReceiptIfAny()
@@ -288,7 +299,12 @@ import Observation
         let progressGate = fixtureOnProgressGate
         #endif
 
+        let powerLease = PowerActivityGuard.shared.acquire(reason: "Zirmeto bulk ZIP export")
         task = Task {
+            defer {
+                powerLease.release()
+                task = nil
+            }
             do {
                 let work = Task.detached(priority: .userInitiated) { [file, coalescer] () throws -> Int in
                     defer { withExtendedLifetime(file) {} }
@@ -346,9 +362,11 @@ import Observation
                 if runToken == token { progress = nil }
             } catch {
                 if runToken == token { progress = nil }
-                if !closing { NSApp.presentError(error) }
+                // Release the sleep assertion before AppKit's synchronous modal alert so
+                // an unattended overnight export failure cannot keep the Mac awake.
+                powerLease.release()
+                if !closing { presentExportError(error) }
             }
-            task = nil
         }
     }
 }
