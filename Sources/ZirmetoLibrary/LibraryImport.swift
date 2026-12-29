@@ -186,44 +186,46 @@ public enum LibraryImport {
     public final class BatchSession: @unchecked Sendable {
         public let root: URL
         public let additionalRoots: [URL]
-        private let primaryScanner: LibraryScanner
-        private var additionalScanners: [URL: LibraryScanner] = [:]
-        private var knownByDigest: [String: LibraryMeeting]?
+        private enum Known {
+            /// Only its meeting.json has been read.
+            case folders([URL], LibraryScanner)
+            case meeting(LibraryMeeting)
+        }
+        private var knownByDigest: [String: Known]?
 
         public init(root: URL, additionalRoots: [URL] = []) {
             self.root = root
             self.additionalRoots = additionalRoots
-            self.primaryScanner = LibraryScanner(root: root)
-            for candidate in additionalRoots {
-                additionalScanners[candidate] = LibraryScanner(root: candidate)
-            }
         }
 
         fileprivate func duplicate(for digest: String) throws -> LibraryMeeting? {
             if knownByDigest == nil {
-                var seeded: [String: LibraryMeeting] = [:]
+                var seeded: [String: Known] = [:]
                 for candidate in ([root] + additionalRoots) where FileManager.default.fileExists(atPath: candidate.path) {
-                    let scanner = candidate == root ? primaryScanner : (additionalScanners[candidate] ?? LibraryScanner(root: candidate))
-                    for meeting in try scanner.scan().meetings {
-                        if let sha = meeting.received?.sha256, seeded[sha] == nil {
-                            seeded[sha] = meeting
-                        }
+                    let scanner = LibraryScanner(root: candidate)
+                    for (sha, folders) in try scanner.importedFolders() where seeded[sha] == nil {
+                        seeded[sha] = .folders(folders, scanner)
                     }
                 }
                 knownByDigest = seeded
             }
-            if let cached = knownByDigest?[digest] {
-                if FileManager.default.fileExists(atPath: cached.folder.appendingPathComponent("meeting.json").path) {
-                    return cached
-                }
-                knownByDigest?[digest] = nil
+            let found: LibraryMeeting?
+            switch knownByDigest?[digest] {
+            case .folders(let folders, let scanner)?: found = scanner.firstImport(in: folders, digest: digest)
+            case .meeting(let meeting)?: found = meeting
+            case nil: return nil
             }
+            if let found, FileManager.default.fileExists(atPath: found.folder.appendingPathComponent("meeting.json").path) {
+                knownByDigest?[digest] = .meeting(found)
+                return found
+            }
+            knownByDigest?[digest] = nil
             return nil
         }
 
         fileprivate func recordImported(folder: URL, id: UUID, digest: String) throws -> LibraryMeeting {
             let meeting = try LibraryImport.readSingleImportedMeeting(root: root, folder: folder, id: id)
-            knownByDigest?[digest] = meeting
+            knownByDigest?[digest] = .meeting(meeting)
             return meeting
         }
     }
@@ -527,7 +529,9 @@ public enum LibraryImport {
                 return try session.duplicate(for: digest)
             }
             for candidate in [root] + additionalRoots where FileManager.default.fileExists(atPath:candidate.path) {
-                if let duplicate = try LibraryScanner(root:candidate).scan().meetings.first(where: { $0.received?.sha256 == digest }) {
+                let scanner = LibraryScanner(root:candidate)
+                if let folders = try scanner.importedFolders()[digest],
+                   let duplicate = scanner.firstImport(in:folders,digest:digest) {
                     return duplicate
                 }
             }

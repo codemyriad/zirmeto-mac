@@ -139,6 +139,133 @@ struct LibraryImportTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath:next.path).isEmpty)
         #expect(try Data(contentsOf:first.folder.appendingPathComponent("meeting.json")) == bytes)
     }
+    enum EarlierCopy: String, CaseIterable, Sendable {
+        case intact, damagedAudio, missingAudio, damagedMetadata, newerMetadata, unfinished, ownRecording, trashed, moving, linked
+    }
+    /// The answer the duplicate check must give: the first match in a full scan of each root.
+    private func scanned(_ digest: String, in roots: [URL]) throws -> LibraryMeeting? {
+        for root in roots {
+            let meetings = try LibraryScanner(root: root).scan().meetings
+            if let match = meetings.first(where: { $0.received?.sha256 == digest }) { return match }
+        }
+        return nil
+    }
+    private func duplicate(_ outcome: LibraryImportOutcome) -> LibraryMeeting? {
+        guard case .duplicate(let meeting) = outcome else { return nil }
+        return meeting
+    }
+    private func fixtureFile(_ f: Fixture, plain: Bool = false) -> URL {
+        f.repository.appendingPathComponent("Tests/ZirmetoKitTests/Conformance/opus/\(plain ? "002-plain-audio" : "001-minimal-v1").opus")
+    }
+    @Test(arguments: EarlierCopy.allCases) func duplicateCheckAnswersAsAFullScan(copy: EarlierCopy) throws {
+        let f = try Fixture(), old = f.root.appendingPathComponent("Old"), source = fixtureFile(f)
+        let first = try LibraryImport.copy(source, into: old)
+        let digest = try #require(first.received?.sha256)
+        let folder = first.folder, name = folder.lastPathComponent
+        let metadata = folder.appendingPathComponent("meeting.json"), audio = folder.appendingPathComponent("original.opus")
+        let broken = Data("broken".utf8)
+        func rename(to newName: String) throws {
+            try FileManager.default.moveItem(at: folder, to: old.appendingPathComponent(newName))
+        }
+        switch copy {
+        case .intact: break
+        case .damagedAudio: try broken.write(to: audio)
+        case .missingAudio: try FileManager.default.removeItem(at: audio)
+        case .damagedMetadata: try broken.write(to: metadata)
+        case .newerMetadata:
+            var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: metadata)) as? [String: Any])
+            json["version"] = 2
+            try JSONSerialization.data(withJSONObject: json).write(to: metadata, options: .atomic)
+        case .unfinished: try FileManager.default.removeItem(at: metadata)
+        case .ownRecording: try rename(to: "Recording-" + first.id.uuidString.lowercased())
+        case .trashed:
+            try FileManager.default.createDirectory(at: old.appendingPathComponent(".cassini/trash"), withIntermediateDirectories: true)
+            try rename(to: ".cassini/trash/" + name)
+        case .moving: try rename(to: ".zirmeto-move-" + UUID().uuidString)
+        case .linked:
+            try rename(to: "Elsewhere")
+            try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: old.appendingPathComponent("Elsewhere"))
+        }
+        let stillCounts: Set<EarlierCopy> = [.intact, .damagedAudio, .missingAudio]
+        for batch in [false, true] {
+            let next = f.root.appendingPathComponent(batch ? "Batch" : "Single")
+            let expected = try scanned(digest, in: [next, old])
+            let isDuplicate = expected != nil
+            #expect(isDuplicate == stillCounts.contains(copy))
+            let session = batch ? LibraryImport.BatchSession(root: next, additionalRoots: [old]) : nil
+            let found = try duplicate(LibraryImport.copyWithOutcome(source, into: next, additionalRoots: [old], session: session))
+            #expect(found?.folder == expected?.folder)
+            #expect(found?.title == expected?.title)
+            #expect(found?.issues == expected?.issues)
+        }
+    }
+    @Test func theCopyListedFirstAnswersWhenTwoHoldTheSameBytes() throws {
+        let f = try Fixture(), library = f.root.appendingPathComponent("Library"), source = fixtureFile(f)
+        let first = try LibraryImport.copy(source, into: library)
+        let digest = try #require(first.received?.sha256)
+        let secondID = UUID()
+        let second = library.appendingPathComponent("Received-" + secondID.uuidString.lowercased())
+        try FileManager.default.copyItem(at: first.folder, to: second)
+        let metadata = second.appendingPathComponent("meeting.json")
+        var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: metadata)) as? [String: Any])
+        json["id"] = secondID.uuidString.lowercased()
+        try JSONSerialization.data(withJSONObject: json).write(to: metadata, options: .atomic)
+        // The newer meeting is listed first, whichever folder the disk returns first.
+        for (folder, id, year) in [(second, secondID, 2031), (first.folder, first.id, 2032)] {
+            try MeetingMetadataWriter(directory: folder, id: id).transaction {
+                $0["startedAt"] = "\(year)-01-01T10:00:00+01:00"; $0["startedAtSource"] = "user"
+            }
+            #expect(try scanned(digest, in: [library])?.id == id)
+            let single = try duplicate(LibraryImport.copyWithOutcome(source, into: library))
+            #expect(single?.id == id)
+            let session = LibraryImport.BatchSession(root: library)
+            let batch = try duplicate(LibraryImport.copyWithOutcome(source, into: library, session: session))
+            #expect(batch?.id == id)
+        }
+    }
+    @Test func duplicateCheckReadsOnlyTheMatchInFull() throws {
+        let f = try Fixture(), library = f.root.appendingPathComponent("Library")
+        let match = try LibraryImport.copy(fixtureFile(f), into: library)
+        let other = try LibraryImport.copy(fixtureFile(f, plain: true), into: library)
+        let digest = try #require(match.received?.sha256)
+        let scanner = LibraryScanner(root: library)
+        let folders = try #require(try scanner.importedFolders()[digest])
+        #expect(scanner.firstImport(in: folders, digest: digest)?.id == match.id)
+        func reads(_ meeting: LibraryMeeting, _ file: String) -> Int {
+            scanner.cache.parseCount(meeting.folder.appendingPathComponent(file))
+        }
+        #expect(reads(match, "original.opus") == 1)
+        #expect(reads(other, "meeting.json") == 1)
+        #expect(reads(other, "original.opus") == 0)
+    }
+    @Test func batchForgetsAMeetingRemovedBeforeItsTurn() throws {
+        let f = try Fixture(), library = f.root.appendingPathComponent("Library")
+        let source = fixtureFile(f), plain = fixtureFile(f, plain: true)
+        let removed = try LibraryImport.copy(source, into: library), kept = try LibraryImport.copy(plain, into: library)
+        let session = LibraryImport.BatchSession(root: library)
+        let known = try duplicate(LibraryImport.copyWithOutcome(plain, into: library, session: session))
+        #expect(known?.id == kept.id)
+        try FileManager.default.removeItem(at: removed.folder)
+        let again = try LibraryImport.copyWithOutcome(source, into: library, session: session)
+        let answeredByRemoved = duplicate(again) != nil
+        #expect(!answeredByRemoved)
+        #expect(again.meeting.id != removed.id)
+        let repeated = try duplicate(LibraryImport.copyWithOutcome(source, into: library, session: session))
+        #expect(repeated?.id == again.meeting.id)
+    }
+    @Test func theSameFileImportedTwiceAtOnceIsKeptOnce() async throws {
+        let f = try Fixture(), library = f.root.appendingPathComponent("Library"), source = fixtureFile(f)
+        defer { withExtendedLifetime(f) {} }
+        let outcomes = try await withThrowingTaskGroup(of: LibraryImportOutcome.self) { group in
+            for _ in 0..<2 { group.addTask { try LibraryImport.copyWithOutcome(source, into: library) } }
+            var all: [LibraryImportOutcome] = []
+            for try await outcome in group { all.append(outcome) }
+            return all
+        }
+        #expect(outcomes.compactMap { duplicate($0) }.count == 1)
+        #expect(Set(outcomes.map(\.meeting.id)).count == 1)
+        #expect(try LibraryScanner(root: library).scan().meetings.count == 1)
+    }
     @Test func invalidLinkedAndCancelledImportsPublishNothing() throws {
         let f = try Fixture(), library = f.root.appendingPathComponent("Library")
         try FileManager.default.createDirectory(at:library,withIntermediateDirectories:true)
