@@ -867,12 +867,16 @@ final class D1199SidebarAndToolbarTests: AcceptanceTestCase {
             XCTAssertTrue(win.waitForExistence(timeout: 20), scrolledApp.debugDescription)
             let scroll = win.scrollViews["meeting-transcript"].firstMatch
             XCTAssertTrue(scroll.waitForExistence(timeout: 15), scrolledApp.debugDescription)
-            scroll.scroll(byDeltaX: 0, deltaY: -1200)
             let toggle = sidebarToggle(in: win)
             XCTAssertTrue(toggle.waitForExistence(timeout: 10), scrolledApp.debugDescription)
 
-            let beforeOpen = waitForTransitionState(in: win) {
-                !$0.animating && $0.floating == "closed" && !$0.mounted && $0.titleMask == "unmasked"
+            // The transcript can still lose a scroll right after it appears.
+            var beforeOpen: SidebarTransitionSnapshot?
+            for _ in 0..<3 where beforeOpen?.titleMask != "unmasked" {
+                scroll.scroll(byDeltaX: 0, deltaY: -1200)
+                beforeOpen = waitForTransitionState(in: win, timeout: 5) {
+                    !$0.animating && $0.floating == "closed" && !$0.mounted && $0.titleMask == "unmasked"
+                }
             }
             if beforeOpen?.titleMask != "unmasked" {
                 failures.append("Scrolled compact title was not mounted+unmasked before opening floating panel: \(String(describing: beforeOpen)) (\(scheme))")
