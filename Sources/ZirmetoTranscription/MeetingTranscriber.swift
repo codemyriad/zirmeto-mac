@@ -461,7 +461,8 @@ public enum MeetingTranscriber {
     public static func precheckAttempt(directory inputDirectory: URL) throws -> AttemptPrecheck {
         switch try withNonBlockingTranscriptionLock(directory: inputDirectory, body: { directory -> Bool in
             let scanner = LibraryScanner(root: directory.deletingLastPathComponent())
-            guard let meeting = try scanner.scan().meetings.first(where: { $0.folder.path == directory.path }),
+            // Read only this folder: the wait must not grow with the rest of the Library.
+            guard let meeting = scanner.meeting(at: directory),
                   !meeting.metadataReadOnly, meeting.state.lifecycle == .saved, !meeting.audioFiles.isEmpty,
                   !meeting.transcriptPaused,
                   [.none,.queued,.running,.failed].contains(meeting.state.transcript) else { return false }
@@ -794,7 +795,8 @@ public enum MeetingTranscriber {
         defer { flock(lockFD, LOCK_UN); close(lockFD) }
         guard flock(lockFD, LOCK_EX | LOCK_NB) == 0 else { throw TranscriptionFailure.runtime("meeting is already being written down") }
         let scanner = LibraryScanner(root: directory.deletingLastPathComponent())
-        guard let meeting = try scanner.scan().meetings.first(where: { $0.folder.path == directory.path }),
+        // Read only this folder: the wait must not grow with the rest of the Library.
+        guard let meeting = scanner.meeting(at: directory),
               !meeting.metadataReadOnly, meeting.state.lifecycle == .saved, !meeting.audioFiles.isEmpty else { throw TranscriptionFailure.invalidMeeting }
         if meeting.state.transcript == .done || meeting.transcriptPaused { return }
         guard [.none,.queued,.running,.failed].contains(meeting.state.transcript) else { throw TranscriptionFailure.invalidMeeting }
