@@ -529,10 +529,11 @@ struct LibraryWords: Decodable {
     }
     /// Reads the words from the strict parser's value. Anything but the plain form (say, a time
     /// written as 1e3) goes to JSONDecoder, so what it accepts and rejects stays the same.
-    static func parse(_ data: Data) throws -> Self {
+    /// Tests pass `unusual` to count those documents.
+    static func parse(_ data: Data, unusual: (Data) throws -> Self = { try JSONDecoder().decode(LibraryWords.self, from: $0) }) throws -> Self {
         let value = try JSONParser.parse(data)
         if let words = Self(plain: value) { return words }
-        return try JSONDecoder().decode(Self.self, from: data)
+        return try unusual(data)
     }
     init?(plain value: JSON) {
         guard let values = value["items"]?.array else { return nil }

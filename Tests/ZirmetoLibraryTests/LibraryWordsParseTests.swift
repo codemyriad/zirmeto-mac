@@ -45,6 +45,56 @@ import ZirmetoKit
         #expect(facts(new) == facts(old))
     }
 
+    /// How often parsing this document needs JSONDecoder, which reads the whole document again.
+    private func decoderRuns(_ data: Data) throws -> Int {
+        var runs = 0
+        _ = try LibraryWords.parse(data) { runs += 1; return try JSONDecoder().decode(LibraryWords.self, from: $0) }
+        return runs
+    }
+    private func transcript(words count: Int) throws -> Data {
+        struct Body: Encodable { let format = "cassini.words.v1", language = "en"; let wordCount: Int; let items: [LibraryTranscriptItem] }
+        let items = (0..<count).map { i in
+            LibraryTranscriptItem(speaker: "spk-\(i / 40 % 4)", startMs: Int64(i * 400), endMs: Int64(i * 400 + 350),
+                                  text: "word\(i % 700)", lowConfidenceSpeaker: i % 50 == 0 ? true : nil)
+        }
+        return try JSONEncoder().encode(Body(wordCount: count, items: items))
+    }
+
+    @Test func ordinaryTranscriptsNeverReachTheDecoder() throws {
+        let golden = try #require(Bundle.module.resourceURL).appendingPathComponent("Golden/interjections")
+        let files = try FileManager.default.contentsOfDirectory(at: golden, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasSuffix(".words.json") }
+        #expect(!files.isEmpty)
+        for file in files {
+            let runs = try decoderRuns(Data(contentsOf: file))
+            #expect(runs == 0, "\(file.lastPathComponent)")
+        }
+        #expect(try decoderRuns(transcript(words: 500)) == 0)
+        // The count does see the decoder when a document needs it.
+        #expect(try decoderRuns(document(item(start: "1e1"))) == 1)
+    }
+
+    /// An 11-hour meeting has about 100,000 words. Twice the words may take about twice the CPU time.
+    @Test func parsingTimeGrowsInStepWithTheTranscript() throws {
+        let half = try transcript(words: 50_000), whole = try transcript(words: 100_000)
+        func cpuTime(_ data: Data, words: Int) throws -> UInt64 {
+            let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            let parsed = try LibraryWords.parse(data)
+            let time = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start
+            #expect(parsed.items.count == words)
+            return time
+        }
+        // The fastest of three runs of each, taken in turn, leaves out most of what other tests cause.
+        var halfTime = UInt64.max, wholeTime = UInt64.max
+        for _ in 0..<3 {
+            halfTime = try min(halfTime, cpuTime(half, words: 50_000))
+            wholeTime = try min(wholeTime, cpuTime(whole, words: 100_000))
+        }
+        print("LibraryWords.parse thread CPU ms: 50k words \(Double(halfTime) / 1e6), 100k words \(Double(wholeTime) / 1e6)")
+        // In step is 2x and quadratic is 4x.
+        #expect(Double(wholeTime) <= Double(halfTime) * 3, "50k words \(halfTime) ns, 100k words \(wholeTime) ns")
+    }
+
     @Test func everyFormOfAFieldReadsAsBefore() {
         let values = ["null", "true", "false", "0", "-0", "7", "-7", "1.0", "1.5", "-0.0", "1e3", "1E+3", "15e-1", "1e-400", "1e400",
                       "9007199254740993", "9007199254740993.0", "9223372036854775807", "9223372036854775808", "-9223372036854775808",
