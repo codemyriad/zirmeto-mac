@@ -85,7 +85,8 @@ struct D70SpeakerMergesTests {
         defer { try? FileManager.default.removeItem(at:fixture.root) }
         let transcript = fixture.folder.appendingPathComponent("transcript.json")
         let before = try Data(contentsOf:transcript)
-        let meeting = try read(fixture)
+        var meeting = try read(fixture)
+        meeting.prepareTranscriptTurns()
         #expect(meeting.mergedInto == ["track-a":"track-c"])
         #expect(meeting.speakers.map(\.id) == ["me","track-c"],"the merged speaker leaves the pane")
         #expect(meeting.speakers.map(\.displayName) == ["Me","Carla"],"the target keeps its own name")
@@ -105,7 +106,8 @@ struct D70SpeakerMergesTests {
         let fixture = try meeting(speakers:three,merges:[["from":"track-c","into":"track-a"]],
                                   words:[("track-a",0,400,"one"),("track-c",500,900,"two"),("track-a",1000,1400,"three")])
         defer { try? FileManager.default.removeItem(at:fixture.root) }
-        let meeting = try read(fixture)
+        var meeting = try read(fixture)
+        meeting.prepareTranscriptTurns()
         #expect(meeting.transcriptTurns.map(\.text) == ["one two three"])
         #expect(meeting.speakers.map(\.displayName) == ["Speaker 1"])
     }
