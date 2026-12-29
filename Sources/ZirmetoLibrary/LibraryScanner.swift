@@ -73,6 +73,28 @@ public struct LibraryScanner: Sendable {
         var seen = Set<URL>()
         return read(folder: folder, id: id, received: received, activity: activity.snapshot()[id], now: now, seen: &seen)
     }
+    /// Imported meeting folders by the SHA-256 in their meeting.json. Accepts and skips the same
+    /// folders as `scan`, but reads no audio or words.
+    func importedFolders() throws -> [String: [URL]] {
+        guard try pathInfo(root) != nil else { return [:] }
+        let resolved = try physicalURL(root)
+        guard let info = try pathInfo(resolved), info.st_mode & S_IFMT == S_IFDIR else { throw MetadataError.invalid }
+        var folders: [String: [URL]] = [:]
+        var seen = Set<URL>()
+        for child in try FileManager.default.contentsOfDirectory(at: resolved, includingPropertiesForKeys: nil) {
+            let folder = URL(fileURLWithPath: resolved.path + "/" + child.lastPathComponent, isDirectory: false)
+            guard let (id, received) = Self.identity(folder.lastPathComponent), received,
+                  let info = try? pathInfo(folder), info.st_mode & S_IFMT == S_IFDIR,
+                  let metadata = try? committedMetadata(in: folder, id: id, received: received, seen: &seen),
+                  let digest = metadata.received?.sha256 else { continue }
+            folders[digest, default: []].append(folder)
+        }
+        return folders
+    }
+    /// Reads these folders in full and returns the one `scan` lists first that still holds `digest`.
+    func firstImport(in folders: [URL], digest: String) -> LibraryMeeting? {
+        folders.compactMap { meeting(at: $0) }.filter { $0.received?.sha256 == digest }.min(by: Self.ordered)
+    }
     public func scanInBackground(affected: URL? = nil, now: Date = Date()) async throws -> LibraryScan {
         try await Task.detached(priority: .userInitiated) { try scan(affected: affected, now: now) }.value
     }
@@ -95,17 +117,21 @@ public struct LibraryScanner: Sendable {
     private static func identityOrdered(_ a: LibraryMeeting, _ b: LibraryMeeting) -> Bool {
         a.id == b.id ? a.libraryKey < b.libraryKey : a.id.uuidString < b.id.uuidString
     }
+    /// The folder's valid meeting.json; nil when it has none.
+    private func committedMetadata(in folder: URL, id: UUID, received: Bool, seen: inout Set<URL>) throws -> AppMetadata? {
+        let url = try safeFile("meeting.json", in: folder); seen.insert(url)
+        guard try pathInfo(url) != nil else { return nil }
+        let metadata = try cache.read(url) { try AppMetadata.parse(regularData($0, limit: MeetingMetadataLimit.bytes)) }
+        try metadata.validate(id: id, received: received)
+        return metadata
+    }
     private func read(folder: URL, id: UUID, received: Bool, activity: CaptureActivity?, now: Date,
                       seen: inout Set<URL>) -> LibraryMeeting? {
         var meeting = LibraryMeeting(id: id, folder: folder, state: .init(origin: received ? .received : .own),
                                      title: nil, start: nil, durationMs: nil, speakers: [], quote: nil, notes: [], audioFiles: [], issues: [])
         var metadata: AppMetadata?
         do {
-            let url = try safeFile("meeting.json", in: folder); seen.insert(url)
-            if try pathInfo(url) != nil {
-                metadata = try cache.read(url) { try AppMetadata.parse(regularData($0, limit: MeetingMetadataLimit.bytes)) }
-                try metadata?.validate(id: id, received: received)
-            }
+            metadata = try committedMetadata(in: folder, id: id, received: received, seen: &seen)
         } catch MetadataError.unsupportedVersion {
             meeting.metadataReadOnly = true; meeting.issues.append(.unsupportedVersion)
         } catch { metadata = nil; meeting.issues.append(.invalidMetadata) }

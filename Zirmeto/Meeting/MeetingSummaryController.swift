@@ -204,14 +204,10 @@ import Observation
             guard let self else { return }
             guard await self.lifecycle.canRunInference else { return }
             guard let target = await LocalLLMModelController.shared.resolvedInferenceTarget() else { return }
-            let parent = folder.deletingLastPathComponent()
-            let folderPath = folder.standardizedFileURL.path
-            let scanned = await Task.detached(priority: .utility) {
-                (try? LibraryScanner(root: parent).scan())?.meetings.first {
-                    $0.folder.standardizedFileURL.path == folderPath
-                }
+            let current = await Task.detached(priority: .utility) {
+                LibraryScanner(root: folder.deletingLastPathComponent()).meeting(at: folder)
             }.value
-            guard let meeting = scanned,
+            guard let meeting = current,
                   meeting.canGenerateSummary,
                   !self.isRunning(for: meeting.id) else {
                 return
