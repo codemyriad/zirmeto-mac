@@ -125,6 +125,36 @@ private func vector(_ name: String) throws -> Data {
         #expect(try JSONParser.parse(Data(#"{"a":[1,2.5,"xé"],"b":null}"#.utf8))["a"]?.array?.count == 3)
     }
 
+    @Test func jsonRejectsARepeatedMemberInAnObjectOfAnySize() throws {
+        func object(_ names: [String]) -> Data {
+            Data(("{" + names.map { "\"\($0)\":0" }.joined(separator: ",") + "}").utf8)
+        }
+        for count in [1, 2, 15, 16, 17, 18, 40] {
+            let names = (0..<count).map { "k\($0)" }
+            #expect(try JSONParser.parse(object(names)).keys == names)
+            for repeated in [names[0], names[count - 1]] {
+                #expect(throws: PayloadError.self, "\(count) members, \(repeated) again") { try JSONParser.parse(object(names + [repeated])) }
+            }
+            // The same name in composed and decomposed form.
+            #expect(throws: PayloadError.self, "\(count) members") { try JSONParser.parse(object(["\u{E9}"] + names + ["e\u{301}"])) }
+        }
+    }
+
+    @Test func jsonStringsKeepEveryByteAndReportWhereTheyFail() throws {
+        func bytes(_ text: String) throws -> [UInt8] {
+            let string = try #require(JSONParser.parse(Data(text.utf8)).string)
+            return Array(string.utf8)
+        }
+        #expect(try bytes("\"\"").isEmpty)
+        #expect(try bytes("\"e\u{301} \u{E9} \u{1F600}\u{7F}\"") == Array("e\u{301} \u{E9} \u{1F600}\u{7F}".utf8))
+        #expect(try bytes(#""before\n\u00e9 after\ud83d\ude00\u0000\/\"""#) == Array("before\n\u{E9} after\u{1F600}\u{0}/\"".utf8))
+        #expect(throws: PayloadError.json("unterminated string at byte 3")) { try JSONParser.parse(Data(#""ab"#.utf8)) }
+        #expect(throws: PayloadError.json("control character in string at byte 3")) { try JSONParser.parse(Data("\"ab\u{1}c\"".utf8)) }
+        #expect(throws: PayloadError.json("bad escape at byte 5")) { try JSONParser.parse(Data(#""ab\q""#.utf8)) }
+        #expect(throws: PayloadError.json("lone surrogate at byte 9")) { try JSONParser.parse(Data(#""ab\ud800""#.utf8)) }
+        #expect(throws: PayloadError.utf8) { try JSONParser.parse(Data([0x22, 0x61, 0xFF, 0x22])) }
+    }
+
     @Test func decimals() {
         #expect(parseDecimal("0") == 0)
         #expect(parseDecimal("42") == 42)

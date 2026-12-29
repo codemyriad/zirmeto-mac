@@ -603,7 +603,7 @@ public enum MeetingSummaryStore {
                   let url = try? safeFile(refFile, in: folder),
                   let loaded = try? fileCache.read(url, parse: { fd -> (LibraryWords, Data) in
                       let data = try regularData(fd, limit: 64 * 1024 * 1024)
-                      let body = try decodeJSON(LibraryWords.self, data: data)
+                      let body = try LibraryWords.parse(data)
                       try body.validate()
                       return (body, Data(SHA256.hash(data: data)))
                   }) else {

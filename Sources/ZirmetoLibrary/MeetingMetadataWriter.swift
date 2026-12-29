@@ -132,7 +132,7 @@ public final class MeetingMetadataWriter: @unchecked Sendable {
         defer { Darwin.close(transcriptFD) }
         guard fstat(transcriptFD, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
               let data = try? regularData(transcriptFD, limit: 64 * 1024 * 1024),
-              let body = try? decodeJSON(LibraryWords.self, data: data),
+              let body = try? LibraryWords.parse(data),
               (try? body.validate()) != nil else {
             return ["status": "damaged", "reference": reference]
         }
