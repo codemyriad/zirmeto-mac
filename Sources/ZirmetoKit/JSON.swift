@@ -68,7 +68,12 @@ public struct JSONParser {
     func fail(_ why: String) -> PayloadError { .json("\(why) at byte \(i)") }
 
     mutating func skipWS() {
-        while i < bytes.count, [0x20, 0x09, 0x0A, 0x0D].contains(bytes[i]) { i += 1 }
+        while i < bytes.count {
+            switch bytes[i] {
+            case 0x20, 0x09, 0x0A, 0x0D: i += 1
+            default: return
+            }
+        }
     }
 
     mutating func expect(_ literal: String) throws {
@@ -92,7 +97,15 @@ public struct JSONParser {
                 skipWS()
                 guard i < bytes.count, bytes[i] == UInt8(ascii: "\"") else { throw fail("expected a member name") }
                 let key = try string()
-                guard seen.insert(key).inserted else { throw fail("repeated member \"\(key)\"") }
+                // Compare a few names directly and use a Set beyond that; both use String equality.
+                let repeated: Bool
+                if members.count < 16 {
+                    repeated = members.contains { $0.0 == key }
+                } else {
+                    if members.count == 16 { seen = Set(members.map { $0.0 }) }
+                    repeated = !seen.insert(key).inserted
+                }
+                guard !repeated else { throw fail("repeated member \"\(key)\"") }
                 skipWS()
                 try expect(":")
                 skipWS()
@@ -168,7 +181,15 @@ public struct JSONParser {
 
     mutating func string() throws -> String {
         i += 1  // opening quote
-        var out = [UInt8]()
+        // Copy everything before the first escape in one piece; most strings have none.
+        let start = i
+        while i < bytes.count, bytes[i] >= 0x20, bytes[i] != UInt8(ascii: "\""), bytes[i] != UInt8(ascii: "\\") { i += 1 }
+        let plain = UnsafeRawBufferPointer(rebasing: bytes[start..<i])
+        if i < bytes.count, bytes[i] == UInt8(ascii: "\"") {
+            i += 1
+            return String(decoding: plain, as: UTF8.self)
+        }
+        var out = [UInt8](plain)
         while true {
             guard i < bytes.count else { throw fail("unterminated string") }
             let c = bytes[i]

@@ -95,11 +95,6 @@ public struct LibraryScanner: Sendable {
     private static func identityOrdered(_ a: LibraryMeeting, _ b: LibraryMeeting) -> Bool {
         a.id == b.id ? a.libraryKey < b.libraryKey : a.id.uuidString < b.id.uuidString
     }
-    private func json<Value: Decodable>(_ type: Value.Type, at url: URL, limit: Int,
-                                       seen: inout Set<URL>) throws -> Value {
-        seen.insert(url)
-        return try cache.read(url) { try decodeJSON(type, data: regularData($0, limit: limit)) }
-    }
     private func read(folder: URL, id: UUID, received: Bool, activity: CaptureActivity?, now: Date,
                       seen: inout Set<URL>) -> LibraryMeeting? {
         var meeting = LibraryMeeting(id: id, folder: folder, state: .init(origin: received ? .received : .own),
@@ -225,7 +220,7 @@ public struct LibraryScanner: Sendable {
                     seen.insert(url)
                     let (body, digest) = try cache.read(url) { fd in
                         let data = try regularData(fd, limit: 64 * 1024 * 1024)
-                        return (try decodeJSON(LibraryWords.self, data: data), Data(SHA256.hash(data: data)))
+                        return (try LibraryWords.parse(data), Data(SHA256.hash(data: data)))
                     }
                     meeting.sidecarDigest = digest
                     try body.validate(); words = body.items; meeting.transcriptLanguage = body.language; readable = true
@@ -246,7 +241,8 @@ public struct LibraryScanner: Sendable {
                 let url = try safeFile("transcript.json", in: folder)
                 if try pathInfo(url) != nil {
                     bodyPresent = true
-                    let body = try json(LibraryWords.self, at: url, limit: 64 * 1024 * 1024, seen: &seen)
+                    seen.insert(url)
+                    let body = try cache.read(url) { try LibraryWords.parse(regularData($0, limit: 64 * 1024 * 1024)) }
                     try body.validate(); words = body.items; readable = true
                 }
             }
@@ -469,7 +465,7 @@ extension LibraryScanner {
               let (fd, _) = try? openRegular(url) else { return 0 }
         defer { Darwin.close(fd) }
         guard let data = try? regularData(fd, limit: 64 * 1024 * 1024),
-              let body = try? decodeJSON(LibraryWords.self, data: data), (try? body.validate()) != nil else { return 0 }
+              let body = try? LibraryWords.parse(data), (try? body.validate()) != nil else { return 0 }
         return body.items.count
     }
 
@@ -505,6 +501,24 @@ struct LibraryWords: Decodable {
         items = try values.decode([LibraryTranscriptItem].self,forKey:.items)
         language = try? values.decode(String.self,forKey:.language)
     }
+    /// Reads the words from the strict parser's value. Anything but the plain form (say, a time
+    /// written as 1e3) goes to JSONDecoder, so what it accepts and rejects stays the same.
+    static func parse(_ data: Data) throws -> Self {
+        let value = try JSONParser.parse(data)
+        if let words = Self(plain: value) { return words }
+        return try JSONDecoder().decode(Self.self, from: data)
+    }
+    init?(plain value: JSON) {
+        guard let values = value["items"]?.array else { return nil }
+        var items: [LibraryTranscriptItem] = []
+        items.reserveCapacity(values.count)
+        for value in values {
+            guard let item = LibraryTranscriptItem(plain: value) else { return nil }
+            items.append(item)
+        }
+        self.items = items
+        language = value["language"]?.string
+    }
     func validate() throws {
         guard items.allSatisfy({ !$0.speaker.isEmpty && $0.startMs >= 0 && $0.endMs >= $0.startMs && $0.endMs <= AppMetadata.safe }) else { throw MetadataError.invalid }
     }
@@ -514,6 +528,18 @@ public struct LibraryTranscriptItem: Codable, Equatable, Sendable {
     public let lowConfidenceSpeaker: Bool?
     public init(speaker: String, startMs: Int64, endMs: Int64, text: String, lowConfidenceSpeaker: Bool? = nil) {
         self.speaker = speaker; self.startMs = startMs; self.endMs = endMs; self.text = text; self.lowConfidenceSpeaker = lowConfidenceSpeaker
+    }
+    /// Nil unless every field has its plain form: strings, unsigned whole numbers, and a Bool, null or no flag.
+    init?(plain value: JSON) {
+        func milliseconds(_ key: String) -> Int64? {
+            guard case .number(let digits)? = value[key], digits.utf8.first != UInt8(ascii: "-") else { return nil }
+            return Int64(digits) // Nil for a fraction, an exponent or a number out of range.
+        }
+        guard let speaker = value["speaker"]?.string, let text = value["text"]?.string,
+              let startMs = milliseconds("startMs"), let endMs = milliseconds("endMs") else { return nil }
+        let flag = value["lowConfidenceSpeaker"] ?? JSON.null
+        guard flag.isNull || flag.bool != nil else { return nil }
+        self.init(speaker: speaker, startMs: startMs, endMs: endMs, text: text, lowConfidenceSpeaker: flag.bool)
     }
 }
 private func collapsed(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }

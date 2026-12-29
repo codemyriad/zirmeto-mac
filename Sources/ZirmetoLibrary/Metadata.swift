@@ -83,10 +83,6 @@ func safeFile(_ name: String, in directory: URL) throws -> URL {
     // Do not resolve a file symlink. openRegular must reject it, even inside the folder.
     return URL(fileURLWithPath: directory.path + "/" + name, isDirectory: false)
 }
-func decodeJSON<T: Decodable>(_ type: T.Type, data: Data) throws -> T {
-    _ = try JSONParser.parse(data)
-    return try JSONDecoder().decode(type, from: data)
-}
 extension AppMetadata {
     static func parse(_ data: Data) throws -> Self {
         let value = try JSONParser.parse(data)
