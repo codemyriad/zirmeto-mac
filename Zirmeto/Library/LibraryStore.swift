@@ -378,5 +378,4 @@ final class LibraryStore {
         selectedKey = next?.libraryKey; selectionWhenAvailable = nil; selectionFolderWhenAvailable = nil
         revision &+= 1; start()
     }
-    func excerpt(_ meeting: LibraryMeeting) -> [LibraryTranscriptTurn] { Array(meeting.transcriptTurns.prefix(3)) }
 }

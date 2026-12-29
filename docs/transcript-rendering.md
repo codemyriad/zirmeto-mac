@@ -82,10 +82,12 @@ word's UTF16 ranges in that paragraph, splitting highlights around a chip rather
 than indexing its label or interrupting a host phrase. A cropped Search context
 always introduces its first speaker, then follows normal continuation rules.
 
-LibraryScanner prepares cached LibraryTranscriptTurn rows before publishing its
-background snapshot. Preview and legacy Library-window reads use that immutable
-array; transcript, name, timing-attestation, merge and source-gap mutations
-invalidate it. QuickLook constructs its attributed preview on its existing worker.
+LibraryScanner publishes its background snapshot without preparing transcript
+rows; it lays out a transcript only to check a stored summary's digest. The meeting
+page prepares its own rows off-main. LibraryTranscriptTurn rows exist only after
+prepareTranscriptTurns(); transcript, name, timing-attestation, merge and source-gap
+mutations invalidate them. QuickLook constructs its attributed preview on its
+existing worker.
 The directly opened document prepares cancellable Timelines off-main, caches by
 transcript ID, and never publishes a superseded/closed selection.
 

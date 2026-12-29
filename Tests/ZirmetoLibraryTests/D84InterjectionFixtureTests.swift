@@ -338,9 +338,10 @@ struct D84InterjectionFixtureTests {
         #expect(file.state == .ok && file.manifest?.wordEndsBoundedByAudio == attested)
         #expect(MeetingPresentation.external(file,url:source).wordEndsBoundedByAudio == attested)
         let library = root.appendingPathComponent("Imported")
-        let imported = try LibraryImport.copy(source,into:library)
+        var imported = try LibraryImport.copy(source,into:library)
         #expect(imported.state.transcript == .done && imported.wordEndsBoundedByAudio == attested)
         let expectedEnd: Int64 = attested ? 5000 : 1000
+        imported.prepareTranscriptTurns()
         #expect(imported.transcriptTurns.first?.endMs == expectedEnd,"Library preview uses the manifest attestation")
         let external = MeetingPresentation.external(file,url:source)
         let turns = MeetingPresentation.turns(external.transcriptItems,endsBoundedByAudio:external.wordEndsBoundedByAudio)
@@ -352,8 +353,10 @@ struct D84InterjectionFixtureTests {
         try MeetingMetadataWriter(directory:imported.folder,id:imported.id).transaction {
             $0["transcript"] = ["status":"done","reference":["kind":"sidecar","file":"transcript.json","format":"cassini.words.v1"]]
         }
-        let sidecar = try #require(LibraryScanner(root:library).scan().meetings.first)
+        var sidecar = try #require(LibraryScanner(root:library).scan().meetings.first)
         #expect(sidecar.state.transcript == .done && !sidecar.wordEndsBoundedByAudio)
+        #expect(sidecar.transcriptTurns.isEmpty,"A scan does not lay out transcripts")
+        sidecar.prepareTranscriptTurns()
         #expect(sidecar.transcriptTurns.first?.endMs == 1000,"Sidecar rows still repair unattested ends")
     }
 

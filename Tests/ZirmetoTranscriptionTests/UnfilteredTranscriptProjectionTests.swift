@@ -20,7 +20,8 @@ final class UnfilteredTranscriptProjectionTests: XCTestCase {
             ["speaker":"me","startMs":1000,"endMs":1100,"text":"Yes"]]
         let body=try JSONSerialization.data(withJSONObject:["language":"en","items":raw])
         let file=folder.appendingPathComponent("transcript.json");try body.write(to:file)
-        let meeting=try XCTUnwrap(LibraryScanner(root:root).scan().meetings.first)
+        var meeting=try XCTUnwrap(LibraryScanner(root:root).scan().meetings.first)
+        meeting.prepareTranscriptTurns()
         let texts=["Hello","legacy-repeat","world","Yes"]
         XCTAssertEqual(meeting.transcriptItems.map(\.text),texts)
         XCTAssertEqual(MeetingPresentation.turns(meeting.transcriptItems).flatMap(\.items).map(\.text),texts)

@@ -289,7 +289,8 @@ public struct LibraryMeeting: Sendable {
         (state.origin == .own && state.transcript == .none && !transcriptPaused || [.queued,.running].contains(state.transcript))
     }
     public var isBrowserCapture: Bool { captureSource == "chromium" }
-    /// Immutable derived rows prepared by the background scanner. UI reads never render.
+    /// Immutable derived rows, empty until `prepareTranscriptTurns()`. Scans leave them empty,
+    /// so the Library list never waits for transcript layout. UI reads never render.
     public private(set) var transcriptTurns: [LibraryTranscriptTurn] = []
     /// Call after assigning all transcript inputs, off the main actor. Copies share Swift's
     /// immutable array storage; changing any input invalidates only that snapshot's rows.

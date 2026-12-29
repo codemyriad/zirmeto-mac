@@ -327,7 +327,6 @@ public struct LibraryScanner: Sendable {
             meeting.summaryRecord = nil
             meeting.summaryMarkdown = meeting.publicSummaryMarkdown
         }
-        meeting.prepareTranscriptTurns()
         return meeting
     }
     private func damage(_ meeting: inout LibraryMeeting) {
