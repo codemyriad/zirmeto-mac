@@ -527,6 +527,38 @@ extension TranscriptionMeetingTests {
         XCTAssertNil(saved.summaryMarkdown)
     }
 
+    func testPrecheckAndRunNeverLookAtOtherMeetings() throws {
+        guard geteuid() != 0 else { throw XCTSkip("Root can list a folder whatever its mode") }
+        final class Voice: SpeechProbabilityProvider {
+            func reset() {}
+            func probability(_ frame: [Float]) throws -> Float { 0.95 }
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func makeMeeting(_ title: String) throws -> URL {
+            let session = try RecordingSession(parent: root, title: title, source: "macos")
+            try session.addTrack(id: "mic", label: "Mic", kind: "microphone", sampleRate: 16000, channels: 1)
+            try session.append(id: "mic", pcm: Data(repeating: 16, count: 64000), offsetMs: 0)
+            try session.finish()
+            return session.directory
+        }
+        _ = try makeMeeting("Another meeting")
+        let directory = try makeMeeting("This meeting")
+        // A Library that can be entered but not listed: only a folder known by name can be read.
+        XCTAssertEqual(chmod(root.path, 0o300), 0)
+        defer { chmod(root.path, 0o700) }
+        XCTAssertThrowsError(try LibraryScanner(root: root).scan())
+
+        XCTAssertEqual(try MeetingTranscriber.precheckAttempt(directory: directory), .eligible)
+        try MeetingTranscriber.run(directory: directory, detector: Voice(), model: "whistle", initialETA: 0.15, recognize: { _ in
+            WhistleTranscript(text: "Hello", language: "en", words: [.init(word: "Hello", start: 0, end: 0.5, probability: 1)])
+        })
+        let saved = try XCTUnwrap(LibraryScanner(root: root).meeting(at: directory))
+        XCTAssertEqual(saved.state.transcript, .done)
+        XCTAssertFalse(saved.transcriptItems.isEmpty)
+        XCTAssertEqual(try MeetingTranscriber.precheckAttempt(directory: directory), .alreadySettled)
+    }
+
     func testTranscriptionSpeedStorePersistsEMAAndImmediateETA() throws {
         let suiteName = "ZirmetoSpeedStoreTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))

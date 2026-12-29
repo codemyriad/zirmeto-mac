@@ -223,4 +223,90 @@ final class Fixture {
         #expect(result.speakers.map { $0.displayName(language: .en) } == ["Speaker 1", "Marta", "Speaker 3"])
         #expect(result.speakerNames == ["Speaker 1", "Marta", "Speaker 3"])
     }
+    enum FolderKind: String, CaseIterable, Sendable {
+        case own, received, receivedPlainAudio, damagedTrack, damagedCapture, damagedMetadata, newerMetadata, damagedWords, paused, trashed, hidden
+    }
+    /// One folder read alone, and the same folder picked out of a scan of its parent.
+    private func bothReads(of folder: URL) throws -> (alone: LibraryMeeting?, scanned: LibraryMeeting?) {
+        let parent = try physicalURL(folder.deletingLastPathComponent())
+        let directory = URL(fileURLWithPath: parent.path + "/" + folder.lastPathComponent, isDirectory: true)
+        let alone = LibraryScanner(root: parent).meeting(at: directory)
+        let scanned = try LibraryScanner(root: parent).scan().meetings.first { $0.folder.path == directory.path }
+        return (alone, scanned)
+    }
+    /// Every stored value, so a new field is compared too. The two folder URLs may differ
+    /// in their trailing slash, so that one is compared by path.
+    private func storedValues(_ meeting: LibraryMeeting) -> [String] {
+        Mirror(reflecting: meeting).children.map { child -> String in
+            let name = child.label ?? ""
+            return name + " = " + (name == "folder" ? meeting.folder.path : String(reflecting: child.value))
+        }
+    }
+    @Test(arguments: FolderKind.allCases) func oneFolderReadAloneMatchesItsScanEntry(kind: FolderKind) throws {
+        let f = try Fixture()
+        var folder = f.folder
+        let sidecar = ["kind": "sidecar", "file": "transcript.json", "format": "cassini.words.v1"]
+        let words: [String: Any] = ["language": "en", "items": [["speaker": "a", "startMs": 0, "endMs": 400, "text": "Hello"]]]
+        let wordsData = try JSONSerialization.data(withJSONObject: words)
+        let broken = Data("broken".utf8)
+        switch kind {
+        case .own, .damagedWords:
+            try f.metadata { $0["transcript"] = ["status": "done", "reference": sidecar] as [String: Any] }
+            try (kind == .own ? wordsData : broken).write(to: folder.appendingPathComponent("transcript.json"))
+        case .paused:
+            try f.metadata { $0["transcript"] = ["status": "none", "paused": true, "reference": sidecar] as [String: Any] }
+            try wordsData.write(to: folder.appendingPathComponent("transcript.json"))
+        case .received, .receivedPlainAudio:
+            folder = try f.received(plain: kind == .receivedPlainAudio)
+            try f.metadata(in: folder, received: ["originalName": "original.opus", "sha256": String(repeating: "0", count: 64), "importedAtMs": 0]) { json in
+                if kind == .received { json["transcript"] = ["status": "done", "reference": ["kind": "embedded", "file": "original.opus"]] as [String: Any] }
+            }
+        case .damagedTrack: try broken.write(to: folder.appendingPathComponent("track-system.wav"))
+        case .damagedCapture: try broken.write(to: folder.appendingPathComponent("session.json"))
+        case .damagedMetadata: try broken.write(to: folder.appendingPathComponent("meeting.json"))
+        case .newerMetadata: try f.metadata { $0["version"] = 2 }
+        case .trashed:
+            let trash = f.root.appendingPathComponent(".cassini/trash")
+            try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+            folder = trash.appendingPathComponent(f.folder.lastPathComponent)
+            try FileManager.default.moveItem(at: f.folder, to: folder)
+        case .hidden:
+            var values = URLResourceValues(); values.isHidden = true
+            try folder.setResourceValues(values)
+        }
+        let reads = try bothReads(of: folder)
+        let alone = try #require(reads.alone), scanned = try #require(reads.scanned)
+        #expect(storedValues(alone) == storedValues(scanned))
+        switch kind {
+        case .own: #expect(alone.state.transcript == .done && alone.transcriptItems.count == 1)
+        case .damagedWords: #expect(alone.state.transcript == .damaged)
+        case .paused: #expect(alone.transcriptPaused && alone.transcriptItems.count == 1)
+        case .received: #expect(alone.state.origin == .received && alone.state.transcript == .done)
+        case .receivedPlainAudio: #expect(alone.state.origin == .received && alone.audioFiles.count == 1)
+        case .damagedTrack: #expect(alone.audioFiles.count == 1 && alone.issues.contains(.invalidAudio))
+        case .damagedCapture: #expect(alone.issues.contains(.invalidCapture))
+        case .damagedMetadata: #expect(alone.issues.contains(.invalidMetadata))
+        case .newerMetadata: #expect(alone.metadataReadOnly)
+        case .trashed, .hidden: #expect(alone.audioFiles.count == 2)
+        }
+    }
+    @Test func foldersTheScanSkipsAreNotReadAloneEither() throws {
+        let f = try Fixture()
+        let prefix = "9037a57c-c501-44e6-8f1a-56f4c931769"
+        let copies: [String] = ["\(prefix)6", ".Recording-\(prefix)6", "recording-\(prefix)6",
+                                "Recording-\(prefix.uppercased())7", "Recording-\(prefix)8.partial", "Recording-1"]
+        for name in copies { try FileManager.default.copyItem(at: f.folder, to: f.root.appendingPathComponent(name)) }
+        let link = "Recording-\(prefix)9", file = "Recording-\(prefix)a", missing = "Recording-\(prefix)b"
+        try FileManager.default.createSymbolicLink(at: f.root.appendingPathComponent(link), withDestinationURL: f.folder)
+        try Data().write(to: f.root.appendingPathComponent(file))
+        // An import without its meeting.json has not finished.
+        let unfinished = "Received-\(prefix)c"
+        try FileManager.default.createDirectory(at: f.root.appendingPathComponent(unfinished), withIntermediateDirectories: true)
+        for name in copies + [link, file, missing, unfinished] {
+            let reads = try bothReads(of: f.root.appendingPathComponent(name))
+            let alone = reads.alone != nil, scanned = reads.scanned != nil
+            #expect(!alone, "\(name)")
+            #expect(!scanned, "\(name)")
+        }
+    }
 }
