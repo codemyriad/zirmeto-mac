@@ -53,9 +53,13 @@ import ZirmetoKit
     }
     private func transcript(words count: Int) throws -> Data {
         struct Body: Encodable { let format = "cassini.words.v1", language = "en"; let wordCount: Int; let items: [LibraryTranscriptItem] }
-        let items = (0..<count).map { i in
-            LibraryTranscriptItem(speaker: "spk-\(i / 40 % 4)", startMs: Int64(i * 400), endMs: Int64(i * 400 + 350),
-                                  text: "word\(i % 700)", lowConfidenceSpeaker: i % 50 == 0 ? true : nil)
+        var items: [LibraryTranscriptItem] = []
+        items.reserveCapacity(count)
+        for i in 0..<count {
+            let speaker: Int = (i / 40) % 4, start = Int64(i) * 400
+            let flag: Bool? = i % 50 == 0 ? true : nil
+            items.append(LibraryTranscriptItem(speaker: "spk-\(speaker)", startMs: start, endMs: start + 350,
+                                               text: "word\(i % 700)", lowConfidenceSpeaker: flag))
         }
         return try JSONEncoder().encode(Body(wordCount: count, items: items))
     }
