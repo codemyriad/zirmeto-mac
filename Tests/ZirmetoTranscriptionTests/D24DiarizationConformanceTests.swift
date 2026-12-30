@@ -497,6 +497,66 @@ import Testing
         #expect(turnsDoc.groups.allSatisfy { $0.durationMs == 6500 && $0.turns.count == 2 })
     }
 
+    @Test(arguments: [true, false], [1, 16])
+    func importShowsLastWordsBeforeSpeakerWork(hasSpeakers: Bool, batchSize: Int) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let audio = Self.makePCM16Speech(seconds: 1.5, freqHz: 260)
+            + Self.makePCM16Speech(seconds: 1.5, freqHz: nil)
+            + Self.makePCM16Speech(seconds: 1.5, freqHz: 440)
+        let source = try Self.makeSavedMeeting(in: root, tracks: [
+            (id: "sys", kind: "system", sourceTrackId: nil, label: "System", labelSource: "device", startOffsetMs: 0, pcm: audio),
+        ])
+        let files = try FileManager.default.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)
+        let wav = try #require(files.first { $0.pathExtension == "wav" })
+        let library = root.appendingPathComponent("imports")
+        let imported = try ReceivedAudioImport.copy(wav, into: library)
+        var beforeSpeakers: [LibraryTranscriptItem] = []
+        let diarizer = StubDiarizer { samples in
+            let running = try? LibraryScanner(root: library).scan().meetings.first
+            beforeSpeakers = running?.transcriptItems ?? []
+            #expect(running?.state.transcript == .running)
+            #expect(running?.transcriptItems.count == 20)
+            #expect(running?.transcriptItems.last?.text == "part2word9")
+            return [
+                LiveDiarizationSpan(startSample: 0, endSample: samples.count / 2, speakerCluster: 0),
+                LiveDiarizationSpan(startSample: samples.count / 2, endSample: samples.count, speakerCluster: 1),
+            ]
+        }
+        let context = MeetingTranscriber.FinalDiarizationContext(diarizer: diarizer)
+        var writes = 0
+        var part = 0
+        try MeetingTranscriber.run(
+            directory: imported.folder, detector: FixedSpeechDetector(), model: "parakeet", initialETA: 0.1,
+            diarization: hasSpeakers ? context : nil, diarizationConcurrency: .sequential,
+            runningPublishThrottle: .init(minIntervalSeconds: .infinity, maxSegments: batchSize),
+            sidecarWritten: { writes += 1 },
+            recognize: { _ in
+                part += 1
+                let words = (0..<10).map { index in
+                    let start = 0.3 + Double(index) * 0.1
+                    return WhistleTranscript.Word(word: "part\(part)word\(index)", start: start, end: start + 0.08, probability: 1)
+                }
+                return WhistleTranscript(text: words.map(\.word).joined(separator: " "), language: "en", words: words)
+            }
+        )
+        #expect(part == 2)
+        // Baseline, first segment, optional final running publish, completion.
+        let expectedWrites = (batchSize == 1 || hasSpeakers) ? 4 : 3
+        #expect(writes == expectedWrites)
+        #expect(diarizer.invocationSampleCounts.count == (hasSpeakers ? 1 : 0))
+        let done = try #require(LibraryScanner(root: library).scan().meetings.first)
+        #expect(done.state.transcript == .done)
+        #expect(done.transcriptItems.count == 20)
+        #expect(done.transcriptItems.last?.text == "part2word9")
+        if hasSpeakers {
+            #expect(beforeSpeakers.map(\.text) == done.transcriptItems.map(\.text))
+            #expect(beforeSpeakers.map(\.startMs) == done.transcriptItems.map(\.startMs))
+            #expect(beforeSpeakers.map(\.endMs) == done.transcriptItems.map(\.endMs))
+        }
+        #expect(Set(done.transcriptItems.map(\.speaker)).count == (hasSpeakers ? 2 : 1))
+    }
+
     @Test func soloMicrophoneSingleSpeakerRetainsMeIdentityWhenDiarizationIsInconclusive() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("zirmeto-d24-solo-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
