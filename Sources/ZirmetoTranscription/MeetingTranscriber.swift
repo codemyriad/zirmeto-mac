@@ -1059,7 +1059,9 @@ public enum MeetingTranscriber {
             var fallbackDecisions: [[String:Any]] = []
             var untimedPassages: [[String:Any]] = []
             var completedRevision: Int64?
+            var itemsAtLastPublish = 0
             func publish(status: String) throws {
+                itemsAtLastPublish = items.count
                 let ordered = TranscriptQuoteNormalizer.normalize(progress.published(items,complete:status == "done"))
                 struct Body: Encodable { let language: String; let items: [LibraryTranscriptItem] }
                 // D53.2: an unknown language is written as "und", never the "auto" request.
@@ -1426,6 +1428,11 @@ public enum MeetingTranscriber {
             fallbackDecisions = RecognitionFallback.decide(decisions.sorted { $0.index < $1.index }.map(\.track)).entries.map(\.json)
             if var evidence = cohereEvidence {
                 language = evidence.finish()
+            }
+            // No more segments will trigger a check for pending words while we wait for
+            // speakers. Imports have no live speaker names to preserve during the handover.
+            if received && hasSpeakerStage && items.count > itemsAtLastPublish {
+                try publish(status: "running")
             }
             // Step 3b (D24 + D121): group timeline-aligned audio by speaker identity, run (or join)
             // diarization per eligible group, apply chronological word assignment + inconclusive rule,
