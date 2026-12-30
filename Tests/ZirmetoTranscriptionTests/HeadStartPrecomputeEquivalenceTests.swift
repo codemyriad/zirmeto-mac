@@ -174,6 +174,20 @@ final class HeadStartPrecomputeEquivalenceTests: XCTestCase {
     }
 
     func testStopRecomputesOnlyTheFailedLiveCohereSpanAndMatchesColdOutput() throws {
+        try checkCohereHandoff(.failedMiddle)
+    }
+
+    func testStopReusesTheCompletedCohereCallAndRecognizesOnlyTheTail() throws {
+        try checkCohereHandoff(.completedAtStop)
+    }
+
+    func testStopRepeatsAnIncompleteCohereCallAndRecognizesTheTail() throws {
+        try checkCohereHandoff(.previewAtStop)
+    }
+
+    private enum LiveCase { case failedMiddle, completedAtStop, previewAtStop }
+
+    private func checkCohereHandoff(_ scenario: LiveCase) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let model = "cohere-transcribe-2-nano-q4km-v1@test"
@@ -214,26 +228,44 @@ final class HeadStartPrecomputeEquivalenceTests: XCTestCase {
         XCTAssertEqual(expected.count, 3)
         let gap = try XCTUnwrap(expected.dropFirst().first)
         let warm = try record("warm")
-        var failures = 0
+        weak var control: SessionFollower?
+        var calls: [String] = []
         let follower = try SessionFollower(
             directory: warm.directory, modelIdentity: model, makeDetector: { DeterministicSpeechDetector() },
             recognize: { samples in
-                if SegmentRecognitionCache.pcmF32Sha256(samples) == gap {
-                    failures += 1
-                    throw TranscriptionFailure.runtime("bad middle span")
-                }
-                return recognize(samples)
+                let hash = try XCTUnwrap(SegmentRecognitionCache.pcmF32Sha256(samples))
+                calls.append(hash)
+                guard hash == gap else { return recognize(samples) }
+                if scenario == .failedMiddle { throw TranscriptionFailure.runtime("bad middle span") }
+                control?.stopForHandoff()
+                var result = recognize(samples)
+                if scenario == .previewAtStop { result.skipRecognitionCache = true }
+                return result
             }
         )
+        control = follower
         for _ in 0..<32 { if try !follower.step() { break } }
         XCTAssertFalse(try follower.step())
-        XCTAssertEqual(failures, 2)
-        XCTAssertEqual(follower.stats.segmentsRecognized, 2)
-        follower.cancel()
+        if scenario == .failedMiddle {
+            XCTAssertEqual(calls, Array(expected.prefix(1)) + [gap] + Array(expected.dropFirst()))
+            XCTAssertEqual(follower.stats.segmentsRecognized, 2)
+            follower.cancel()
+        } else {
+            XCTAssertTrue(follower.isCancelled)
+            XCTAssertEqual(calls, Array(expected.prefix(2)))
+        }
         let prefixes = follower.takeVerifiedPrefixes()
-        XCTAssertEqual(prefixes.values.flatMap(\.segments).count, 3)
-        XCTAssertEqual(try finish(warm, prefixes: prefixes), [gap])
-        try assertEquivalentMeetingOutputs(batchDir: cold.directory, precomputeDir: warm.directory, label: "Cohere gap")
+        let remaining = try finish(warm, prefixes: prefixes)
+        switch scenario {
+        case .failedMiddle:
+            XCTAssertEqual(prefixes.values.flatMap(\.segments).count, 3)
+            XCTAssertEqual(remaining, [gap])
+        case .completedAtStop:
+            XCTAssertEqual(remaining, Array(expected.suffix(1)))
+        case .previewAtStop:
+            XCTAssertEqual(remaining, Array(expected.suffix(2)))
+        }
+        try assertEquivalentMeetingOutputs(batchDir: cold.directory, precomputeDir: warm.directory, label: "Cohere \(scenario)")
     }
 
     func testPairedSingleTrack48kStereoEquivalenceForBothWhistleAndParakeet() throws {
