@@ -524,6 +524,53 @@ struct LiveTranscriptionTests {
         #expect(!FileManager.default.fileExists(atPath: log.path))
     }
 
+    @Test func aHandoffKeepsOnlyACompleteCallAndNeverSendsALateLine() throws {
+        enum ResultAtStop: CaseIterable { case complete, invalid, preview, failed, discarded, cancelledFirst }
+        for result in ResultAtStop.allCases {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let session = try Self.speechSession(in: root, mic: [440, 660])
+            let collector = SegmentCollector()
+            weak var control: SessionFollower?
+            var inputs: [[Float]] = []
+            let follower = try SessionFollower(
+                directory: session.directory, modelIdentity: WhistleAssets.modelIdentity,
+                maxBlockFrames: 40_000, makeDetector: { SimpleDetector() },
+                recognize: { samples in
+                    inputs.append(samples)
+                    if result == .cancelledFirst { control?.cancel() }
+                    control?.stopForHandoff()
+                    if result == .discarded { control?.cancel() }
+                    if result == .failed { throw TranscriptionFailure.runtime("recognition failed") }
+                    if result == .invalid {
+                        return WhistleTranscript(
+                            text: "bad", language: "en",
+                            words: [.init(word: "bad", start: .nan, end: 0.2, probability: 1)]
+                        )
+                    }
+                    var transcript = Self.pureRecognize(tag: "live")(samples)
+                    if result == .preview { transcript.skipRecognitionCache = true }
+                    return transcript
+                },
+                onSegment: { collector.append($0) }
+            )
+            control = follower
+            try Self.drainBounded(follower)
+            #expect(follower.isCancelled)
+            #expect(collector.snapshot.isEmpty)
+            #expect(inputs.count == 1)
+            let pcm = try #require(inputs.first)
+            let cache = SegmentRecognitionCache.Store.load(
+                directory: session.directory, modelIdentity: WhistleAssets.modelIdentity
+            )
+            #expect(cache.count == (result == .complete ? 1 : 0))
+            #expect((cache.lookup(samples: pcm) != nil) == (result == .complete))
+            #expect(cache.lookup(samples: Array(pcm.dropLast())) == nil)
+            let other = SegmentRecognitionCache.Store.load(directory: session.directory, modelIdentity: "different")
+            #expect(other.lookup(samples: pcm) == nil)
+        }
+    }
+
     @Test func failingLiveRecognizerStopsAfterThreeDistinctSpansAndHandsOff() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

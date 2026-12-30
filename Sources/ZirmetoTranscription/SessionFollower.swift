@@ -146,7 +146,10 @@ public final class SessionFollower {
     private let maxBlockFrames: Int
 
     private let condition = NSCondition()
-    private var cancelled = false
+    private enum StopRequest { case handoff, discard }
+    private var stopRequest: StopRequest?
+    // Read only with the condition held. Both ways of stopping end the live loop.
+    private var cancelled: Bool { stopRequest != nil }
     private var paused = false
     private var sheddingLevel: LiveSheddingLevel = .full
     private var shedRequested = false
@@ -255,10 +258,26 @@ public final class SessionFollower {
     }
 
     public func cancel() {
+        stop(.discard)
+    }
+
+    /// The saved meeting can use a complete result from the call Stop is already waiting for.
+    func stopForHandoff() {
+        stop(.handoff)
+    }
+
+    private func stop(_ request: StopRequest) {
         condition.lock()
-        cancelled = true
+        // Once discarded, a later handoff cannot turn the result back into a cache write.
+        if stopRequest != .discard { stopRequest = request }
         condition.broadcast()
         condition.unlock()
+    }
+
+    private var mayKeepRecognition: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return stopRequest != .discard
     }
 
     // A control callback must never wait for the coordinator lock held by a
@@ -534,6 +553,8 @@ public final class SessionFollower {
             key = cached.key
             entry = hit
         } else {
+            // Stop or pause can arrive while we hash the samples.
+            guard !isCancelled && !isPaused else { return .retryLater }
             let transcript: WhistleTranscript
             do {
                 transcript = try backlog.decode(samples: samples.count) { try recognize(samples) }
@@ -554,7 +575,7 @@ public final class SessionFollower {
                 }
                 return .advance
             }
-            guard !isCancelled else { return .advance }
+            guard mayKeepRecognition else { return .advance }
             consecutiveFailedSegments = 0
             stats.segmentsRecognized += 1
             guard let derived = cached?.key,
@@ -568,7 +589,7 @@ public final class SessionFollower {
                 cache.record(key: key, entry: entry, in: directory)
             }
         }
-        // A successful in-flight call can warm the cache, but wait for resume before live delivery.
+        // Pause can defer delivery. A handoff can keep the cache entry but must never deliver a late line.
         guard !isCancelled && !isPaused else { return .retryLater }
         let startMs = Int64(((state.startOffsetMs ?? 0.0) + Double(segment.startSample) * 1000.0 / 16000.0).rounded())
         let endMs = max(startMs, Int64(((state.startOffsetMs ?? 0.0) + Double(segment.endSample) * 1000.0 / 16000.0).rounded()))
@@ -951,7 +972,11 @@ public final class SessionFollowerController: @unchecked Sendable {
     public func stop(savePrefixes: Bool) {
         guard let current = active else { return }
         active = nil
-        current.box.follower.cancel()
+        if savePrefixes {
+            current.box.follower.stopForHandoff()
+        } else {
+            current.box.follower.cancel()
+        }
         // The final pass can open or remove the same work files immediately
         // after this returns. Finish any live append before handing them over.
         current.box.done.wait()
@@ -980,14 +1005,14 @@ public final class SessionFollowerController: @unchecked Sendable {
 
     /// Stops any active follower and returns verified prefixes iff they belong to `directory`.
     public func takePrefixes(for directory: URL) -> [String: PrecomputedTrackPrefix] {
-        stop(savePrefixes: true)
-        defer { savedPrefixes = nil }
-        guard let saved = savedPrefixes else { return [:] }
         let canonical = realpath(directory.path, nil).map { ptr -> String in
             defer { free(ptr) }
             return String(cString: ptr)
         } ?? directory.standardizedFileURL.path
-        return saved.meetingPath == canonical ? saved.prefixes : [:]
+        stop(savePrefixes: active?.meetingPath == canonical)
+        defer { savedPrefixes = nil }
+        guard let saved = savedPrefixes, saved.meetingPath == canonical else { return [:] }
+        return saved.prefixes
     }
 
     deinit {
